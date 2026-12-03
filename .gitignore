@@ -1,0 +1,10 @@
+# Build outputs
+Debug/*.elf
+Debug/*.bin
+Debug/*.map
+Debug/Elder_Lifter_STM32.list
+Debug/default.size.stdout
+*.o
+*.d
+*.su
+*.cyclo
