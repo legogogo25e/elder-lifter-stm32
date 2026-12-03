@@ -38,6 +38,45 @@ void Debug_Init(void)
  * 			should call this function in every main loop
  *
  *******************************************************************/
+// Motion triggers for closed-loop development over UART. Motion
+// commands refuse while the e-stop is pressed; stop always works.
+static unsigned char Debug_Estop_Ok(void)
+{
+	return (GPIO_Get_Sensor() & ESTOP_KEY) == 0;
+}
+
+static unsigned char Extract_Ints(const char *keyword, uint8_t *rx_data, int *out, int count)
+{
+size_t len = strlen(keyword);
+size_t i;
+char *p;
+int n;
+	for(i=0; i<len; i++)
+	{
+		if(rx_data[i]!=keyword[i])
+			break;
+	}
+	if(i<len)
+		return 0;
+	p = (char*)&rx_data[i];
+	for(n=0; n<count; n++)
+	{
+		char *end;
+		long val = strtol(p, &end, 10);
+		if(end==p)
+			return 0;
+		out[n] = (int)val;
+		p = end;
+		if(n<count-1)
+		{
+			if(*p!=',')
+				return 0;
+			p++;
+		}
+	}
+	return 1;
+}
+
 uint16_t Debug_Serial_Handler(uint8_t* rx_data, uint16_t len)
 {
 float temp_float;
@@ -49,6 +88,13 @@ float temp_float;
 			Debug_Enable=0;
 		printf("set debug= %d \n",Debug_Enable);
 		return len;	//throw all buffer when match
+	}
+
+	if(Extract_Keyword("stop:",&temp_float, rx_data))
+	{
+		printf("uart stop \n");
+		Task_Move_Stop();
+		return len;
 	}
 
 	if(Debug_Enable!=0)
@@ -127,6 +173,97 @@ float temp_float;
 			printf("set actuator_debug %d \n",(uint8_t)temp_float);
 			Actuator_Set_Debug((uint8_t)temp_float);
 			return len;	//throw all buffer when match
+		}
+
+		if(Extract_Keyword("run:",&temp_float, rx_data))
+		{
+			if(temp_float==0)
+			{
+				printf("uart repeat pause \n");
+				Task_Repeat_Pause();
+			}
+			else if(Debug_Estop_Ok())
+			{
+				printf("uart repeat run \n");
+				Task_Repeat();
+			}
+			else
+				printf("uart run refused: estop \n");
+			return len;
+		}
+
+		if(Extract_Keyword("home:",&temp_float, rx_data))
+		{
+			if(temp_float==0)
+			{
+				printf("uart home stop \n");
+				Task_Move_Stop();
+			}
+			else if(Debug_Estop_Ok())
+			{
+				printf("uart move home \n");
+				Task_Move_Home();
+			}
+			else
+				printf("uart home refused: estop \n");
+			return len;
+		}
+
+		if(Extract_Keyword("up:",&temp_float, rx_data))
+		{
+			if(temp_float==0)
+				Task_Move_Stop();
+			else if(Debug_Estop_Ok())
+				Task_Move_Up();
+			else
+				printf("uart up refused: estop \n");
+			return len;
+		}
+
+		if(Extract_Keyword("down:",&temp_float, rx_data))
+		{
+			if(temp_float==0)
+				Task_Move_Stop();
+			else if(Debug_Estop_Ok())
+				Task_Move_Down();
+			else
+				printf("uart down refused: estop \n");
+			return len;
+		}
+
+		if(Extract_Keyword("wpclear:",&temp_float, rx_data))
+		{
+			printf("uart clear waypoint \n");
+			Task_Clear_Waypoint();
+			return len;
+		}
+
+		{
+			int vals[4];
+			if(Extract_Ints("wp:", rx_data, vals, 4))
+			{
+				printf("uart push waypoint speed=%d v=%d h=%d t=%d \n", vals[0], vals[1], vals[2], vals[3]);
+				Task_Push_Waypoint((uint8_t)vals[0], (uint16_t)vals[1], (uint16_t)vals[2], (uint16_t)vals[3]);
+				return len;
+			}
+			if(Extract_Ints("speed:", rx_data, vals, 2))
+			{
+				printf("uart set speed up=%d down=%d \n", vals[0], vals[1]);
+				Task_Set_Speed((uint8_t)vals[0], (uint8_t)vals[1]);
+				return len;
+			}
+			if(Extract_Ints("seg:", rx_data, vals, 4))
+			{
+				if(Debug_Estop_Ok())
+				{
+					printf("uart segment v=%d h=%d t=%d speed=%d \n", vals[0], vals[1], vals[2], vals[3]);
+					Actuator_Set_Total_Speed((float)vals[3]/100.0f);
+					ActuatorSystem_SetTarget((uint16_t)vals[0], (uint16_t)vals[1], (uint16_t)vals[2]);
+				}
+				else
+					printf("uart segment refused: estop \n");
+				return len;
+			}
 		}
 
 	//	if(Extract_Keyword("buz:",&temp_float, rx_data))
