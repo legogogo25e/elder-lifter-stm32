@@ -652,7 +652,7 @@ float horizontal_speed_factor;
     	UpdateActuator(&tilt_actuator, total_speed_factor);
 
     if(Actuator_debug!=0)
-    	printf("ActuatorSystem_Update, ver=%.1f, err=%.1f; hor=%.1f, err=%.1f; tilt=%.1f, err=%.1f\n", vertical_actuator.prev_output, vertical_actuator.position_error, horizontal_actuator.prev_output, horizontal_actuator.position_error, tilt_actuator.prev_output, tilt_actuator.position_error);
+    	printf("BM,%lu,%.0f,%.0f,%.1f,%.1f,%.0f,%.0f,%.1f,%.1f,%.0f,%.0f,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), vertical_actuator.current_position, vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, horizontal_actuator.current_position, horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, tilt_actuator.current_position, tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error);
 
 //    // 更新运动状态
 //    UpdateMotionStatus(&vertical_actuator);
