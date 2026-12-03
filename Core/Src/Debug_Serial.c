@@ -45,20 +45,26 @@ static unsigned char Debug_Estop_Ok(void)
 	return (GPIO_Get_Sensor() & ESTOP_KEY) == 0;
 }
 
-static unsigned char Extract_Ints(const char *keyword, uint8_t *rx_data, int *out, int count)
+static unsigned char Extract_Ints(const char *keyword, uint8_t *rx_data, uint16_t len, int *out, int count)
 {
-size_t len = strlen(keyword);
+size_t klen = strlen(keyword);
 size_t i;
 char *p;
 int n;
-	for(i=0; i<len; i++)
+	for(i=0; i<klen; i++)
 	{
 		if(rx_data[i]!=keyword[i])
 			break;
 	}
-	if(i<len)
+	if(i<klen)
 		return 0;
-	p = (char*)&rx_data[i];
+	{
+		static char buf[96];
+		uint16_t ncopy = len < (uint16_t)(sizeof(buf)-1) ? len : (uint16_t)(sizeof(buf)-1);
+		memcpy(buf, rx_data, ncopy);
+		buf[ncopy] = 0;
+		p = &buf[i];
+	}
 	for(n=0; n<count; n++)
 	{
 		char *end;
@@ -240,19 +246,19 @@ float temp_float;
 
 		{
 			int vals[4];
-			if(Extract_Ints("wp:", rx_data, vals, 4))
+			if(Extract_Ints("wp:", rx_data, len, vals, 4))
 			{
 				printf("uart push waypoint speed=%d v=%d h=%d t=%d \n", vals[0], vals[1], vals[2], vals[3]);
 				Task_Push_Waypoint((uint8_t)vals[0], (uint16_t)vals[1], (uint16_t)vals[2], (uint16_t)vals[3]);
 				return len;
 			}
-			if(Extract_Ints("speed:", rx_data, vals, 2))
+			if(Extract_Ints("speed:", rx_data, len, vals, 2))
 			{
 				printf("uart set speed up=%d down=%d \n", vals[0], vals[1]);
 				Task_Set_Speed((uint8_t)vals[0], (uint8_t)vals[1]);
 				return len;
 			}
-			if(Extract_Ints("seg:", rx_data, vals, 4))
+			if(Extract_Ints("seg:", rx_data, len, vals, 4))
 			{
 				if(Debug_Estop_Ok())
 				{
