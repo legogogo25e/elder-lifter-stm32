@@ -258,6 +258,12 @@ float temp_float;
 				Task_Set_Speed((uint8_t)vals[0], (uint8_t)vals[1]);
 				return len;
 			}
+			if(Extract_Ints("repeat:", rx_data, len, vals, 1))
+			{
+				printf("uart set repeat=%d \n", vals[0]);
+				Task_Set_Repeat((uint8_t)vals[0]);
+				return len;
+			}
 			if(Extract_Ints("seg:", rx_data, len, vals, 4))
 			{
 				if(Debug_Estop_Ok())
