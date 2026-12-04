@@ -177,6 +177,25 @@ cheap and parsing exact.
 
 ## Process changes
 
+0. **Segment-per-test:** open a fresh TF segment immediately before
+   each test session so the segment file contains only that
+   session's records. Extraction then reads the segment from offset
+   0 with no start-offset bookkeeping, and the segment file itself
+   is the archived evidence unit (seq, filename, and byte range go
+   into the report as today). Current Geek firmware rolls segments
+   only at 1 MB (`TFLOG_SEGMENT_MAX`) or on reboot; there is no
+   rotate command. Interim method: reboot Geek before the session
+   (closes the current segment, opens the next) and again after it
+   (closing the test segment also avoids the intermittent
+   current-segment `segment not found` read quirk). Preferred
+   method: add a `log.rotate` command to Geek firmware that closes
+   the current segment and opens the next without reboot. Note the
+   limit of this measure: it removes locating reads and unrelated
+   lines, but BM volume (~200 KB per panel run) dominates transfer
+   either way; the large saving comes from item 1 (SCORE search)
+   combined with this item. Long acceptance sessions that exceed
+   1 MB still roll mid-session; rotate per run or record the seq
+   range.
 1. **Tuning loop:** after a panel run, read only the TF tail /
    `log.search SCORE` lines for immediate feedback. Full extraction
    plus `panel_score.py` runs when SCORE suggests a pass, at
@@ -234,7 +253,9 @@ cheap and parsing exact.
 ## Rollout
 
 1. `tools/panel_score.py` + validation on saved logs (no firmware
-   change).
+   change). Segment-per-test starts immediately using the Geek
+   reboot workaround; `log.rotate` in Geek firmware replaces it
+   when available.
 2. On-device SCORE in `Actuator_Control.c` (debug-gated), flash,
    three-run cross-check.
 3. Adopt SCORE-first tuning loop and batch repeats; update
