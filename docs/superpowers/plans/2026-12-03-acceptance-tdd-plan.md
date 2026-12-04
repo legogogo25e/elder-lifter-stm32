@@ -24,7 +24,7 @@ Speed percent denotes V up/down speed; tilt/hor follow V progress (recorded view
 5. **Small-step trajectory**: (500,1000,200) -> (1500,2000,260) -> (3000,500,180) -> (500,1000,200), speed 50. Exercises short segments and direction reversals.
 6. **Tilt-heavy trajectory**: (200,100,500) -> (2000,100,100) -> (3800,100,500) -> (200,100,500), speed 50. Exercises tilt following and anti-stall.
 7. **H-long trajectory**: (100,100,128) -> (100,5500,128) -> (100,100,128), speeds 50/100. Exercises H terminal landing both directions.
-8. **User panel trajectory** (added 2026-12-04, panel screenshot): (1878,6086,154) -> (2042,0,224) -> (3391,0,375) -> (8022,0,375) -> (13958,5403,261), stored duty 60/30/30/30/30, stand time 10. Exercises long V rise with H retracted then extended, and high tilt. Notes: hor 6086 exceeds aligned H max 6023 and tilt 375 exceeds aligned T max 369 (physical tilt end ~379); score on effective clamped basis and flag clamps. Per-waypoint duty is stored but unused by Task; acceptance run speed (up/down) to be confirmed with user.
+8. **User panel trajectory** (added 2026-12-04, panel screenshot): (1878,6086,154) -> (2042,0,224) -> (3391,0,375) -> (8022,0,375) -> (13958,5403,261), stored duty 60/30/30/30/30, stand time 10. Exercises long V rise with H retracted then extended, and high tilt. Notes: hor 6086 exceeds aligned H max 6023 and tilt 375 exceeds aligned T max 369 (physical tilt end ~379); score on effective clamped basis and flag clamps. Per-waypoint duty is stored but unused by Task; acceptance run speed up/down 50/50 (panel setting observed 2026-12-04), stand 10.
 
 ## Audited oracle rules (Perplexity design review, 2026-12-03)
 
