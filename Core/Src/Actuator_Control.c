@@ -330,7 +330,7 @@ static void b1_plan(void){
   float Tt=fabsf(b1_dist[2])/b1_t_cruise(b1_speed_pct)*1000;
   float T=Tv; if(Th>T)T=Th; if(Tt>T)T=Tt; if(T<800)T=800;
   b1_seg_T=(uint32_t)T; b1_seg_start=HAL_GetTick();
-  { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,18,95); }
+  { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
   float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(20+vt*0.8,24,95);
 }
@@ -339,7 +339,7 @@ static float b1_axis_duty(int i, float progress){
   Actuator* x=a[i]; if(b1_done[i]) return 0;
   float rem=x->target_position-x->current_position; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
   float v_along=b1_vel[i]*dir; if(v_along<0)v_along=0;
-  float coast_t=(i==0)?(dir>0?0.05f:0.12f):((i==1)?0.50f:0.15f);
+  float coast_t=(i==0)?(dir>0?0.05f:0.12f):((i==1)?0.60f:0.15f);
   float bias=(i==0)?30:((i==1)?20:3);
   if(!b1_cut[i] && (i==0 || v_along<=220) && rem_along<=v_along*coast_t+bias){ b1_cut[i]=1; }
   if(b1_cut[i]){
