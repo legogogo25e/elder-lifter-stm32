@@ -339,8 +339,8 @@ static float b1_axis_duty(int i, float progress){
   Actuator* x=a[i]; if(b1_done[i]) return 0;
   float rem=x->target_position-x->current_position; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
   float v_along=b1_vel[i]*dir; if(v_along<0)v_along=0;
-  float coast_t=(i==0)?(dir>0?0.05f:0.09f):((i==1)?0.25f:0.15f);
-  float bias=(i==0)?20:((i==1)?5:3);
+  float coast_t=(i==0)?(dir>0?0.05f:0.12f):((i==1)?0.40f:0.15f);
+  float bias=(i==0)?20:((i==1)?15:3);
   if(!b1_cut[i] && rem_along<=v_along*coast_t+bias && rem_along<=3*x->target_tolerance+ v_along*coast_t){ b1_cut[i]=1; }
   if(b1_cut[i]){
     if(fabsf(x->current_position-b1_last_pos[i])<=2) b1_still[i]++; else b1_still[i]=0;
@@ -348,9 +348,9 @@ static float b1_axis_duty(int i, float progress){
     return 0;
   }
   float duty;
-  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/300; if(ramp>1)ramp=1; duty=b1_cruise_duty[0]*ramp; }
+  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; duty=b1_cruise_duty[0]*ramp; }
   else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-x->current_position; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
-  if(fabsf(rem)<=3*x->target_tolerance){ float low=(i==0)?25:((i==1)?20:28); if(duty>low)duty=low; }
+  if(fabsf(rem)<=3*x->target_tolerance){ float low=(i==0)?30:((i==1)?18:28); if(duty>low)duty=low; }
   float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; if(duty>95)duty=95;
   return duty*dir;
 }
