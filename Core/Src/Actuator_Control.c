@@ -319,7 +319,7 @@ static float b1_speed_pct=50;
 static float b1_clamp(float v,float lo,float hi){return v<lo?lo:(v>hi?hi:v);}
 static float b1_v_cruise(float pct,int up){ if(pct<=30) return up?780:1100; if(pct>=100) return up?2700:2900; return up?1400:1600; }
 static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return 1700; return 900; }
-static float b1_t_cruise(float pct){ if(pct<=30) return 30; if(pct>=100) return 90; return 60; }
+static float b1_t_cruise(float pct){ if(pct<=30) return 20; if(pct>=100) return 60; return 35; }
 static void b1_plan(void){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   float lim[3]={14733,6023,369};
@@ -348,9 +348,9 @@ static float b1_axis_duty(int i, float progress){
     return 0;
   }
   float duty;
-  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=b1_start[0]+progress*b1_dist[0]; float err=ref-x->current_position; duty=b1_cruise_duty[0]*ramp+b1_clamp(err*0.02f,-15,15); if(duty<0)duty=0; }
+  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=b1_start[0]+progress*b1_dist[0]; float err=ref-x->current_position; duty=b1_cruise_duty[0]*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0; }
   else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-x->current_position; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
-  { float low=(i==0)?30:((i==1)?18:28); float cap=low+rem_along*0.06f; if(rem_along<700 && duty>cap)duty=cap; }
+  { float low=(i==0)?30:((i==1)?18:28); float cap=low+rem_along*0.03f; if(rem_along<700 && duty>cap)duty=cap; }
   float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; if(duty>95)duty=95;
   return duty*dir;
 }
