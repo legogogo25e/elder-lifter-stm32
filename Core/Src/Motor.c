@@ -26,7 +26,24 @@
 #define PWM4_DIR_PIN	GPIO_PIN_14
 
 #define MAX_PWM_DUTY 95
-#define MIN_PWM_DUTY 30	//20	//35	//20
+/* Per-motor minimum start duty (empty-load calibration 2026-12-04,
+ * TF segment 1162). Loaded thresholds may be higher; tune per motor. */
+#define MIN_PWM_DUTY_VER 10
+#define MIN_PWM_DUTY_HOR 15
+#define MIN_PWM_DUTY_TILT 20
+#define MIN_PWM_DUTY_LATCH 30
+
+static uint16_t Motor_Min_Duty(uint8_t motor_id)
+{
+	switch(motor_id)
+	{
+	case 1: return MIN_PWM_DUTY_VER;
+	case 2: return MIN_PWM_DUTY_HOR;
+	case 3: return MIN_PWM_DUTY_TILT;
+	case 4: return MIN_PWM_DUTY_LATCH;
+	default: return 30;
+	}
+}
 
 #define MOTOR_TIMEOUT_MS	1000
 
@@ -108,8 +125,11 @@ uint16_t pwm;
 	pwm = abs(output);
 	if(pwm > MAX_PWM_DUTY)
 		pwm = MAX_PWM_DUTY;
-	if((pwm < MIN_PWM_DUTY)&&(pwm!=0))
-		pwm = MIN_PWM_DUTY;
+	{
+		uint16_t min_duty = Motor_Min_Duty(motor_id);
+		if((pwm < min_duty)&&(pwm!=0))
+			pwm = min_duty;
+	}
 	switch(motor_id)
 	{
 	case 3:	//pwm1 //PA6 //TILT_MOTOR
