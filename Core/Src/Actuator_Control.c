@@ -330,27 +330,28 @@ static uint32_t sc_seg=0, sc_open_tick=0, sc_fin_tick=0;
 static uint8_t sc_active=0, sc_fin=0;
 static float sc_start[3], sc_tgt[3], sc_pos[3], sc_fin_pos[3];
 static float sc_prev_raw[3]; static uint8_t sc_prev_init[3];
-static float sc_hist_pos[3][320]; static uint32_t sc_hist_t[320]; static int sc_hist_n=0;
+static int16_t sc_hist_pos[3][320]; static uint32_t sc_hist_t[320]; static int sc_hist_n=0;
 static int sc_glitch=0;
 static float sc_cleaned[320];
-static float sc_vel[320]; static uint32_t sc_vel_t[320]; static uint8_t sc_vel_cruise[320]; static float sc_vel_err[320];
-static float sc_cruise[320]; static float sc_tmp[320];
+static int16_t sc_vel[320]; static uint16_t sc_vel_idx[320]; static uint8_t sc_vel_cruise[320]; static int16_t sc_vel_err[320];
+static int16_t sc_cruise[320]; static int16_t sc_tmp[320];
+static uint16_t sc_rs[320]; static uint16_t sc_re[320];
 static void sc_clean(int ax){
   int n=sc_hist_n;
   for(int k=0;k<n;k++) sc_cleaned[k]=sc_hist_pos[ax][k];
   float tol=(ax==0)?100:((ax==1)?30:20);
-  int rs[320], re[320], nr=0;
-  for(int k=0;k<n;k++){ if(nr>0 && sc_hist_pos[ax][k]==sc_hist_pos[ax][rs[nr-1]]) re[nr-1]=k; else { rs[nr]=k; re[nr]=k; nr++; } }
+  int nr=0;
+  for(int k=0;k<n;k++){ if(nr>0 && sc_hist_pos[ax][k]==sc_hist_pos[ax][sc_rs[nr-1]]) sc_re[nr-1]=k; else { sc_rs[nr]=k; sc_re[nr]=k; nr++; } }
   for(int r=1;r+1<nr;r++){
-    if(re[r]-rs[r]+1>4) continue;
-    float c=sc_hist_pos[ax][rs[r]];
-    float a=sc_cleaned[re[r-1]];
-    float b=sc_hist_pos[ax][rs[r+1]];
+    if(sc_re[r]-sc_rs[r]+1>4) continue;
+    float c=sc_hist_pos[ax][sc_rs[r]];
+    float a=sc_cleaned[sc_re[r-1]];
+    float b=sc_hist_pos[ax][sc_rs[r+1]];
     float dev=fabsf(c-(a+b)/2);
     float flank=fabsf(b-a);
     float lim=(2*tol>dev)?2*tol:dev;
     if(dev>tol && flank<=lim){
-      for(int k=rs[r];k<=re[r];k++){ float frac=(float)(k-(rs[r]-1))/(re[r]-rs[r]+2); sc_cleaned[k]=a+(b-a)*frac; }
+      for(int k=sc_rs[r];k<=sc_re[r];k++){ float frac=(float)(k-(sc_rs[r]-1))/(sc_re[r]-sc_rs[r]+2); sc_cleaned[k]=a+(b-a)*frac; }
     }
   }
 }
@@ -369,9 +370,9 @@ static void sc_emit(void){
     if(j>=n) break;
     float dt=(sc_hist_t[j]-sc_hist_t[i])/1000.0f;
     if(dt>0 && vel_n<320){
-      sc_vel[vel_n]=(sc_cleaned[j]-sc_cleaned[i])/dt*sign0;
-      sc_vel_t[vel_n]=sc_hist_t[i];
-      sc_vel_err[vel_n]=fabsf(sc_cleaned[i]-sc_tgt[0]);
+      sc_vel[vel_n]=(int16_t)((sc_cleaned[j]-sc_cleaned[i])/dt*sign0);
+      sc_vel_idx[vel_n]=(uint16_t)i;
+      sc_vel_err[vel_n]=(int16_t)fabsf(sc_cleaned[i]-sc_tgt[0]);
       float prog=(dist0>0)?((sc_cleaned[i]-sc_start[0])*sign0/dist0):0;
       sc_vel_cruise[vel_n]=(dist0>=500 && prog>=0.2f && prog<=0.8f && sc_vel_err[vel_n]>100)?1:0;
       vel_n++;
@@ -382,16 +383,16 @@ static void sc_emit(void){
   float med=0, cv=0, jerk=0; int pauses=0; long pause_ms=0;
   if(cn>0){
     for(int k=0;k<cn;k++) sc_tmp[k]=sc_cruise[k];
-    for(int i=0;i<cn;i++) for(int jj=i+1;jj<cn;jj++) if(sc_tmp[jj]<sc_tmp[i]){float t=sc_tmp[i];sc_tmp[i]=sc_tmp[jj];sc_tmp[jj]=t;}
+    for(int i=0;i<cn;i++) for(int jj=i+1;jj<cn;jj++) if(sc_tmp[jj]<sc_tmp[i]){int16_t t=sc_tmp[i];sc_tmp[i]=sc_tmp[jj];sc_tmp[jj]=t;}
     med=(cn%2)?sc_tmp[cn/2]:(sc_tmp[cn/2-1]+sc_tmp[cn/2])/2;
     float mean=0; for(int k=0;k<cn;k++) mean+=sc_cruise[k]; mean/=cn;
     if(mean>0){ float var=0; for(int k=0;k<cn;k++){float d=sc_cruise[k]-mean; var+=d*d;} cv=sqrtf(var/cn)/mean; }
     float js=0; int jn=0;
-    for(int k=1;k<vel_n;k++) if(sc_vel_cruise[k]&&sc_vel_cruise[k-1]){ float dt=(sc_vel_t[k]-sc_vel_t[k-1])/1000.0f; if(dt>0){ float jk=(sc_vel[k]-sc_vel[k-1])/dt; js+=jk*jk; jn++; } }
+    for(int k=1;k<vel_n;k++) if(sc_vel_cruise[k]&&sc_vel_cruise[k-1]){ float dt=(sc_hist_t[sc_vel_idx[k]]-sc_hist_t[sc_vel_idx[k-1]])/1000.0f; if(dt>0){ float jk=(sc_vel[k]-sc_vel[k-1])/dt; js+=jk*jk; jn++; } }
     if(jn>0) jerk=sqrtf(js/jn);
     if(med>0){ float thr=0.1f*med; int started=0; uint32_t rf=0, rl=0; int inrun=0;
       for(int k=0;k<vel_n;k++){ float v=sc_vel[k]; if(v>=thr) started=1; int low=started && sc_vel_err[k]>100 && v<thr;
-        if(low){ if(!inrun){rf=sc_vel_t[k]; inrun=1;} rl=sc_vel_t[k]; }
+        if(low){ if(!inrun){rf=sc_hist_t[sc_vel_idx[k]]; inrun=1;} rl=sc_hist_t[sc_vel_idx[k]]; }
         else if(inrun){ long dur=(long)(rl-rf)+100; if(dur>=300){pauses++; pause_ms+=dur;} inrun=0; } }
       if(inrun){ long dur=(long)(rl-rf)+100; if(dur>=300){pauses++; pause_ms+=dur;} }
     }
@@ -441,7 +442,7 @@ static void sc_update(void){
     sc_prev_raw[i]=raw; sc_prev_init[i]=1;
     sc_pos[i]=raw;
   }
-  if(sc_hist_n<320){ for(int i=0;i<3;i++) sc_hist_pos[i][sc_hist_n]=sc_pos[i]; sc_hist_t[sc_hist_n]=now; sc_hist_n++; }
+  if(sc_hist_n<320){ for(int i=0;i<3;i++) sc_hist_pos[i][sc_hist_n]=(int16_t)sc_pos[i]; sc_hist_t[sc_hist_n]=now; sc_hist_n++; }
   if(sc_fin){
     int all=1;
     for(int i=0;i<3;i++){ float dist=fabsf(sc_tgt[i]-sc_start[i]); if(dist<5*a[i]->target_tolerance) continue;
