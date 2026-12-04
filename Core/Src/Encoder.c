@@ -19,10 +19,10 @@ uint8_t Encoder3_GetValue_CMD[8]= {0x03,0x03,0x00,0x00,0x00,0x01,0x85,0xE8};
 Encoder_TypeDef encoder;
 bool Encoder_Serial_debug;
 uint16_t Encoder_Pause_Timer;
-/* TEMP continuous-polling driver (2026-12-04, restore after debugging):
- * chain the next Modbus request as soon as a response is processed,
- * instead of one request per 20 Hz tick. 20 Hz handler remains as
- * timeout fallback. Remove TEMP hooks to restore original driver. */
+/* Continuous-polling driver (adopted 2026-12-04): chain the next
+ * Modbus request as soon as a response is processed, instead of one
+ * request per 20 Hz tick (~66 ms per axis vs 150 ms). The 20 Hz
+ * handler remains as timeout fallback (30 ms deadline). */
 static uint8_t Encoder_Poll_Pending;
 static uint32_t Encoder_Poll_Deadline;
 // Subroutine -----------------------------------------------------
@@ -79,14 +79,14 @@ void Encoder_GetValue(void)
 {
 	if(Encoder_Check_Pause()!=0)
 	{
-		Encoder_Poll_Pending = 0; /* TEMP */
+		Encoder_Poll_Pending = 0;
 		return;
 	}
 	if(Encoder_Poll_Pending && (int32_t)(HAL_GetTick() - Encoder_Poll_Deadline) < 0)
-		return; /* TEMP: response still expected */
+		return; /* response still expected */
 	{
-		Encoder_Poll_Pending = 1; /* TEMP */
-		Encoder_Poll_Deadline = HAL_GetTick() + 30; /* TEMP */
+		Encoder_Poll_Pending = 1;
+		Encoder_Poll_Deadline = HAL_GetTick() + 30;
 		if(++encoder.Last_Addr > MAX_ENCODER)
 			encoder.Last_Addr = 1;
 	//	HAL_UART_Transmit_IT(&Encoder_RS485_Tx, Encoder_GetValue_CMD[encoder.Last_Addr-1], 8);
@@ -130,8 +130,8 @@ uint8_t i;
 
 		encoder.Value[encoder.Last_Addr-1]=value;
 
-		Encoder_Poll_Pending = 0; /* TEMP */
-		Encoder_GetValue(); /* TEMP: chain next request immediately */
+		Encoder_Poll_Pending = 0;
+		Encoder_GetValue(); /* chain next request immediately */
 		return len;
 	}
 	return 0;
