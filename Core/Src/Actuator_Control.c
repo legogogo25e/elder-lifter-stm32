@@ -313,7 +313,7 @@ void ActuatorSystem_Stop(void)
 
 /* Batch1: V-master plan state */
 static uint32_t b1_seg_start=0, b1_seg_T=1000;
-static float b1_start[3], b1_dist[3], b1_cruise_duty[3], b1_last_pos[3], b1_vel[3];
+static float b1_start[3], b1_dist[3], b1_cruise_duty[3], b1_last_pos[3], b1_vel[3]; static float b1_v_duty_prev; static float b1_v_ramp0;
 static uint8_t b1_done[3], b1_cut[3], b1_still[3], b1_redrive[3];
 static float b1_speed_pct=50;
 static float b1_clamp(float v,float lo,float hi){return v<lo?lo:(v>hi?hi:v);}
@@ -330,7 +330,7 @@ static void b1_plan(void){
   float Tt=fabsf(b1_dist[2])/b1_t_cruise(b1_speed_pct)*1000;
   float T=Tv; if(Th>T)T=Th; if(Tt>T)T=Tt; if(T<800)T=800;
   b1_seg_T=(uint32_t)T; b1_seg_start=HAL_GetTick();
-  { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); }
+  { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
   float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(20+vt*0.8,24,95);
 }
@@ -339,20 +339,20 @@ static float b1_axis_duty(int i, float progress){
   Actuator* x=a[i]; if(b1_done[i]) return 0;
   float rem=x->target_position-x->current_position; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
   float v_along=b1_vel[i]*dir; if(v_along<0)v_along=0;
-  float coast_t=(i==0)?(dir>0?0.05f:0.12f):((i==1)?0.60f:0.15f);
+  float coast_t=(i==0)?(dir>0?0.05f:0.12f):((i==1)?0.70f:0.15f);
   float bias=(i==0)?30:((i==1)?20:3);
   if(!b1_cut[i] && (i==0 || v_along<=220) && rem_along<=v_along*coast_t+bias){ b1_cut[i]=1; }
   if(b1_cut[i]){
     if(fabsf(x->current_position-b1_last_pos[i])<=2) b1_still[i]++; else b1_still[i]=0;
-    if(b1_still[i]>=3){ if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; } else if(!b1_redrive[i] && rem_along>x->target_tolerance*1.5f){ b1_redrive[i]=1; b1_cut[i]=0; b1_still[i]=0; } else { b1_done[i]=1; } }
+    if(b1_still[i]>=3){ if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; } else if(!b1_redrive[i] && rem_along>x->target_tolerance*((i==1)?2.5f:1.5f)){ b1_redrive[i]=1; b1_cut[i]=0; b1_still[i]=0; } else { b1_done[i]=1; } }
     return 0;
   }
   float duty;
-  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=b1_start[0]+progress*b1_dist[0]; float err=ref-x->current_position; duty=b1_cruise_duty[0]*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0; }
+  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=b1_start[0]+progress*b1_dist[0]; float err=ref-x->current_position; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0; }
   else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-x->current_position; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
   { float low=(i==0)?30:((i==1)?18:28); float cap=low+rem_along*0.03f; if(rem_along<700 && duty>cap)duty=cap; }
   float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; if(duty>95)duty=95;
-  return duty*dir;
+  if(i==0) b1_v_duty_prev=duty*dir; return duty*dir;
 }
 void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt)
 {
