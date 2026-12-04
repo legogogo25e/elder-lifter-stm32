@@ -49,6 +49,7 @@ typedef struct {
     float coast_t_pos, coast_t_neg; // coast distance = coast_t * v (cut model)
     float coast_c_pos, coast_c_neg; // coast distance = c * v^2 (redrive prediction)
     float aim_bias;             // conservative short-side bias (counts)
+    float min_duty;             // per-motor minimum duty (matches Motor.c)
     float lag_pos, lag_neg;     // start lag from rest (s)
 
     // segment plan
@@ -189,6 +190,7 @@ void ActuatorSystem_Init(void) {
     vertical_actuator.coast_t_pos = 0.07f; vertical_actuator.coast_t_neg = 0.28f;
     vertical_actuator.coast_c_pos = 0.00008f; vertical_actuator.coast_c_neg = 0.0002f;
     vertical_actuator.aim_bias = 15;
+    vertical_actuator.min_duty = 10;
     vertical_actuator.lag_pos = 0.6f; vertical_actuator.lag_neg = 0.3f;
 
     horizontal_actuator.id = HOR_MOTOR;
@@ -198,9 +200,10 @@ void ActuatorSystem_Init(void) {
     horizontal_actuator.target_tolerance = 30;
     horizontal_actuator.vmax_pos = 1750; horizontal_actuator.vmax_neg = 1750;
     horizontal_actuator.v30_pos = 550;   horizontal_actuator.v30_neg = 550;
-    horizontal_actuator.coast_t_pos = 0.40f; horizontal_actuator.coast_t_neg = 0.30f;
+    horizontal_actuator.coast_t_pos = 0.25f; horizontal_actuator.coast_t_neg = 0.25f;
     horizontal_actuator.coast_c_pos = 0.0005f; horizontal_actuator.coast_c_neg = 0.00025f;
     horizontal_actuator.aim_bias = 20;
+    horizontal_actuator.min_duty = 15;
     horizontal_actuator.lag_pos = 0.2f; horizontal_actuator.lag_neg = 0.2f;
 
     tilt_actuator.id = TILT_MOTOR;
@@ -213,6 +216,7 @@ void ActuatorSystem_Init(void) {
     tilt_actuator.coast_t_pos = 0.12f; tilt_actuator.coast_t_neg = 0.12f;
     tilt_actuator.coast_c_pos = 0.0036f; tilt_actuator.coast_c_neg = 0.0036f;
     tilt_actuator.aim_bias = 2;
+    tilt_actuator.min_duty = 20;
     tilt_actuator.lag_pos = 1.4f; tilt_actuator.lag_neg = 0.3f;
 }
 
@@ -734,15 +738,34 @@ static void UpdateAxis(Actuator* a)
 		coast = vel_along * coast_t + a->aim_bias;
 	}
 
-	// terminal pulse creep for axes whose coast at ve is large vs tolerance:
-	// sigma-delta duty-30 pulses bring approach speed down so the final
-	// coast scatter fits inside the tolerance window.
+	// Terminal creep for axes whose coast at ve is large vs tolerance.
+	// H (batch 5): continuous low-duty drive (min+3) with predictive cut
+	// rem <= v*coast_t + bias and a 150 counts/s approach cap; anti-stall
+	// escalates to 30 then 45 when the encoder is unchanged >=300 ms.
+	// V keeps the duty-30 pulse creep.
 	if(a->position_error * a->plan_dir > 0 && a->position_error * a->plan_dir < ((a->id == HOR_MOTOR) ? 1200 : 900) && a->plan_ve * coast_t > a->target_tolerance * 2)
 	{
 		float v_along = a->vel_raw * a->plan_dir;
 		float rem_raw = a->position_error * a->plan_dir;
+		if(a->id == HOR_MOTOR)
 		{
-			float cut_k = (a->id == VER_MOTOR) ? coast_t * 0.9f : 0;
+			if(rem_raw <= v_along * coast_t + 5 || (rem_raw <= a->target_tolerance && a->enc_unchanged >= 2))
+			{
+				CutAxisR(a, 1);
+				return;
+			}
+			if(v_along > 150)
+				Actuator_Set_Output(a->id, 0);
+			else if(a->enc_unchanged >= 6)
+				Actuator_Set_Output(a->id, (int8_t)(45 * a->plan_dir));
+			else if(a->enc_unchanged >= 3)
+				Actuator_Set_Output(a->id, (int8_t)(30 * a->plan_dir));
+			else
+				Actuator_Set_Output(a->id, (int8_t)((a->min_duty + 3) * a->plan_dir));
+			return;
+		}
+		{
+			float cut_k = coast_t * 0.9f;
 			float cut_thr = 18;
 			if(rem_raw - v_along * cut_k <= cut_thr || (rem_raw <= a->target_tolerance && a->enc_unchanged >= 2))
 			{
