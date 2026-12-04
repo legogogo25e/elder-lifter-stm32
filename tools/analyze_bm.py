@@ -16,6 +16,193 @@ SPREAD_RE = re.compile(r"SPREAD (\d+) ms")
 FIN_RE = re.compile(r"FinishMotion Encoder Data: ver:([\d.\-]+), hor:([\d.\-]+), tilt:([\d.\-]+)")
 SEG_RE = re.compile(r"seg:([\d,\-]+)")
 
+def _median(xs):
+    if not xs:
+        return None
+    s = sorted(xs)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2.0
+
+def _percentile(xs, q):
+    if not xs:
+        return None
+    s = sorted(xs)
+    if len(s) == 1:
+        return s[0]
+    k = (len(s) - 1) * q
+    f = int(math.floor(k))
+    c = min(f + 1, len(s) - 1)
+    return s[f] + (s[c] - s[f]) * (k - f)
+
+def _rms(xs):
+    if not xs:
+        return None
+    return math.sqrt(sum(x * x for x in xs) / len(xs))
+
+def _clean_glitches(pos, ax):
+    """Replace short encoder glitch runs (e.g. V=1671 for 1-4 samples).
+
+    A run of equal values is a glitch when it deviates from the flank
+    midpoint by >1*tolerance while the flanks stay mutually consistent.
+    Persistent jumps (stale-read steps) fail the flank-consistency test
+    and are kept.
+    """
+    cleaned = list(pos)
+    removed = 0
+    runs = []
+    for i, p in enumerate(pos):
+        if runs and runs[-1][0] == p:
+            runs[-1][2] = i
+        else:
+            runs.append([p, i, i])
+    for k in range(1, len(runs) - 1):
+        c, a_i, b_i = runs[k]
+        if b_i - a_i + 1 > 4:
+            continue
+        a = cleaned[runs[k - 1][2]]
+        b = runs[k + 1][0]
+        dev_mid = abs(c - (a + b) / 2.0)
+        if dev_mid > TOL[ax] and abs(b - a) <= max(2 * TOL[ax], dev_mid):
+            for i in range(a_i, b_i + 1):
+                frac = (i - (a_i - 1)) / (b_i - a_i + 2)
+                cleaned[i] = a + (b - a) * frac
+            removed += b_i - a_i + 1
+    return cleaned, removed
+
+def _segment_smoothness(seg_rows, ax, seg_idx):
+    """Smoothness metrics for one axis in one segment (rows up to FinishMotion)."""
+    out = {"segment": seg_idx, "axis": ax, "samples": len(seg_rows)}
+    if len(seg_rows) < 4:
+        out.update({"traveled": False, "glitches_removed": 0, "cruise_samples": 0,
+                    "cruise_median_vel": None, "vel_cv": None, "vel_p95_p5_over_median": None,
+                    "jerk_rms": None, "pause_count": 0, "pause_total_ms": 0, "pause_longest_ms": 0,
+                    "duty_jump_rms": None, "duty_zero_transitions": 0, "duty_zero_samples": 0})
+        return out, [], [], []
+    times = [r["t"] for r in seg_rows]
+    pos, glitches = _clean_glitches([r["pos"][ax] for r in seg_rows], ax)
+    start_pos, target = pos[0], seg_rows[-1]["tgt"][ax]
+    distance = abs(target - start_pos)
+    sign = 1.0 if target >= start_pos else -1.0
+    traveled = distance >= 5 * TOL[ax]
+    # 300 ms forward sliding-window velocity (counts/s), along travel direction
+    vel = []  # (t, v_along, row_idx)
+    j = 0
+    for i in range(len(seg_rows)):
+        if j <= i:
+            j = i + 1
+        while j < len(seg_rows) and times[j] - times[i] < 300:
+            j += 1
+        if j >= len(seg_rows):
+            break
+        dt = (times[j] - times[i]) / 1000.0
+        if dt > 0:
+            vel.append((times[i], (pos[j] - pos[i]) / dt * sign, i))
+    cruise = []
+    if traveled and distance > 0:
+        for (t, v, i) in vel:
+            progress = (pos[i] - start_pos) * sign / distance
+            if 0.2 <= progress <= 0.8 and abs(seg_rows[i]["err"][ax]) > TOL[ax]:
+                cruise.append((t, v, i))
+    cruise_vels = [v for (_, v, _) in cruise]
+    med = _median(cruise_vels)
+    vel_cv = vel_spread = jerk_rms = None
+    jerks = []
+    if cruise_vels and med and med > 0:
+        mean = sum(cruise_vels) / len(cruise_vels)
+        if mean > 0:
+            var = sum((v - mean) ** 2 for v in cruise_vels) / len(cruise_vels)
+            vel_cv = math.sqrt(var) / mean
+        vel_spread = (_percentile(cruise_vels, 0.95) - _percentile(cruise_vels, 0.05)) / med
+        cruise_set = {i for (_, _, i) in cruise}
+        for k in range(1, len(vel)):
+            if vel[k][2] in cruise_set and vel[k - 1][2] in cruise_set:
+                dt = (vel[k][0] - vel[k - 1][0]) / 1000.0
+                if dt > 0:
+                    jerks.append((vel[k][1] - vel[k - 1][1]) / dt)
+        jerk_rms = _rms(jerks)
+    # smoothness pauses: started, |err|>tol, v_along < 10% of cruise median for >=300 ms
+    pauses = []
+    if med and med > 0:
+        thr = 0.1 * med
+        dts = [vel[k][0] - vel[k - 1][0] for k in range(1, len(vel))]
+        dt_med = _median(dts) or 100
+        started, run_first, run_last = False, None, None
+        for (t, v, i) in vel:
+            if v >= thr:
+                started = True
+            low = started and abs(seg_rows[i]["err"][ax]) > TOL[ax] and v < thr
+            if low:
+                if run_first is None:
+                    run_first = t
+                run_last = t
+            elif run_first is not None:
+                dur = (run_last - run_first) + dt_med
+                if dur >= 300:
+                    pauses.append(dur)
+                run_first = run_last = None
+        if run_first is not None:
+            dur = (run_last - run_first) + dt_med
+            if dur >= 300:
+                pauses.append(dur)
+    duties = [r["out"][ax] for r in seg_rows]
+    jumps = [duties[k] - duties[k - 1] for k in range(1, len(duties))]
+    out.update({
+        "traveled": traveled, "distance": round(distance, 1), "glitches_removed": glitches,
+        "cruise_samples": len(cruise_vels),
+        "cruise_median_vel": round(med, 1) if med else None,
+        "vel_cv": round(vel_cv, 3) if vel_cv is not None else None,
+        "vel_p95_p5_over_median": round(vel_spread, 3) if vel_spread is not None else None,
+        "jerk_rms": round(jerk_rms, 1) if jerk_rms is not None else None,
+        "pause_count": len(pauses), "pause_total_ms": int(sum(pauses)),
+        "pause_longest_ms": int(max(pauses)) if pauses else 0,
+        "duty_jump_rms": round(_rms(jumps), 2) if jumps else None,
+        "duty_zero_transitions": sum(1 for k in range(1, len(duties)) if duties[k - 1] != 0 and duties[k] == 0),
+        "duty_zero_samples": sum(1 for d in duties if d == 0),
+    })
+    norm_vels = [v / med for v in cruise_vels] if med and med > 0 else []
+    return out, jerks, jumps, norm_vels
+
+def compute_smoothness(rows, fins):
+    bounds = [f["row_idx"] for f in fins]
+    seg_ranges, prev = [], 0
+    for b in bounds:
+        seg_ranges.append((prev, b))
+        prev = b
+    if prev < len(rows):
+        seg_ranges.append((prev, len(rows)))
+    if not seg_ranges and rows:
+        seg_ranges = [(0, len(rows))]
+    smoothness = {}
+    for ax in (1, 2, 3):
+        per_seg, all_jerks, all_jumps, all_norm = [], [], [], []
+        for si, (a, b) in enumerate(seg_ranges):
+            m, jerks, jumps, norm = _segment_smoothness(rows[a:b], ax, si)
+            per_seg.append(m)
+            all_jerks += jerks
+            all_jumps += jumps
+            all_norm += norm
+        overall = {
+            "glitches_removed": sum(m["glitches_removed"] for m in per_seg),
+            "pause_count": sum(m["pause_count"] for m in per_seg),
+            "pause_total_ms": sum(m["pause_total_ms"] for m in per_seg),
+            "pause_longest_ms": max([m["pause_longest_ms"] for m in per_seg], default=0),
+            "jerk_rms": round(_rms(all_jerks), 1) if all_jerks else None,
+            "duty_jump_rms": round(_rms(all_jumps), 2) if all_jumps else None,
+            "duty_zero_transitions": sum(m["duty_zero_transitions"] for m in per_seg),
+            "vel_cv_normalized": None, "vel_p95_p5_over_median_normalized": None,
+        }
+        if all_norm:
+            mean = sum(all_norm) / len(all_norm)
+            med = _median(all_norm)
+            if mean > 0:
+                var = sum((v - mean) ** 2 for v in all_norm) / len(all_norm)
+                overall["vel_cv_normalized"] = round(math.sqrt(var) / mean, 3)
+            if med:
+                overall["vel_p95_p5_over_median_normalized"] = round(
+                    (_percentile(all_norm, 0.95) - _percentile(all_norm, 0.05)) / med, 3)
+        smoothness[ax] = {"per_segment": per_seg, "overall": overall}
+    return smoothness
+
 def texts(path):
     out = []
     for line in open(path, encoding="utf-8", errors="replace"):
@@ -91,7 +278,8 @@ def main():
                          "rms": round(math.sqrt(sum(e*e for e in es)/len(es)), 1),
                          "in_tol": sum(1 for e in es if e <= TOL[ax])}
     result = {"bm_rows": len(rows), "segments": len(fins), "stops": stops, "spreads": spreads,
-              "finishes": fins, "pauses": pauses, "stale": stale, "stats": stats}
+              "finishes": fins, "pauses": pauses, "stale": stale, "stats": stats,
+              "smoothness": compute_smoothness(rows, fins)}
     if as_json:
         print(json.dumps(result, indent=1))
         return
@@ -107,6 +295,20 @@ def main():
     for s in stale:
         print(f"  axis{s['axis']} start={s['start']} dur={s['dur']}ms jump={s['jump']:.0f}")
     print(f"Stats: {stats}")
+    print("Smoothness (300ms window velocity; cruise = 20-80% progress, |err|>tol):")
+    for ax in (1, 2, 3):
+        sm = result["smoothness"][ax]
+        ov = sm["overall"]
+        print(f"  axis{ax} overall: glitches_removed={ov['glitches_removed']} pauses={ov['pause_count']} "
+              f"pause_total={ov['pause_total_ms']}ms longest={ov['pause_longest_ms']}ms "
+              f"jerk_rms={ov['jerk_rms']} duty_jump_rms={ov['duty_jump_rms']} "
+              f"duty_zero_transitions={ov['duty_zero_transitions']} vel_cv_norm={ov['vel_cv_normalized']} "
+              f"vel_p95_p5_norm={ov['vel_p95_p5_over_median_normalized']}")
+        for m in sm["per_segment"]:
+            print(f"    seg{m['segment']}: traveled={m['traveled']} cruise_n={m['cruise_samples']} "
+                  f"med_vel={m['cruise_median_vel']} cv={m['vel_cv']} p95_p5={m['vel_p95_p5_over_median']} "
+                  f"jerk_rms={m['jerk_rms']} pauses={m['pause_count']} ({m['pause_total_ms']}ms, longest {m['pause_longest_ms']}ms) "
+                  f"duty_jump_rms={m['duty_jump_rms']} zero_trans={m['duty_zero_transitions']} glitches={m['glitches_removed']}")
 
 if __name__ == "__main__":
     main()
