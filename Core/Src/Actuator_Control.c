@@ -310,6 +310,50 @@ void ActuatorSystem_Stop(void)
 		LED_RS485_Color(LED_GREEN_COLOR,10);
 }
 
+
+/* Batch1: V-master plan state */
+static uint32_t b1_seg_start=0, b1_seg_T=1000;
+static float b1_start[3], b1_dist[3], b1_cruise_duty[3], b1_last_pos[3], b1_vel[3];
+static uint8_t b1_done[3], b1_cut[3], b1_still[3], b1_redrive[3];
+static float b1_speed_pct=50;
+static float b1_clamp(float v,float lo,float hi){return v<lo?lo:(v>hi?hi:v);}
+static float b1_v_cruise(float pct,int up){ if(pct<=30) return up?780:1100; if(pct>=100) return up?2700:2900; return up?1400:1600; }
+static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return 1700; return 900; }
+static float b1_t_cruise(float pct){ if(pct<=30) return 30; if(pct>=100) return 90; return 60; }
+static void b1_plan(void){
+  Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
+  float lim[3]={14733,6023,369};
+  b1_speed_pct = total_speed_factor*100; if(b1_speed_pct<30) b1_speed_pct=30; if(b1_speed_pct>100) b1_speed_pct=100;
+  for(int i=0;i<3;i++){ a[i]->target_position=b1_clamp(a[i]->target_position, a[i]->min_position, lim[i]); a[i]->current_position=ReadPositionSensor(a[i]); b1_start[i]=a[i]->current_position; b1_dist[i]=a[i]->target_position-a[i]->current_position; b1_done[i]=(fabsf(b1_dist[i])<=a[i]->target_tolerance); b1_cut[i]=0; b1_still[i]=0; b1_redrive[i]=0; b1_last_pos[i]=a[i]->current_position; b1_vel[i]=0; }
+  float Tv=fabsf(b1_dist[0])/b1_v_cruise(b1_speed_pct,b1_dist[0]>=0)*1000;
+  float Th=fabsf(b1_dist[1])/b1_h_cruise(b1_speed_pct)*1000;
+  float Tt=fabsf(b1_dist[2])/b1_t_cruise(b1_speed_pct)*1000;
+  float T=Tv; if(Th>T)T=Th; if(Tt>T)T=Tt; if(T<800)T=800;
+  b1_seg_T=(uint32_t)T; b1_seg_start=HAL_GetTick();
+  b1_cruise_duty[0]=b1_speed_pct>95?95:b1_speed_pct;
+  float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
+  float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(20+vt*0.8,24,95);
+}
+static float b1_axis_duty(int i, float progress){
+  Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
+  Actuator* x=a[i]; if(b1_done[i]) return 0;
+  float rem=x->target_position-x->current_position; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
+  float v_along=b1_vel[i]*dir; if(v_along<0)v_along=0;
+  float coast_t=(i==0)?(dir>0?0.05f:0.09f):((i==1)?0.25f:0.15f);
+  float bias=(i==0)?20:((i==1)?5:3);
+  if(!b1_cut[i] && rem_along<=v_along*coast_t+bias && rem_along<=3*x->target_tolerance+ v_along*coast_t){ b1_cut[i]=1; }
+  if(b1_cut[i]){
+    if(fabsf(x->current_position-b1_last_pos[i])<=2) b1_still[i]++; else b1_still[i]=0;
+    if(b1_still[i]>=3){ if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; } else if(!b1_redrive[i] && rem_along>0){ b1_redrive[i]=1; b1_cut[i]=0; b1_still[i]=0; } else { b1_done[i]=1; } }
+    return 0;
+  }
+  float duty;
+  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/300; if(ramp>1)ramp=1; duty=b1_cruise_duty[0]*ramp; }
+  else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-x->current_position; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
+  if(fabsf(rem)<=3*x->target_tolerance){ float low=(i==0)?25:((i==1)?20:28); if(duty>low)duty=low; }
+  float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; if(duty>95)duty=95;
+  return duty*dir;
+}
 void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt)
 {
     vertical_actuator.target_position = (float)vertical;
@@ -325,6 +369,7 @@ void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t t
     horizontal_actuator.state = SYSTEM_MOVING;
     tilt_actuator.state = SYSTEM_MOVING;
     CalculateSyncFactor();
+    b1_plan();
     if((Lifter_Error_Debug!=0) || (Actuator_debug!=0))
     {
     	printf("set target ver:%d, hor:%d, tilt:%d, speed:%.1f\n", vertical, horizontal, tilt, total_speed_factor);
@@ -347,6 +392,7 @@ void ActuatorSystem_SetTarget_withoutInit(uint16_t vertical, uint16_t horizontal
     horizontal_actuator.state = SYSTEM_MOVING;
     tilt_actuator.state = SYSTEM_MOVING;
     CalculateSyncFactor();
+    b1_plan();
 
     if((Lifter_Error_Debug!=0) || (Actuator_debug!=0))
     {
@@ -631,51 +677,14 @@ void Show_Actuator_Speed(void)
 
 // 系统主更新函数
 void ActuatorSystem_Update(void) {
-float horizontal_speed_factor;
-    if (current_state != SYSTEM_MOVING) {
-        static uint32_t last_idle_bm = 0;
-        uint32_t now = HAL_GetTick();
-        if((Actuator_debug!=0) && (now - last_idle_bm >= 500))
-        {
-            last_idle_bm = now;
-            vertical_actuator.current_position = ReadPositionSensor(&vertical_actuator);
-            horizontal_actuator.current_position = ReadPositionSensor(&horizontal_actuator);
-            tilt_actuator.current_position = ReadPositionSensor(&tilt_actuator);
-            printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)now, (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.target_position - vertical_actuator.current_position, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.target_position - horizontal_actuator.current_position, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.target_position - tilt_actuator.current_position);
-        }
-        return;
-    }
-
-    // 计算同步因子
-//    CalculateSyncFactor();
-
-    // 更新所有执行器
-    if(vertical_actuator.state == SYSTEM_MOVING)
-    	UpdateActuator(&vertical_actuator, total_speed_factor);
-    if(horizontal_actuator.state == SYSTEM_MOVING)
+float progress;
     {
-    	horizontal_speed_factor = total_speed_factor*1.8;	//speed up horizontal movement
-    	if(horizontal_speed_factor>1)
-    		horizontal_speed_factor=1;
-    	UpdateActuator(&horizontal_actuator, horizontal_speed_factor);
+        Actuator* aa[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
+        uint32_t el=HAL_GetTick()-b1_seg_start; progress=(float)el/(float)b1_seg_T; if(progress>1)progress=1;
+        for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }
+        for(int i=0;i<3;i++){ float d=b1_axis_duty(i,progress); SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; }
+        for(int i=0;i<3;i++) b1_last_pos[i]=aa[i]->current_position;
     }
-    if(tilt_actuator.state == SYSTEM_MOVING)
-    	UpdateActuator(&tilt_actuator, total_speed_factor);
-
-    if(Actuator_debug!=0)
-    	printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error);
-
-//    // 更新运动状态
-//    UpdateMotionStatus(&vertical_actuator);
-//    UpdateMotionStatus(&horizontal_actuator);
-//    UpdateMotionStatus(&tilt_actuator);
-
-    // 检查同步状态和错误处理
-//    if (!CheckSynchronization() || !CheckSystemErrors()) {
-//        HandleSystemError();
-//        return;
-//    }
-
     // 检查是否到达目标位置
     if (IsTargetReached()) {
         FinishMotion();
