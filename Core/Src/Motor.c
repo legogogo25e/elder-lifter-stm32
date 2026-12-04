@@ -64,13 +64,13 @@ void Motor_Init(void)
 	Motor_timer=0;
 	Motor_Set_Position_Limiter(1);
 
-	motor.max_position1 = 513;	//tilt
+	motor.max_position1 = 369;	//tilt, measured endpoint 379 minus 10 margin
 	motor.min_position1 = 75;	//0;
 
-	motor.max_position2 = 16223;	//vertical
+	motor.max_position2 = 14733;	//vertical, measured endpoint 14833 minus 100 margin
 	motor.min_position2 = 0;
 
-	motor.max_position4 = 6077;	//horizontal
+	motor.max_position4 = 6023;	//horizontal, measured endpoint 6053 minus 30 margin
 	motor.min_position4 = 0;
 
 	motor.run_timer = 0;

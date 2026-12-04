@@ -142,9 +142,9 @@ uint16_t target;
  *******************************************************************/
 void Task_Load_Job(void)
 {
-	Task_Push_Waypoint(50, 0, 0, 500);	//home
+	Task_Push_Waypoint(50, 0, 0, 369);	//home, aligned tilt max
 	Task_Push_Waypoint(100, 0, 0, 200);
-	Task_Push_Waypoint(100, 15000, 0, 290);
+	Task_Push_Waypoint(100, 14733, 0, 290);
 	task.total_waypoint = task.buffer[0];
 	if(task.total_waypoint > MAX_WAYPOINT)
 		task.total_waypoint = MAX_WAYPOINT;
@@ -438,7 +438,7 @@ Waypoint_TypeDef target;
 					printf("running to home position\n");
 				Actuator_Set_Total_Speed(0.3);	//half speed
 				Actuator_Set_Soft_Start();
-				ActuatorSystem_SetTarget(0, 0, 500);	//home position
+				ActuatorSystem_SetTarget(0, 0, 369);	//home position, aligned tilt max
 				task.state = MOVE_HOME_RUNNING_STATE;
 			}
 

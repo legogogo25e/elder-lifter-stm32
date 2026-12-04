@@ -180,7 +180,7 @@ static void SetActuatorSpeed(Actuator* actuator, float speed) {
 
 void ActuatorSystem_Init(void) {
 	vertical_actuator.id = VER_MOTOR;
-    vertical_actuator.max_position = 16223;
+    vertical_actuator.max_position = 14733;
     vertical_actuator.min_position = 0;
     vertical_actuator.look_ahead_distance = 600;
     vertical_actuator.target_tolerance = 100;
@@ -192,7 +192,7 @@ void ActuatorSystem_Init(void) {
     vertical_actuator.lag_pos = 0.6f; vertical_actuator.lag_neg = 0.3f;
 
     horizontal_actuator.id = HOR_MOTOR;
-    horizontal_actuator.max_position = 6077;
+    horizontal_actuator.max_position = 6023;
     horizontal_actuator.min_position = 0;
     horizontal_actuator.look_ahead_distance = 100;
     horizontal_actuator.target_tolerance = 30;
@@ -204,7 +204,7 @@ void ActuatorSystem_Init(void) {
     horizontal_actuator.lag_pos = 0.2f; horizontal_actuator.lag_neg = 0.2f;
 
     tilt_actuator.id = TILT_MOTOR;
-    tilt_actuator.max_position = 513;
+    tilt_actuator.max_position = 369;
     tilt_actuator.min_position = 75;
     tilt_actuator.look_ahead_distance = 50;
     tilt_actuator.target_tolerance = 20;
