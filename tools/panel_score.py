@@ -360,7 +360,7 @@ def main():
             if sc["settled"][a]:
                 host_err = rep["settles"][a]["err_eff"]
             else:
-                host_err = rows[rep["i1"]]["pos"][a] - rep["eff"][a] if "i1" in rep else None
+                host_err = despiked(rows, rep["i0"], rep["i1"], a)[-1] - rep["eff"][a] if "i1" in rep else None
             if host_err is not None and abs(sc["err"][a] - host_err) > 3:
                 mismatches.append({"seg": si, "field": f"err[{a}]", "score": sc["err"][a], "host": host_err})
         host_spread = rep.get("settle_spread_traveled_ms")
