@@ -144,6 +144,21 @@ def _segment_smoothness(seg_rows, ax, seg_idx):
             dur = (run_last - run_first) + dt_med
             if dur >= 300:
                 pauses.append(dur)
+    # settle time: first time position stays within +-2 counts of final position for >=500 ms
+    settle_ms = None
+    if seg_rows:
+        final_pos = seg_rows[-1]["pos"][ax]
+        t0 = seg_rows[0]["t"]
+        run_start = None
+        for r in seg_rows:
+            if abs(r["pos"][ax] - final_pos) <= 2:
+                if run_start is None:
+                    run_start = r["t"]
+                if r["t"] - run_start >= 500:
+                    settle_ms = run_start - t0
+                    break
+            else:
+                run_start = None
     duties = [r["out"][ax] for r in seg_rows]
     jumps = [duties[k] - duties[k - 1] for k in range(1, len(duties))]
     out.update({
@@ -158,6 +173,8 @@ def _segment_smoothness(seg_rows, ax, seg_idx):
         "duty_jump_rms": round(_rms(jumps), 2) if jumps else None,
         "duty_zero_transitions": sum(1 for k in range(1, len(duties)) if duties[k - 1] != 0 and duties[k] == 0),
         "duty_zero_samples": sum(1 for d in duties if d == 0),
+        "settle_time_ms": settle_ms,
+        "cv_confidence": "low" if len(cruise_vels) < 20 else "ok",
     })
     norm_vels = [v / med for v in cruise_vels] if med and med > 0 else []
     return out, jerks, jumps, norm_vels

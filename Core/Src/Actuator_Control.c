@@ -240,6 +240,7 @@ static void SetActuatorSpeed(Actuator* actuator, float speed) {
 
 // 初始化系统
 void ActuatorSystem_Init(void) {
+    printf("BUILD elder-original-baseline\n");
     // 初始化垂直执行器
 	vertical_actuator.id = VER_MOTOR;
 	vertical_actuator.max_acceleration = 5;	//10;	//output delta
@@ -632,6 +633,16 @@ void Show_Actuator_Speed(void)
 void ActuatorSystem_Update(void) {
 float horizontal_speed_factor;
     if (current_state != SYSTEM_MOVING) {
+        static uint32_t last_idle_bm = 0;
+        uint32_t now = HAL_GetTick();
+        if((Actuator_debug!=0) && (now - last_idle_bm >= 500))
+        {
+            last_idle_bm = now;
+            vertical_actuator.current_position = ReadPositionSensor(&vertical_actuator);
+            horizontal_actuator.current_position = ReadPositionSensor(&horizontal_actuator);
+            tilt_actuator.current_position = ReadPositionSensor(&tilt_actuator);
+            printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)now, (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.target_position - vertical_actuator.current_position, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.target_position - horizontal_actuator.current_position, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.target_position - tilt_actuator.current_position);
+        }
         return;
     }
 
@@ -652,7 +663,7 @@ float horizontal_speed_factor;
     	UpdateActuator(&tilt_actuator, total_speed_factor);
 
     if(Actuator_debug!=0)
-    	printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), vertical_actuator.current_position, vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, horizontal_actuator.current_position, horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, tilt_actuator.current_position, tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error);
+    	printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error);
 
 //    // 更新运动状态
 //    UpdateMotionStatus(&vertical_actuator);
