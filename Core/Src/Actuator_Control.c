@@ -320,6 +320,95 @@ static float b1_clamp(float v,float lo,float hi){return v<lo?lo:(v>hi?hi:v);}
 static float b1_v_cruise(float pct,int up){ if(pct<=30) return up?780:1100; if(pct>=100) return up?2700:2900; return up?1400:1600; }
 static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return 1700; return 900; }
 static float b1_t_cruise(float pct){ if(pct<=30) return 20; if(pct>=100) return 60; return 35; }
+/* Hybrid SCORE: advisory on-device segment metrics (debug-gated).
+   Read-only w.r.t. control state; host panel_score.py is authoritative. */
+static uint32_t sc_seg=0, sc_open_tick=0, sc_fin_tick=0;
+static uint8_t sc_active=0, sc_fin=0;
+static float sc_start[3], sc_tgt[3], sc_pos[3], sc_fin_pos[3];
+static float sc_hist[3][3]; static uint8_t sc_hist_n[3];
+static float sc_cand[3]; static uint32_t sc_cand_start[3]; static uint8_t sc_cand_init[3];
+static int32_t sc_v_delay=-1;
+static float sc_vel[256]; static uint32_t sc_vel_t[256]; static uint8_t sc_vel_cruise[256]; static float sc_vel_err[256]; static int sc_vel_n=0;
+static float sc_ring_pos[8]; static uint32_t sc_ring_t[8]; static int sc_ring_i=0, sc_ring_n=0;
+static int sc_glitch=0;
+static float sc_median3(float a,float b,float c){ if(a>b){float t=a;a=b;b=t;} if(b>c){float t=b;b=c;c=t;} if(a>b){float t=a;a=b;b=t;} return b; }
+static void sc_emit(void){
+  if(!sc_active) return;
+  Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
+  uint32_t now=HAL_GetTick();
+  float cruise[256]; int cn=0;
+  for(int k=0;k<sc_vel_n;k++) if(sc_vel_cruise[k]) cruise[cn++]=sc_vel[k];
+  float med=0, cv=0, jerk=0; int pauses=0; long pause_ms=0;
+  if(cn>0){
+    float tmp[256]; for(int k=0;k<cn;k++) tmp[k]=cruise[k];
+    for(int i=0;i<cn;i++) for(int j=i+1;j<cn;j++) if(tmp[j]<tmp[i]){float t=tmp[i];tmp[i]=tmp[j];tmp[j]=t;}
+    med=(cn%2)?tmp[cn/2]:(tmp[cn/2-1]+tmp[cn/2])/2;
+    float mean=0; for(int k=0;k<cn;k++) mean+=cruise[k]; mean/=cn;
+    if(mean>0){ float var=0; for(int k=0;k<cn;k++){float d=cruise[k]-mean; var+=d*d;} cv=sqrtf(var/cn)/mean; }
+    float js=0; int jn=0;
+    for(int k=1;k<sc_vel_n;k++) if(sc_vel_cruise[k]&&sc_vel_cruise[k-1]){ float dt=(sc_vel_t[k]-sc_vel_t[k-1])/1000.0f; if(dt>0){ float jk=(sc_vel[k]-sc_vel[k-1])/dt; js+=jk*jk; jn++; } }
+    if(jn>0) jerk=sqrtf(js/jn);
+    if(med>0){ float thr=0.1f*med; int started=0; uint32_t rf=0, rl=0; int inrun=0;
+      for(int k=0;k<sc_vel_n;k++){ float v=sc_vel[k]; if(v>=thr) started=1; int low=started && sc_vel_err[k]>100 && v<thr;
+        if(low){ if(!inrun){rf=sc_vel_t[k]; inrun=1;} rl=sc_vel_t[k]; }
+        else if(inrun){ long dur=(long)(rl-rf)+100; if(dur>=300){pauses++; pause_ms+=dur;} inrun=0; } }
+      if(inrun){ long dur=(long)(rl-rf)+100; if(dur>=300){pauses++; pause_ms+=dur;} }
+    }
+  }
+  long err[3], settle_ms[3]; int settled[3]; long smin=-1, smax=-1; int ntr=0;
+  for(int i=0;i<3;i++){
+    settled[i]=(sc_cand_init[i] && (now-sc_cand_start[i]>=500))?1:0;
+    float sp=settled[i]?sc_cand[i]:sc_pos[i];
+    err[i]=(long)(sp-sc_tgt[i]);
+    settle_ms[i]=settled[i]?(long)(sc_cand_start[i]-sc_open_tick):-1;
+    float dist=fabsf(sc_tgt[i]-sc_start[i]);
+    if(dist>=5*a[i]->target_tolerance && settled[i]){ ntr++; if(smin<0||settle_ms[i]<smin)smin=settle_ms[i]; if(settle_ms[i]>smax)smax=settle_ms[i]; }
+  }
+  long spread=(ntr>=2)?(smax-smin):-1;
+  long fin_err[3]; for(int i=0;i<3;i++) fin_err[i]=sc_fin?(long)(sc_fin_pos[i]-sc_tgt[i]):9999;
+  if(Actuator_debug!=0) printf("SCORE,seg=%lu,tgt=%d/%d/%d,v_delay=%ld,v_cv=%ld,v_jerk=%ld,v_pauses=%d,v_pause_ms=%ld,v_n=%d,err=%ld/%ld/%ld,settle=%ld/%ld/%ld,spread=%ld,fin_err=%ld/%ld/%ld,settled=%d%d%d,glitch=%d\n",
+    (unsigned long)sc_seg,(int)sc_tgt[0],(int)sc_tgt[1],(int)sc_tgt[2],(long)sc_v_delay,(long)(cv*1000),(long)jerk,pauses,pause_ms,cn,
+    err[0],err[1],err[2],settle_ms[0],settle_ms[1],settle_ms[2],spread,fin_err[0],fin_err[1],fin_err[2],settled[0],settled[1],settled[2],sc_glitch);
+  sc_active=0;
+}
+static void sc_open(void){
+  if(sc_active) sc_emit();
+  Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
+  sc_seg++; sc_active=1; sc_fin=0; sc_open_tick=HAL_GetTick(); sc_v_delay=-1; sc_vel_n=0; sc_ring_i=0; sc_ring_n=0; sc_glitch=0;
+  for(int i=0;i<3;i++){ sc_start[i]=b1_start[i]; sc_tgt[i]=a[i]->target_position; sc_pos[i]=a[i]->current_position; sc_hist_n[i]=0; sc_cand_init[i]=0; }
+}
+static void sc_finish(void){
+  if(!sc_active) return;
+  sc_fin=1; sc_fin_tick=HAL_GetTick();
+  for(int i=0;i<3;i++) sc_fin_pos[i]=sc_pos[i];
+}
+static void sc_update(void){
+  if(!sc_active) return;
+  Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
+  uint32_t now=HAL_GetTick();
+  for(int i=0;i<3;i++){
+    float raw=a[i]->current_position;
+    if(sc_hist_n[i]>0 && fabsf(raw-sc_hist[i][sc_hist_n[i]-1])>=600) sc_glitch++;
+    if(sc_hist_n[i]<3) sc_hist[i][sc_hist_n[i]++]=raw; else { sc_hist[i][0]=sc_hist[i][1]; sc_hist[i][1]=sc_hist[i][2]; sc_hist[i][2]=raw; }
+    sc_pos[i]=(sc_hist_n[i]>=3)?sc_median3(sc_hist[i][0],sc_hist[i][1],sc_hist[i][2]):raw;
+    if(!sc_cand_init[i] || fabsf(sc_pos[i]-sc_cand[i])>2){ sc_cand[i]=sc_pos[i]; sc_cand_start[i]=now; sc_cand_init[i]=1; }
+  }
+  if(sc_v_delay<0 && fabsf(sc_tgt[0]-sc_start[0])>=100 && fabsf(sc_pos[0]-sc_start[0])>=3) sc_v_delay=(long)(now-sc_open_tick);
+  sc_ring_pos[sc_ring_i]=sc_pos[0]; sc_ring_t[sc_ring_i]=now; sc_ring_i=(sc_ring_i+1)%8; if(sc_ring_n<8)sc_ring_n++;
+  float dist0=fabsf(sc_tgt[0]-sc_start[0]); float sign0=(sc_tgt[0]>=sc_start[0])?1:-1;
+  if(sc_ring_n>=4 && sc_vel_n<256){
+    int oi=(sc_ring_i+8-4)%8; float dt=(now-sc_ring_t[oi])/1000.0f;
+    if(dt>=0.25f){ float v=(sc_pos[0]-sc_ring_pos[oi])/dt*sign0; float prog=(dist0>0)?((sc_pos[0]-sc_start[0])*sign0/dist0):0;
+      sc_vel[sc_vel_n]=v; sc_vel_t[sc_vel_n]=now; sc_vel_err[sc_vel_n]=fabsf(sc_tgt[0]-sc_pos[0]);
+      sc_vel_cruise[sc_vel_n]=(dist0>=500 && prog>=0.2f && prog<=0.8f && sc_vel_err[sc_vel_n]>100)?1:0; sc_vel_n++; }
+  }
+  if(sc_fin){
+    int all=1;
+    for(int i=0;i<3;i++){ float dist=fabsf(sc_tgt[i]-sc_start[i]); if(dist>=5*a[i]->target_tolerance && !(sc_cand_init[i] && now-sc_cand_start[i]>=500)) all=0; }
+    if(all || now-sc_fin_tick>3000) sc_emit();
+  }
+}
+
 static void b1_plan(void){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   float lim[3]={14733,6023,369};
@@ -332,7 +421,7 @@ static void b1_plan(void){
   b1_seg_T=(uint32_t)T; b1_seg_start=HAL_GetTick();
   { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
-  float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(20+vt*0.8,24,95);
+  float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(20+vt*0.8,24,95); sc_open();
 }
 static float b1_axis_duty(int i, float progress){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
@@ -684,7 +773,7 @@ float progress;
         for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }
         for(int i=0;i<3;i++){ float d=b1_axis_duty(i,progress); SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; }
         for(int i=0;i<3;i++) b1_last_pos[i]=aa[i]->current_position;
-        if(Actuator_debug!=0) printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error);
+        if(Actuator_debug!=0) printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error); sc_update();
     }
     // 检查是否到达目标位置
     if (IsTargetReached()) {
@@ -707,7 +796,7 @@ static void FinishMotion(void) {
     SetActuatorSpeed(&tilt_actuator, 0);
     current_state = SYSTEM_FINISH;	//SYSTEM_IDLE;
     if((Lifter_Error_Debug!=0) || (Actuator_debug!=0))
-    	printf("FinishMotion ");
+    	printf("FinishMotion "); sc_finish();
     Encoder_Show_Value();
 	if((GPIO_Get_Sensor() & ESTOP_KEY)==0)
 		LED_RS485_Color(LED_GREEN_COLOR,10);
