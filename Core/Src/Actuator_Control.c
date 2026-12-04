@@ -321,21 +321,22 @@ static float b1_v_cruise(float pct,int up){ if(pct<=30) return up?780:1100; if(p
 static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return 1700; return 900; }
 static float b1_t_cruise(float pct){ if(pct<=30) return 20; if(pct>=100) return 60; return 35; }
 /* Hybrid SCORE: advisory on-device segment metrics (debug-gated).
-   Read-only w.r.t. control state; host panel_score.py is authoritative. */
+   Read-only w.r.t. control state; host panel_score.py is authoritative.
+   Scoring positions are raw encoder values with |delta|>=600 glitch
+   rejection (replaced by previous sample). Settle uses the frozen
+   host definition over the stored per-tick history. */
 static uint32_t sc_seg=0, sc_open_tick=0, sc_fin_tick=0;
 static uint8_t sc_active=0, sc_fin=0;
 static float sc_start[3], sc_tgt[3], sc_pos[3], sc_fin_pos[3];
-static float sc_hist[3][3]; static uint8_t sc_hist_n[3];
-static float sc_cand[3]; static uint32_t sc_cand_start[3]; static uint8_t sc_cand_init[3];
+static float sc_prev_raw[3]; static uint8_t sc_prev_init[3];
+static float sc_hist_pos[3][320]; static uint32_t sc_hist_t[320]; static int sc_hist_n=0;
 static int32_t sc_v_delay=-1;
 static float sc_vel[256]; static uint32_t sc_vel_t[256]; static uint8_t sc_vel_cruise[256]; static float sc_vel_err[256]; static int sc_vel_n=0;
 static float sc_ring_pos[8]; static uint32_t sc_ring_t[8]; static int sc_ring_i=0, sc_ring_n=0;
 static int sc_glitch=0;
-static float sc_median3(float a,float b,float c){ if(a>b){float t=a;a=b;b=t;} if(b>c){float t=b;b=c;c=t;} if(a>b){float t=a;a=b;b=t;} return b; }
 static void sc_emit(void){
   if(!sc_active) return;
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
-  uint32_t now=HAL_GetTick();
   float cruise[256]; int cn=0;
   for(int k=0;k<sc_vel_n;k++) if(sc_vel_cruise[k]) cruise[cn++]=sc_vel[k];
   float med=0, cv=0, jerk=0; int pauses=0; long pause_ms=0;
@@ -357,10 +358,15 @@ static void sc_emit(void){
   }
   long err[3], settle_ms[3]; int settled[3]; long smin=-1, smax=-1; int ntr=0;
   for(int i=0;i<3;i++){
-    settled[i]=(sc_cand_init[i] && (now-sc_cand_start[i]>=500))?1:0;
-    float sp=settled[i]?sc_cand[i]:sc_pos[i];
-    err[i]=(long)(sp-sc_tgt[i]);
-    settle_ms[i]=settled[i]?(long)(sc_cand_start[i]-sc_open_tick):-1;
+    float final_pos=(sc_hist_n>0)?sc_hist_pos[i][sc_hist_n-1]:sc_pos[i];
+    settled[i]=0; settle_ms[i]=-1;
+    int run_start=-1;
+    for(int k=0;k<sc_hist_n;k++){
+      if(fabsf(sc_hist_pos[i][k]-final_pos)<=2){ if(run_start<0) run_start=k;
+        if(sc_hist_t[k]-sc_hist_t[run_start]>=500){ settled[i]=1; settle_ms[i]=(long)(sc_hist_t[run_start]-sc_open_tick); break; } }
+      else run_start=-1;
+    }
+    err[i]=(long)(final_pos-sc_tgt[i]);
     float dist=fabsf(sc_tgt[i]-sc_start[i]);
     if(dist>=5*a[i]->target_tolerance && settled[i]){ ntr++; if(smin<0||settle_ms[i]<smin)smin=settle_ms[i]; if(settle_ms[i]>smax)smax=settle_ms[i]; }
   }
@@ -374,8 +380,8 @@ static void sc_emit(void){
 static void sc_open(void){
   if(sc_active) sc_emit();
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
-  sc_seg++; sc_active=1; sc_fin=0; sc_open_tick=HAL_GetTick(); sc_v_delay=-1; sc_vel_n=0; sc_ring_i=0; sc_ring_n=0; sc_glitch=0;
-  for(int i=0;i<3;i++){ sc_start[i]=b1_start[i]; sc_tgt[i]=a[i]->target_position; sc_pos[i]=a[i]->current_position; sc_hist_n[i]=0; sc_cand_init[i]=0; }
+  sc_seg++; sc_active=1; sc_fin=0; sc_open_tick=HAL_GetTick(); sc_v_delay=-1; sc_vel_n=0; sc_ring_i=0; sc_ring_n=0; sc_glitch=0; sc_hist_n=0;
+  for(int i=0;i<3;i++){ sc_start[i]=b1_start[i]; sc_tgt[i]=a[i]->target_position; sc_pos[i]=a[i]->current_position; sc_prev_raw[i]=a[i]->current_position; sc_prev_init[i]=1; }
 }
 static void sc_finish(void){
   if(!sc_active) return;
@@ -388,11 +394,11 @@ static void sc_update(void){
   uint32_t now=HAL_GetTick();
   for(int i=0;i<3;i++){
     float raw=a[i]->current_position;
-    if(sc_hist_n[i]>0 && fabsf(raw-sc_hist[i][sc_hist_n[i]-1])>=600) sc_glitch++;
-    if(sc_hist_n[i]<3) sc_hist[i][sc_hist_n[i]++]=raw; else { sc_hist[i][0]=sc_hist[i][1]; sc_hist[i][1]=sc_hist[i][2]; sc_hist[i][2]=raw; }
-    sc_pos[i]=(sc_hist_n[i]>=3)?sc_median3(sc_hist[i][0],sc_hist[i][1],sc_hist[i][2]):raw;
-    if(!sc_cand_init[i] || fabsf(sc_pos[i]-sc_cand[i])>2){ sc_cand[i]=sc_pos[i]; sc_cand_start[i]=now; sc_cand_init[i]=1; }
+    if(sc_prev_init[i] && fabsf(raw-sc_prev_raw[i])>=600){ sc_glitch++; raw=sc_prev_raw[i]; }
+    sc_prev_raw[i]=raw; sc_prev_init[i]=1;
+    sc_pos[i]=raw;
   }
+  if(sc_hist_n<320){ for(int i=0;i<3;i++) sc_hist_pos[i][sc_hist_n]=sc_pos[i]; sc_hist_t[sc_hist_n]=now; sc_hist_n++; }
   if(sc_v_delay<0 && fabsf(sc_tgt[0]-sc_start[0])>=100 && fabsf(sc_pos[0]-sc_start[0])>=3) sc_v_delay=(long)(now-sc_open_tick);
   sc_ring_pos[sc_ring_i]=sc_pos[0]; sc_ring_t[sc_ring_i]=now; sc_ring_i=(sc_ring_i+1)%8; if(sc_ring_n<8)sc_ring_n++;
   float dist0=fabsf(sc_tgt[0]-sc_start[0]); float sign0=(sc_tgt[0]>=sc_start[0])?1:-1;
@@ -404,7 +410,10 @@ static void sc_update(void){
   }
   if(sc_fin){
     int all=1;
-    for(int i=0;i<3;i++){ float dist=fabsf(sc_tgt[i]-sc_start[i]); if(dist>=5*a[i]->target_tolerance && !(sc_cand_init[i] && now-sc_cand_start[i]>=500)) all=0; }
+    for(int i=0;i<3;i++){ float dist=fabsf(sc_tgt[i]-sc_start[i]); if(dist<5*a[i]->target_tolerance) continue;
+      float final_pos=sc_pos[i]; int ok=0; int run_start=-1;
+      for(int k=0;k<sc_hist_n;k++){ if(fabsf(sc_hist_pos[i][k]-final_pos)<=2){ if(run_start<0)run_start=k; if(sc_hist_t[k]-sc_hist_t[run_start]>=500){ok=1;break;} } else run_start=-1; }
+      if(!ok) all=0; }
     if(all || now-sc_fin_tick>3000) sc_emit();
   }
 }

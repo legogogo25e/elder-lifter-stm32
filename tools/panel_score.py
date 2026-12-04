@@ -72,12 +72,27 @@ def row_at_uptime(rows, up):
     return best
 
 def despiked(rows, i0, i1, ax):
-    vals = [rows[i]["pos"][ax] for i in range(i0, i1 + 1)]
-    out = list(vals)
-    for k in range(1, len(vals) - 1):
-        if abs(vals[k-1] - vals[k+1]) <= 5 and abs(vals[k] - vals[k-1]) > 50:
-            out[k] = vals[k-1]
-    return out
+    # Same run-based glitch cleaning as analyze_bm._clean_glitches.
+    pos = [rows[i]["pos"][ax] for i in range(i0, i1 + 1)]
+    cleaned = list(pos)
+    runs = []
+    for i, p in enumerate(pos):
+        if runs and runs[-1][0] == p:
+            runs[-1][2] = i
+        else:
+            runs.append([p, i, i])
+    for k in range(1, len(runs) - 1):
+        c, a_i, b_i = runs[k]
+        if b_i - a_i + 1 > 4:
+            continue
+        a = cleaned[runs[k - 1][2]]
+        b = runs[k + 1][0]
+        dev_mid = abs(c - (a + b) / 2.0)
+        if dev_mid > TOL[ax] and abs(b - a) <= max(2 * TOL[ax], dev_mid):
+            for i in range(a_i, b_i + 1):
+                frac = (i - (a_i - 1)) / (b_i - a_i + 2)
+                cleaned[i] = a + (b - a) * frac
+    return cleaned
 
 def settle(rows, i0, i1, ax):
     # Frozen definition (analyze_bm): first time position stays within
@@ -94,6 +109,79 @@ def settle(rows, i0, i1, ax):
         else:
             run_start = None
     return None, None
+
+def v_seg_smoothness(rows, i0, i1, eff_v):
+    """V smoothness on the SetTarget window (same bounds as SCORE)."""
+    seg = rows[i0:i1+1]
+    if len(seg) < 4:
+        return {"vel_cv": None, "jerk_rms": None, "pause_count": 0, "cruise_samples": 0}
+    times = [r["tick"] for r in seg]
+    pos = despiked(rows, i0, i1, 0)
+    start_pos = pos[0]
+    distance = abs(eff_v - start_pos)
+    sign = 1.0 if eff_v >= start_pos else -1.0
+    traveled = distance >= 5 * TOL[0]
+    vel = []
+    j = 0
+    for i in range(len(seg)):
+        if j <= i:
+            j = i + 1
+        while j < len(seg) and times[j] - times[i] < 300:
+            j += 1
+        if j >= len(seg):
+            break
+        dt = (times[j] - times[i]) / 1000.0
+        if dt > 0:
+            vel.append((times[i], (pos[j] - pos[i]) / dt * sign, i))
+    cruise = []
+    if traveled and distance > 0:
+        for (t, v, i) in vel:
+            progress = (pos[i] - start_pos) * sign / distance
+            if 0.2 <= progress <= 0.8 and abs(pos[i] - eff_v) > TOL[0]:
+                cruise.append((t, v, i))
+    cvs = [v for (_, v, _) in cruise]
+    med = None
+    if cvs:
+        srt = sorted(cvs)
+        med = srt[len(srt)//2] if len(srt) % 2 else (srt[len(srt)//2-1] + srt[len(srt)//2]) / 2
+    vel_cv = jerk_rms = None
+    if cvs and med and med > 0:
+        mean = sum(cvs) / len(cvs)
+        if mean > 0:
+            var = sum((v - mean) ** 2 for v in cvs) / len(cvs)
+            vel_cv = round((var ** 0.5) / mean, 3)
+        cset = {i for (_, _, i) in cruise}
+        jerks = []
+        for k in range(1, len(vel)):
+            if vel[k][2] in cset and vel[k-1][2] in cset:
+                dt = (vel[k][0] - vel[k-1][0]) / 1000.0
+                if dt > 0:
+                    jerks.append((vel[k][1] - vel[k-1][1]) / dt)
+        if jerks:
+            jerk_rms = round((sum(x*x for x in jerks) / len(jerks)) ** 0.5, 1)
+    pauses = []
+    if med and med > 0:
+        thr = 0.1 * med
+        dts = [vel[k][0] - vel[k-1][0] for k in range(1, len(vel))]
+        dt_med = sorted(dts)[len(dts)//2] if dts else 100
+        started, rf, rl = False, None, None
+        for (t, v, i) in vel:
+            if v >= thr:
+                started = True
+            low = started and abs(pos[i] - eff_v) > TOL[0] and v < thr
+            if low:
+                if rf is None:
+                    rf = t
+                rl = t
+            elif rf is not None:
+                if (rl - rf) + dt_med >= 300:
+                    pauses.append((rl - rf) + dt_med)
+                rf = rl = None
+        if rf is not None and (rl - rf) + dt_med >= 300:
+            pauses.append((rl - rf) + dt_med)
+    return {"vel_cv": vel_cv, "jerk_rms": jerk_rms, "pause_count": len(pauses),
+            "pause_total_ms": int(sum(pauses)), "cruise_samples": len(cvs),
+            "cruise_median_vel": round(med, 1) if med else None}
 
 def smoothness(path):
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "analyze_bm.py")
@@ -195,7 +283,7 @@ def main():
         start_pos = rows[i0]["pos"]
         planned = [abs(s["eff"][a] - start_pos[a]) for a in range(3)]
         traveled = [planned[a] >= 5 * TOL[a] for a in range(3)]
-        rep = {"seg": si, "cmd": s["cmd"], "eff": s["eff"],
+        rep = {"seg": si, "cmd": s["cmd"], "eff": s["eff"], "i0": i0, "i1": i1,
                "start_tick": rows[i0]["tick"], "planned": planned,
                "traveled": traveled,
                "fin_pos": s["fin"]["pos"] if s["fin"] else None}
@@ -241,8 +329,7 @@ def main():
         for a in range(3):
             vals = [rows[i]["pos"][a] - s["eff"][a] for i in range(i0, i1 + 1)]
             rep["closest_err"].append(min(vals, key=abs))
-        if si < len(v_per_seg):
-            rep["v_seg_smoothness"] = v_per_seg[si]
+        rep["v_seg_smoothness"] = v_seg_smoothness(rows, i0, i1, s["eff"][0])
         seg_reports.append(rep)
     out["segments"] = seg_reports
 
@@ -267,7 +354,13 @@ def main():
             continue
         rep = seg_reports[si]
         for a in range(3):
-            host_err = rep["settles"][a]["err_eff"]
+            # Settled axes: compare landing errors. Unsettled axes:
+            # SCORE err is the advance error at emit; host equivalent is
+            # the last BM row of the window.
+            if sc["settled"][a]:
+                host_err = rep["settles"][a]["err_eff"]
+            else:
+                host_err = rows[rep["i1"]]["pos"][a] - rep["eff"][a] if "i1" in rep else None
             if host_err is not None and abs(sc["err"][a] - host_err) > 3:
                 mismatches.append({"seg": si, "field": f"err[{a}]", "score": sc["err"][a], "host": host_err})
         host_spread = rep.get("settle_spread_traveled_ms")
