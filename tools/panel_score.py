@@ -72,13 +72,20 @@ def row_at_uptime(rows, up):
     return best
 
 def despiked(rows, i0, i1, ax):
-    # Same run-based glitch cleaning as analyze_bm._clean_glitches.
-    # Edge runs are deliberately NOT cleaned here: during motion,
-    # consecutive samples legitimately differ by >1 tolerance, so a
-    # blind edge rule corrupts moving tails. Segment starts use the
-    # median of the first 3 cleaned samples (seg_start), and settle
-    # finals use the FinishMotion anchor (settle), both defined so the
-    # device applies the identical rule.
+    # Same run-based glitch cleaning as analyze_bm._clean_glitches,
+    # except the interior run cap is 16, not 4: round 4 showed the V
+    # encoder returning 1671 for up to 9 consecutive samples (~900 ms),
+    # so the <=4 cap left 5-16 sample glitch runs uncleaned (a fake
+    # terminal pause, and seg 4 v_jerk off by 13-19%). A genuine run
+    # deviating >tolerance from agreeing flanks would require the axis
+    # to teleport away and back, so the flank-consistency test (not
+    # the length cap) is the real guard. Edge runs are deliberately
+    # NOT cleaned here: during motion, consecutive samples legitimately
+    # differ by >1 tolerance, so a blind edge rule corrupts moving
+    # tails. Segment starts use the median of the first 3 cleaned
+    # samples (seg_start), and settle finals use the FinishMotion
+    # anchor (settle / anchor_clean), both defined so the device
+    # applies the identical rule.
     pos = [rows[i]["pos"][ax] for i in range(i0, i1 + 1)]
     cleaned = list(pos)
     runs = []
@@ -89,7 +96,7 @@ def despiked(rows, i0, i1, ax):
             runs.append([p, i, i])
     for k in range(1, len(runs) - 1):
         c, a_i, b_i = runs[k]
-        if b_i - a_i + 1 > 4:
+        if b_i - a_i + 1 > 16:
             continue
         a = cleaned[runs[k - 1][2]]
         b = runs[k + 1][0]
@@ -99,6 +106,34 @@ def despiked(rows, i0, i1, ax):
                 frac = (i - (a_i - 1)) / (b_i - a_i + 2)
                 cleaned[i] = a + (b - a) * frac
     return cleaned
+
+def anchor_clean(vals, ax, anchor):
+    """Trailing glitch anchor (mirror of the device sc_clean trailing
+    fixup): a trailing run (<=16 samples) that deviates from the
+    FinishMotion position by >1 tolerance while the run before it
+    agrees with FinishMotion within tolerance is a glitch (e.g.
+    trailing V=1671 runs after the axis settled); replace it with the
+    previous run's value. The discriminator is the fin anchor, not
+    the deviation size: V=1671 sits only ~200-300 counts from
+    positions near 1900. Genuine post-fin creep observed so far is
+    <=76 counts (<1 tolerance), so it never trips this rule. Returns
+    a new list."""
+    if anchor is None or len(vals) < 2:
+        return list(vals)
+    vals = list(vals)
+    runs = []
+    for i, p in enumerate(vals):
+        if runs and runs[-1][0] == p:
+            runs[-1][2] = i
+        else:
+            runs.append([p, i, i])
+    if len(runs) >= 2:
+        c, a_i, b_i = runs[-1]
+        if (b_i - a_i + 1 <= 16 and abs(c - anchor) > TOL[ax]
+                and abs(runs[-2][0] - anchor) <= TOL[ax]):
+            for i in range(a_i, b_i + 1):
+                vals[i] = runs[-2][0]
+    return vals
 
 def seg_start(rows, i0, i1, ax):
     """Segment start position shared with the device: median of the
@@ -112,27 +147,11 @@ def seg_start(rows, i0, i1, ax):
 def settle(rows, i0, i1, ax, anchor=None):
     # Frozen definition (analyze_bm): first time position stays within
     # +-2 counts of the segment-final position for >= 500 ms.
-    vals = despiked(rows, i0, i1, ax)
-    if anchor is not None and len(vals) >= 2:
-        # Trailing glitch anchor: a short (<=4) trailing run that
-        # deviates from the FinishMotion position by >1 tolerance while
-        # the run before it agrees with FinishMotion is a glitch (e.g.
-        # trailing V=1671 runs after the axis settled at 1851). The
-        # device emits before such post-emit idle glitches enter its
-        # history, so without this the host final is polluted and
-        # settle comes back null.
-        runs = []
-        for i, p in enumerate(vals):
-            if runs and runs[-1][0] == p:
-                runs[-1][2] = i
-            else:
-                runs.append([p, i, i])
-        if len(runs) >= 2:
-            c, a_i, b_i = runs[-1]
-            if (b_i - a_i + 1 <= 4 and abs(c - anchor) > TOL[ax]
-                    and abs(runs[-2][0] - anchor) <= TOL[ax]):
-                for i in range(a_i, b_i + 1):
-                    vals[i] = runs[-2][0]
+    # Trailing glitch anchor: see anchor_clean (shared with the
+    # device); the device emits before post-emit idle glitches enter
+    # its history, so without this the host final is polluted and
+    # settle comes back null.
+    vals = anchor_clean(despiked(rows, i0, i1, ax), ax, anchor)
     final_pos = vals[-1]
     run_start = None
     for k in range(len(vals)):
@@ -145,13 +164,16 @@ def settle(rows, i0, i1, ax, anchor=None):
             run_start = None
     return None, None
 
-def v_seg_smoothness(rows, i0, i1, eff_v):
-    """V smoothness on the SetTarget window (same bounds as SCORE)."""
+def v_seg_smoothness(rows, i0, i1, eff_v, anchor=None):
+    """V smoothness on the SetTarget window (same bounds as SCORE).
+    anchor is the FinishMotion V position; a trailing glitch run in
+    the window (e.g. V=1671 after settle) is replaced via anchor_clean
+    so it cannot fake a pause, mirroring the device sc_clean."""
     seg = rows[i0:i1+1]
     if len(seg) < 4:
         return {"vel_cv": None, "jerk_rms": None, "pause_count": 0, "cruise_samples": 0}
     times = [r["tick"] for r in seg]
-    pos = despiked(rows, i0, i1, 0)
+    pos = anchor_clean(despiked(rows, i0, i1, 0), 0, anchor)
     start_pos = seg_start(rows, i0, i1, 0)
     distance = abs(eff_v - start_pos)
     sign = 1.0 if eff_v >= start_pos else -1.0
@@ -279,11 +301,19 @@ def main():
         if seg is None:
             continue
         for a in range(3):
-            vals = despiked(rows, seg["i0"], seg["i1"], a)
-            j = k - seg["i0"]
-            ck = vals[j]
-            ck1 = vals[j + 1] if j + 1 < len(vals) else ck
-            if abs(f["pos"][a] - ck) > 50 and abs(ck1 - ck) <= 50:
+            # ck is the median RAW value in +-10 BM rows around the fin
+            # row: the fin can fire inside a glitch burst (round 4 run
+            # 3 seg 0: the segment opened on a V=1671 burst, and the
+            # burst even pulled the despiked interior cleaning so the
+            # cleaned rows at the fin read 1671), so neither the
+            # single-row cleaned value nor the longest-run value near
+            # the fin is trustworthy there. A burst lasts <=9 rows, so
+            # it cannot dominate a 21-row median; the median is the
+            # stopped position the axis actually sits at.
+            lo, hi = max(seg["i0"], k - 10), min(seg["i1"], k + 10)
+            near = sorted(rows[i]["pos"][a] for i in range(lo, hi + 1))
+            ck = near[len(near) // 2]
+            if abs(f["pos"][a] - ck) > 50:
                 f["glitch_axes"].append(a)
                 f["pos"][a] = ck
 
@@ -385,7 +415,9 @@ def main():
         for a in range(3):
             vals = [rows[i]["pos"][a] - s["eff"][a] for i in range(i0, i1 + 1)]
             rep["closest_err"].append(min(vals, key=abs))
-        rep["v_seg_smoothness"] = v_seg_smoothness(rows, i0, i1, s["eff"][0])
+        rep["v_seg_smoothness"] = v_seg_smoothness(
+            rows, i0, i1, s["eff"][0],
+            anchor=s["fin"]["pos"][0] if s["fin"] else None)
         seg_reports.append(rep)
     out["segments"] = seg_reports
 
@@ -416,7 +448,11 @@ def main():
             if sc["settled"][a]:
                 host_err = rep["settles"][a]["err_eff"]
             else:
-                host_err = despiked(rows, rep["i0"], rep["i1"], a)[-1] - rep["eff"][a] if "i1" in rep else None
+                # Same anchor-cleaned final as the device emits (see
+                # anchor_clean); the raw window final may sit inside a
+                # trailing glitch run the device never saw.
+                fin_a = (rep.get("fin_pos") or [None, None, None])[a]
+                host_err = anchor_clean(despiked(rows, rep["i0"], rep["i1"], a), a, fin_a)[-1] - rep["eff"][a] if "i1" in rep else None
             if host_err is not None and abs(sc["err"][a] - host_err) > 3:
                 mismatches.append({"seg": si, "field": f"err[{a}]", "score": sc["err"][a], "host": host_err})
         host_spread = rep.get("settle_spread_traveled_ms")

@@ -280,6 +280,58 @@ were start/window definitions, not the control:
   whole-trajectory headline numbers are unchanged by this fix);
   only `panel_score.py` and the device SCORE changed.
 
+### Caliber alignment, round 2 (2026-12-07, after validation round 4)
+
+Round 4 (firmware `df562966`, TF 1212/1215/1219) still had 3/4/3
+mismatches. Offline reproduction on the saved round-3 and round-4
+logs located four further causes, all in the SCORE statistics, not
+the control:
+
+- Interior glitch-run cap 4 -> 16, both sides (`sc_clean`,
+  `panel_score.despiked`). The V encoder returns 1671 for up to 9
+  consecutive samples (~900 ms), so the <=4 cap left 5-16 sample
+  glitch runs uncleaned: a fake terminal pause (host counted a
+  401 ms pause that was the glitch run itself, run 1 seg 5) and seg
+  4 v_jerk off by 13-19% in both directions. The real guard is the
+  flank-consistency test, not the length cap: a genuine run
+  deviating >tolerance from agreeing flanks would require the axis
+  to teleport away and back.
+- Trailing glitch anchor, both sides (device `sc_clean` trailing
+  fixup using `sc_fin_pos`, host `panel_score.anchor_clean`).
+  A trailing run (<=16 samples) that deviates from the
+  FinishMotion position by >1 tolerance while the run before it
+  agrees with FinishMotion within tolerance is a glitch (run 2
+  seg 5: 9-sample 1671 run became final_pos and a fake settle,
+  err -12287; run 1 seg 10 err -207). The discriminator is the fin
+  anchor, not the deviation size: 1671 sits only ~200-300 counts
+  from positions near 1900, so a glitch-scale threshold misses it.
+  Genuine post-fin creep observed so far is <=76 counts
+  (<1 tolerance) and never trips the rule. Only when FinishMotion
+  fired; next-open emits without FinishMotion have no anchor.
+- No-traveled-axis segments no longer emit at FinishMotion or on
+  the 3000 ms timeout (device `sc_update`): the home segment
+  emitted 62 ms after FinishMotion in round 4 (vacuous
+  all-settled: every planned distance below 5x tolerance), before
+  the H creep finished, so err used the pre-creep value. The
+  timeout instant is also arbitrary against stale-read excursions
+  (run 3 seg 0: H blipped back to its pre-creep value 6061 for
+  ~400 ms straddling fin+3000 ms). Such segments now emit at the
+  next segment open, with the same full stand history the host
+  window sees. The 3000 ms timeout applies only when at least one
+  axis traveled (the terminal segment).
+- FinishMotion glitch check now uses the median raw value in +-10
+  BM rows around the fin row, not a single cleaned value: the fin
+  can fire inside a glitch burst (run 3 seg 0 opened on a V=1671
+  burst, and the burst even pulled the interior cleaning so the
+  cleaned rows at the fin read 1671), and the old check then
+  "corrected" a good fin value (1892) into the glitch value
+  (1671). A burst lasts <=9 rows and cannot dominate a 21-row
+  median. This also keeps the host fin anchor identical to the
+  device's raw FinishMotion reading.
+- Predicted result on all six saved logs (round 3 + round 4, new
+  device algorithm simulated on host windows, new host): zero
+  mismatches; to be confirmed on the new firmware.
+
 ## Rollout
 
 1. `tools/panel_score.py` + validation on saved logs (no firmware

@@ -343,7 +343,7 @@ static void sc_clean(int ax){
   int nr=0;
   for(int k=0;k<n;k++){ if(nr>0 && sc_hist_pos[ax][k]==sc_hist_pos[ax][sc_rs[nr-1]]) sc_re[nr-1]=k; else { sc_rs[nr]=k; sc_re[nr]=k; nr++; } }
   for(int r=1;r+1<nr;r++){
-    if(sc_re[r]-sc_rs[r]+1>4) continue;
+    if(sc_re[r]-sc_rs[r]+1>16) continue;
     float c=sc_hist_pos[ax][sc_rs[r]];
     float a=sc_cleaned[sc_re[r-1]];
     float b=sc_hist_pos[ax][sc_rs[r+1]];
@@ -352,6 +352,30 @@ static void sc_clean(int ax){
     float lim=(2*tol>dev)?2*tol:dev;
     if(dev>tol && flank<=lim){
       for(int k=sc_rs[r];k<=sc_re[r];k++){ float frac=(float)(k-(sc_rs[r]-1))/(sc_re[r]-sc_rs[r]+2); sc_cleaned[k]=a+(b-a)*frac; }
+    }
+  }
+  /* Trailing glitch anchor (FinishMotion position): a trailing run
+     (<=16 samples) that deviates from the FinishMotion position by
+     >1 tolerance while the run before it agrees with FinishMotion
+     within tolerance is a glitch. Round 4 showed the V encoder
+     returning 1671 for up to 9 consecutive samples (~900 ms) after
+     the axis settled, which the <=4 cap could not clean and which
+     then became final_pos / a fake settle (run 2 seg 5 err -12287,
+     run 1 seg 10 err -207, run 2 seg 0/10). The discriminator is the
+     fin anchor, not the deviation size: the 1671 value sits only
+     ~200-300 counts from positions near 1900, so a glitch-scale
+     threshold would miss it. Genuine post-fin creep observed so far
+     is <=76 counts (<1 tolerance), so it never trips this rule. Only
+     when sc_fin is set; at next-open emits without FinishMotion
+     there is no anchor. */
+  if(sc_fin && nr>=2){
+    int r=nr-1;
+    if(sc_re[r]-sc_rs[r]+1<=16){
+      float c=sc_hist_pos[ax][sc_rs[r]];
+      float prev=sc_cleaned[sc_re[r-1]];
+      if(fabsf(c-sc_fin_pos[ax])>tol && fabsf(prev-sc_fin_pos[ax])<=tol){
+        for(int k=sc_rs[r];k<=sc_re[r];k++) sc_cleaned[k]=prev;
+      }
     }
   }
 }
@@ -459,8 +483,9 @@ static void sc_update(void){
   }
   if(sc_hist_n<320){ for(int i=0;i<3;i++) sc_hist_pos[i][sc_hist_n]=(int16_t)sc_pos[i]; sc_hist_t[sc_hist_n]=now; sc_hist_n++; }
   if(sc_fin){
-    int all=1;
+    int all=1, ntr=0;
     for(int i=0;i<3;i++){ sc_clean(i); float dist=fabsf(sc_tgt[i]-sc_med3()); if(dist<5*a[i]->target_tolerance) continue;
+      ntr++;
       /* Trailing stability only, on the cleaned history: an earlier
          stable run must not close the segment before later creep (H
          crept -21 counts after FinishMotion in round 3, seg 0). The
@@ -470,7 +495,19 @@ static void sc_update(void){
       while(k>=0 && fabsf(sc_cleaned[k]-final_pos)<=2) k--;
       if(sc_hist_n>0 && sc_hist_t[sc_hist_n-1]-sc_hist_t[k+1]>=500) ok=1;
       if(!ok) all=0; }
-    if(all || now-sc_fin_tick>3000) sc_emit();
+    /* A segment with no traveled axis must not emit on the vacuous
+       all-settled path: the home segment (all planned distances below
+       5x tolerance) emitted 62 ms after FinishMotion in round 4,
+       before the H creep finished, so err used the pre-creep value.
+       It must not emit on the 3000 ms timeout either: the timeout
+       instant is arbitrary against stale-read excursions (round 4
+       run 3 seg 0: H blipped back to its pre-creep value 6061 for
+       ~400 ms straddling fin+3000 ms), so the emit-time final is a
+       random sample of the stand period. It instead emits at the next
+       segment open, with the same full stand history the host window
+       sees. The 3000 ms timeout only applies when at least one axis
+       traveled (the terminal segment). */
+    if((all && ntr>0) || (ntr>0 && now-sc_fin_tick>3000)) sc_emit();
   }
 }
 
