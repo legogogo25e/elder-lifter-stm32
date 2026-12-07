@@ -86,6 +86,12 @@ int n;
 uint16_t Debug_Serial_Handler(uint8_t* rx_data, uint16_t len)
 {
 float temp_float;
+	/* Any UART activity resets the 1 h auto-off timer: previously
+	   only boot / key / panel commands reset it, so the board
+	   powered itself off (GPIO_Trigger_Power_Switch) after 1 h of
+	   agent-side analysis with no motion (seen twice 2026-12-07).
+	   Lifter_Main.h already declares Lifter_Auto_Off_Update(). */
+	Lifter_Auto_Off_Update();
 	if(Extract_Keyword("debug:",&temp_float, rx_data))
 	{
 		if(temp_float==1)
