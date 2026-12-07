@@ -250,6 +250,36 @@ cheap and parsing exact.
   outputs are already zero or replanned; BM already prints every
   tick under the same gate.
 
+### Caliber alignment (2026-12-07, after validation round 3)
+
+Round 3 (firmware `f549bbce`, TF 1205/1207/1209) had 3/6/5
+mismatches. Offline reproduction on the saved logs showed the causes
+were start/window definitions, not the control:
+
+- Segment start is the median of the first 3 cleaned samples
+  (`panel_score.seg_start`, device `sc_med3`), on both sides. The
+  previous host start (first BM row) was corrupted when the first row
+  was a glitch (V=1671, seg 3 run 2: host n=24 vs device n=17), and
+  the previous device start (plan-time position) differed from the
+  first BM row by up to a tick of travel on look-ahead segments
+  (seg 9: one cruise sample flipped CV 0.076 to 0.111).
+- `v_delay` is measured from the first history sample on both sides.
+- Landing `err` is the settle position when settled (frozen settle
+  definition), not the final sample at emit. The device closes a
+  segment only on trailing stability (the stable run must reach the
+  last sample and span >= 500 ms); an earlier stable run no longer
+  closes the segment before later creep (H crept -21 counts after
+  FinishMotion in seg 0, runs 2-3).
+- FinishMotion glitch check uses the despiked BM series around the
+  fin event, not raw before/after rows (a 1671 glitch spanning
+  several BM rows defeated the bracket; fin V=-12287 unmarked).
+  Settle finals use the same FinishMotion anchor for a short
+  trailing glitch run. Predicted result on the three round-3 logs:
+  zero mismatches; to be confirmed on the new firmware.
+- `analyze_bm.py` keeps its own edge behaviour (its
+  whole-trajectory headline numbers are unchanged by this fix);
+  only `panel_score.py` and the device SCORE changed.
+
 ## Rollout
 
 1. `tools/panel_score.py` + validation on saved logs (no firmware

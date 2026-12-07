@@ -355,13 +355,25 @@ static void sc_clean(int ax){
     }
   }
 }
+/* Median of the first 3 cleaned samples: the segment-start estimator
+   shared with the host (panel_score.seg_start). Robust to a glitch on
+   the first sample (e.g. V=1671); the host's first BM row is this
+   history's first sample, so both sides compute identical progress
+   windows. Call only right after sc_clean(ax). */
+static float sc_med3(void){
+  float v[3]; int m=(sc_hist_n<3)?sc_hist_n:3;
+  for(int k=0;k<m;k++) v[k]=sc_cleaned[k];
+  for(int i=0;i<m;i++) for(int j=i+1;j<m;j++) if(v[j]<v[i]){float t=v[i];v[i]=v[j];v[j]=t;}
+  return (m>0)?v[m/2]:0;
+}
 static void sc_emit(void){
   if(!sc_active) return;
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   int n=sc_hist_n;
   /* V smoothness from cleaned history, forward 300 ms window */
   sc_clean(0);
-  float dist0=fabsf(sc_tgt[0]-sc_start[0]); float sign0=(sc_tgt[0]>=sc_start[0])?1:-1;
+  float start0=sc_med3();
+  float dist0=fabsf(sc_tgt[0]-start0); float sign0=(sc_tgt[0]>=start0)?1:-1;
   int vel_n=0;
   int j=0;
   for(int i=0;i<n;i++){
@@ -373,7 +385,7 @@ static void sc_emit(void){
       sc_vel[vel_n]=(int16_t)((sc_cleaned[j]-sc_cleaned[i])/dt*sign0);
       sc_vel_idx[vel_n]=(uint16_t)i;
       sc_vel_err[vel_n]=(int16_t)fabsf(sc_cleaned[i]-sc_tgt[0]);
-      float prog=(dist0>0)?((sc_cleaned[i]-sc_start[0])*sign0/dist0):0;
+      float prog=(dist0>0)?((sc_cleaned[i]-start0)*sign0/dist0):0;
       sc_vel_cruise[vel_n]=(dist0>=500 && prog>=0.2f && prog<=0.8f && sc_vel_err[vel_n]>100)?1:0;
       vel_n++;
     }
@@ -398,7 +410,7 @@ static void sc_emit(void){
     }
   }
   long v_delay=-1;
-  if(dist0>=100){ for(int k=0;k<n;k++) if(fabsf(sc_cleaned[k]-sc_start[0])>=3){ v_delay=(long)(sc_hist_t[k]-sc_open_tick); break; } }
+  if(dist0>=100 && n>0){ for(int k=0;k<n;k++) if(fabsf(sc_cleaned[k]-start0)>=3){ v_delay=(long)(sc_hist_t[k]-sc_hist_t[0]); break; } }
   long err[3], settle_ms[3]; int settled[3]; long smin=-1, smax=-1; int ntr=0;
   for(int i=0;i<3;i++){
     sc_clean(i);
@@ -410,8 +422,11 @@ static void sc_emit(void){
         if(sc_hist_t[k]-sc_hist_t[run_start]>=500){ settled[i]=1; settle_ms[i]=(long)(sc_hist_t[run_start]-sc_open_tick); break; } }
       else run_start=-1;
     }
-    err[i]=(long)(final_pos-sc_tgt[i]);
-    float dist=fabsf(sc_tgt[i]-sc_start[i]);
+    /* Landing error is the settle position when settled (frozen
+       definition, as the host scores it), else the final position. */
+    float err_pos=settled[i]?sc_cleaned[run_start]:final_pos;
+    err[i]=(long)(err_pos-sc_tgt[i]);
+    float dist=fabsf(sc_tgt[i]-sc_med3());
     if(dist>=5*a[i]->target_tolerance && settled[i]){ ntr++; if(smin<0||settle_ms[i]<smin)smin=settle_ms[i]; if(settle_ms[i]>smax)smax=settle_ms[i]; }
   }
   long spread=(ntr>=2)?(smax-smin):-1;
@@ -445,9 +460,15 @@ static void sc_update(void){
   if(sc_hist_n<320){ for(int i=0;i<3;i++) sc_hist_pos[i][sc_hist_n]=(int16_t)sc_pos[i]; sc_hist_t[sc_hist_n]=now; sc_hist_n++; }
   if(sc_fin){
     int all=1;
-    for(int i=0;i<3;i++){ float dist=fabsf(sc_tgt[i]-sc_start[i]); if(dist<5*a[i]->target_tolerance) continue;
-      float final_pos=sc_pos[i]; int ok=0; int run_start=-1;
-      for(int k=0;k<sc_hist_n;k++){ if(fabsf(sc_hist_pos[i][k]-final_pos)<=2){ if(run_start<0)run_start=k; if(sc_hist_t[k]-sc_hist_t[run_start]>=500){ok=1;break;} } else run_start=-1; }
+    for(int i=0;i<3;i++){ sc_clean(i); float dist=fabsf(sc_tgt[i]-sc_med3()); if(dist<5*a[i]->target_tolerance) continue;
+      /* Trailing stability only, on the cleaned history: an earlier
+         stable run must not close the segment before later creep (H
+         crept -21 counts after FinishMotion in round 3, seg 0). The
+         stable run must reach the last sample and span >=500 ms. */
+      float final_pos=(sc_hist_n>0)?sc_cleaned[sc_hist_n-1]:sc_pos[i]; int ok=0;
+      int k=sc_hist_n-1;
+      while(k>=0 && fabsf(sc_cleaned[k]-final_pos)<=2) k--;
+      if(sc_hist_n>0 && sc_hist_t[sc_hist_n-1]-sc_hist_t[k+1]>=500) ok=1;
       if(!ok) all=0; }
     if(all || now-sc_fin_tick>3000) sc_emit();
   }

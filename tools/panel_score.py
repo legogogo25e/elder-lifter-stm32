@@ -73,6 +73,12 @@ def row_at_uptime(rows, up):
 
 def despiked(rows, i0, i1, ax):
     # Same run-based glitch cleaning as analyze_bm._clean_glitches.
+    # Edge runs are deliberately NOT cleaned here: during motion,
+    # consecutive samples legitimately differ by >1 tolerance, so a
+    # blind edge rule corrupts moving tails. Segment starts use the
+    # median of the first 3 cleaned samples (seg_start), and settle
+    # finals use the FinishMotion anchor (settle), both defined so the
+    # device applies the identical rule.
     pos = [rows[i]["pos"][ax] for i in range(i0, i1 + 1)]
     cleaned = list(pos)
     runs = []
@@ -94,10 +100,39 @@ def despiked(rows, i0, i1, ax):
                 cleaned[i] = a + (b - a) * frac
     return cleaned
 
-def settle(rows, i0, i1, ax):
+def seg_start(rows, i0, i1, ax):
+    """Segment start position shared with the device: median of the
+    first 3 cleaned samples. Robust to a glitch on the very first BM
+    row (e.g. V=1671), and identical on both sides because the device
+    history's first sample is the same BM row."""
+    vals = despiked(rows, i0, i1, ax)[:3]
+    vals = sorted(vals)
+    return vals[len(vals) // 2]
+
+def settle(rows, i0, i1, ax, anchor=None):
     # Frozen definition (analyze_bm): first time position stays within
     # +-2 counts of the segment-final position for >= 500 ms.
     vals = despiked(rows, i0, i1, ax)
+    if anchor is not None and len(vals) >= 2:
+        # Trailing glitch anchor: a short (<=4) trailing run that
+        # deviates from the FinishMotion position by >1 tolerance while
+        # the run before it agrees with FinishMotion is a glitch (e.g.
+        # trailing V=1671 runs after the axis settled at 1851). The
+        # device emits before such post-emit idle glitches enter its
+        # history, so without this the host final is polluted and
+        # settle comes back null.
+        runs = []
+        for i, p in enumerate(vals):
+            if runs and runs[-1][0] == p:
+                runs[-1][2] = i
+            else:
+                runs.append([p, i, i])
+        if len(runs) >= 2:
+            c, a_i, b_i = runs[-1]
+            if (b_i - a_i + 1 <= 4 and abs(c - anchor) > TOL[ax]
+                    and abs(runs[-2][0] - anchor) <= TOL[ax]):
+                for i in range(a_i, b_i + 1):
+                    vals[i] = runs[-2][0]
     final_pos = vals[-1]
     run_start = None
     for k in range(len(vals)):
@@ -117,7 +152,7 @@ def v_seg_smoothness(rows, i0, i1, eff_v):
         return {"vel_cv": None, "jerk_rms": None, "pause_count": 0, "cruise_samples": 0}
     times = [r["tick"] for r in seg]
     pos = despiked(rows, i0, i1, 0)
-    start_pos = pos[0]
+    start_pos = seg_start(rows, i0, i1, 0)
     distance = abs(eff_v - start_pos)
     sign = 1.0 if eff_v >= start_pos else -1.0
     traveled = distance >= 5 * TOL[0]
@@ -222,19 +257,35 @@ def main():
         s["fin"] = next((f for f in fins if f["up"] >= start_up and (end_up is None or f["up"] < end_up)), None)
 
     for f in fins:
+        # FinishMotion glitch check against the despiked BM series: the
+        # old raw before/after bracket failed when the glitch itself
+        # spanned several consecutive BM rows (e.g. V=1671 for 3 rows
+        # around FinishMotion), so fin_err carried the glitch value
+        # (-12287) with fin_glitch_axes empty. A fin value that differs
+        # from the cleaned neighbours by >50 counts while the cleaned
+        # neighbours agree is a glitch; replace it with the cleaned
+        # value at the last BM row at/before the fin event.
         f["glitch_axes"] = []
-        before = row_at_uptime(rows, f["up"])
-        after = next((r for r in rows if r["up"] is not None and r["up"] > f["up"] and r["up"] - f["up"] <= 1000), None)
-        if before and after:
-            for a in range(3):
-                if (abs(before["pos"][a] - after["pos"][a]) <= 50
-                        and abs(f["pos"][a] - before["pos"][a]) > 50
-                        and abs(f["pos"][a] - after["pos"][a]) > 50):
-                    f["glitch_axes"].append(a)
-                    f["pos"][a] = before["pos"][a]
-                elif a == 0 and f["pos"][a] == 1671 and abs(after["pos"][a] - 1671) > 50:
-                    f["glitch_axes"].append(a)
-                    f["pos"][a] = after["pos"][a]
+        k = None
+        for i, r in enumerate(rows):
+            if r["up"] is not None and r["up"] <= f["up"]:
+                k = i
+            elif r["up"] is not None and r["up"] > f["up"]:
+                break
+        if k is None:
+            continue
+        seg = next((s for s in segs if s["i0"] is not None
+                    and s["i0"] <= k <= s["i1"]), None)
+        if seg is None:
+            continue
+        for a in range(3):
+            vals = despiked(rows, seg["i0"], seg["i1"], a)
+            j = k - seg["i0"]
+            ck = vals[j]
+            ck1 = vals[j + 1] if j + 1 < len(vals) else ck
+            if abs(f["pos"][a] - ck) > 50 and abs(ck1 - ck) <= 50:
+                f["glitch_axes"].append(a)
+                f["pos"][a] = ck
 
     gaps = []
     rep_fin_up = next((e["up"] for e in events if "repeat finish" in e["text"]), None)
@@ -280,7 +331,10 @@ def main():
             seg_reports.append({"seg": si, "cmd": s["cmd"], "error": "no BM rows"})
             continue
         i0, i1 = s["i0"], s["i1"]
-        start_pos = rows[i0]["pos"]
+        # Segment start: median of the first 3 cleaned samples (see
+        # seg_start); the device uses the identical estimator on the
+        # identical first history sample, so progress windows agree.
+        start_pos = [seg_start(rows, i0, i1, a) for a in range(3)]
         planned = [abs(s["eff"][a] - start_pos[a]) for a in range(3)]
         traveled = [planned[a] >= 5 * TOL[a] for a in range(3)]
         rep = {"seg": si, "cmd": s["cmd"], "eff": s["eff"], "i0": i0, "i1": i1,
@@ -289,7 +343,8 @@ def main():
                "fin_pos": s["fin"]["pos"] if s["fin"] else None}
         settles = []
         for a in range(3):
-            si_idx, spos = settle(rows, i0, i1, a)
+            anchor = s["fin"]["pos"][a] if s["fin"] else None
+            si_idx, spos = settle(rows, i0, i1, a, anchor=anchor)
             if si_idx is None:
                 settles.append({"axis": a, "settle_tick": None, "settle_pos": None,
                                 "err_eff": None, "err_cmd": None})
@@ -307,8 +362,9 @@ def main():
             rep["coast_after_fin"] = [(settles[a]["settle_pos"] - s["fin"]["pos"][a]) if settles[a]["settle_pos"] is not None else None for a in range(3)]
         if planned[0] >= TOL[0]:
             vdelay = None
+            v_clean = despiked(rows, i0, i1, 0)
             for i in range(i0, i1 + 1):
-                if abs(rows[i]["pos"][0] - start_pos[0]) >= 3:
+                if abs(v_clean[i - i0] - start_pos[0]) >= 3:
                     vdelay = rows[i]["tick"] - rows[i0]["tick"]
                     break
             rep["v_start_delay_ms"] = vdelay
