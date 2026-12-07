@@ -328,6 +328,15 @@ static float b1_t_cruise(float pct){ if(pct<=30) return 20; if(pct>=100) return 
    settle definition. */
 static uint32_t sc_seg=0, sc_open_tick=0, sc_fin_tick=0;
 static uint8_t sc_active=0, sc_fin=0;
+/* Set by ActuatorSystem_SetTarget (init variant) before b1_plan():
+   the segment it opens is out of test scope -- the repeat home
+   return (REPEAT_HOME_STATE), a single panel move, or a seg:
+   diagnostic -- so no SCORE line is emitted for it (user decision
+   2026-12-07: home phase not in test scope). The up/down repeat
+   segments all open via the withoutInit variant and are unaffected.
+   Consumed by sc_open(); sc_seg still increments so device segment
+   numbers stay aligned with host set-target indices. */
+static uint8_t sc_suppress_next=0;
 static float sc_start[3], sc_tgt[3], sc_pos[3], sc_fin_pos[3];
 static float sc_prev_raw[3]; static uint8_t sc_prev_init[3];
 static int16_t sc_hist_pos[3][320]; static uint32_t sc_hist_t[320]; static int sc_hist_n=0;
@@ -392,6 +401,14 @@ static float sc_med3(void){
 }
 static void sc_emit(void){
   if(!sc_active) return;
+  /* No-op segment (e.g. the duplicate WP1 set-target at repeat up
+     start: the axis is already there, the next set-target follows
+     within ~1 tick, so the host sees no BM rows in its window).
+     With <2 history samples there is no velocity or settle
+     information; emitting an instant-position SCORE line only
+     creates a host "segment present / host missing" mismatch
+     (round 5 run 1, device seg 2). Skip the emit. */
+  if(sc_hist_n<2){ sc_active=0; return; }
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   int n=sc_hist_n;
   /* V smoothness from cleaned history, forward 300 ms window */
@@ -463,7 +480,9 @@ static void sc_emit(void){
 static void sc_open(void){
   if(sc_active) sc_emit();
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
-  sc_seg++; sc_active=1; sc_fin=0; sc_open_tick=HAL_GetTick(); sc_glitch=0; sc_hist_n=0;
+  sc_seg++;
+  if(sc_suppress_next){ sc_suppress_next=0; sc_active=0; sc_fin=0; sc_hist_n=0; return; }
+  sc_active=1; sc_fin=0; sc_open_tick=HAL_GetTick(); sc_glitch=0; sc_hist_n=0;
   for(int i=0;i<3;i++){ sc_start[i]=b1_start[i]; sc_tgt[i]=a[i]->target_position; sc_pos[i]=a[i]->current_position; sc_prev_raw[i]=a[i]->current_position; sc_prev_init[i]=1; }
 }
 static void sc_finish(void){
@@ -560,6 +579,10 @@ void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t t
     horizontal_actuator.state = SYSTEM_MOVING;
     tilt_actuator.state = SYSTEM_MOVING;
     CalculateSyncFactor();
+    /* The init variant opens the repeat home segment (plus single
+       moves and seg: diagnostics); its SCORE is suppressed, see
+       sc_suppress_next. Repeat up/down segments use withoutInit. */
+    sc_suppress_next=1;
     b1_plan();
     if((Lifter_Error_Debug!=0) || (Actuator_debug!=0))
     {

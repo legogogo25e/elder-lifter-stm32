@@ -270,6 +270,19 @@ def main():
         m = FIN_RE.search(e["text"])
         if m:
             fins.append({"up": e["up"], "pos": [float(m.group(1)), float(m.group(2)), float(m.group(3))]})
+    # Home segment (user decision 2026-12-07): the repeat return
+    # segment is out of test scope. It is the first set-target after
+    # each "repeat run start" event. It is still reported in the
+    # segment table, but never scored or cross-checked. Without a
+    # repeat-run marker (e.g. seg: logs) nothing is excluded.
+    run_starts = [e["up"] for e in events
+                  if e["up"] is not None and "repeat run start" in e["text"]]
+    home_idx = set()
+    for rs in run_starts:
+        for si, s in enumerate(segs):
+            if s["set_up"] is not None and s["set_up"] >= rs and si not in home_idx:
+                home_idx.add(si)
+                break
     for si, s in enumerate(segs):
         start_up = s["set_up"]
         end_up = segs[si+1]["set_up"] if si + 1 < len(segs) else None
@@ -358,7 +371,8 @@ def main():
     seg_reports = []
     for si, s in enumerate(segs):
         if s["i0"] is None:
-            seg_reports.append({"seg": si, "cmd": s["cmd"], "error": "no BM rows"})
+            seg_reports.append({"seg": si, "cmd": s["cmd"], "eff": s["eff"],
+                                "home": si in home_idx, "error": "no BM rows"})
             continue
         i0, i1 = s["i0"], s["i1"]
         # Segment start: median of the first 3 cleaned samples (see
@@ -369,7 +383,7 @@ def main():
         traveled = [planned[a] >= 5 * TOL[a] for a in range(3)]
         rep = {"seg": si, "cmd": s["cmd"], "eff": s["eff"], "i0": i0, "i1": i1,
                "start_tick": rows[i0]["tick"], "planned": planned,
-               "traveled": traveled,
+               "traveled": traveled, "home": si in home_idx,
                "fin_pos": s["fin"]["pos"] if s["fin"] else None}
         settles = []
         for a in range(3):
@@ -434,13 +448,32 @@ def main():
                                 "err_eff": [r["pos"][a] - eff[a] for a in range(3)]})
     out["advance_events"] = adv
 
-    # SCORE cross-check (host authoritative)
+    # SCORE cross-check (host authoritative). Scores arrive in
+    # segment order; match each to the next host segment with the
+    # same effective target, walking forward. Home segments and
+    # segments with no BM rows are excluded from comparison on both
+    # sides: the device never emits for them (home: init-variant
+    # open; no-op: <2 history samples), and old firmware that did
+    # emit for them still aligns because matching is by target, not
+    # by position. A scored host segment skipped by the walk has no
+    # SCORE line; a SCORE line with no remaining matching segment is
+    # reported as present/host-missing.
     mismatches = []
-    for si, sc in enumerate(scores):
-        if si >= len(seg_reports) or "settles" not in seg_reports[si]:
-            mismatches.append({"seg": si, "field": "segment", "score": "present", "host": "missing"})
+    p = 0
+    nseg = len(seg_reports)
+    for sc in scores:
+        while p < nseg and segs[p]["eff"] != sc["tgt"]:
+            rep_p = seg_reports[p]
+            if "settles" in rep_p and not rep_p.get("home"):
+                mismatches.append({"seg": rep_p["seg"], "field": "score", "score": "missing", "host": "present"})
+            p += 1
+        if p >= nseg:
+            mismatches.append({"seg": sc["seg"], "field": "segment", "score": "present", "host": "missing"})
             continue
-        rep = seg_reports[si]
+        rep = seg_reports[p]
+        p += 1
+        if rep.get("home") or "settles" not in rep:
+            continue
         for a in range(3):
             # Settled axes: compare landing errors. Unsettled axes:
             # SCORE err is the advance error at emit; host equivalent is
@@ -454,23 +487,29 @@ def main():
                 fin_a = (rep.get("fin_pos") or [None, None, None])[a]
                 host_err = anchor_clean(despiked(rows, rep["i0"], rep["i1"], a), a, fin_a)[-1] - rep["eff"][a] if "i1" in rep else None
             if host_err is not None and abs(sc["err"][a] - host_err) > 3:
-                mismatches.append({"seg": si, "field": f"err[{a}]", "score": sc["err"][a], "host": host_err})
+                mismatches.append({"seg": rep["seg"], "field": f"err[{a}]", "score": sc["err"][a], "host": host_err})
         host_spread = rep.get("settle_spread_traveled_ms")
         if host_spread is not None and sc["spread"] >= 0 and abs(sc["spread"] - host_spread) > 200:
-            mismatches.append({"seg": si, "field": "spread", "score": sc["spread"], "host": host_spread})
+            mismatches.append({"seg": rep["seg"], "field": "spread", "score": sc["spread"], "host": host_spread})
         host_delay = rep.get("v_start_delay_ms")
         if host_delay is not None and sc["v_delay"] >= 0 and abs(sc["v_delay"] - host_delay) > 200:
-            mismatches.append({"seg": si, "field": "v_delay", "score": sc["v_delay"], "host": host_delay})
+            mismatches.append({"seg": rep["seg"], "field": "v_delay", "score": sc["v_delay"], "host": host_delay})
         vsm = rep.get("v_seg_smoothness", {})
         host_cv = vsm.get("vel_cv")
         if host_cv is not None and abs(sc["v_cv"] - host_cv) > 0.02:
-            mismatches.append({"seg": si, "field": "v_cv", "score": sc["v_cv"], "host": host_cv})
+            mismatches.append({"seg": rep["seg"], "field": "v_cv", "score": sc["v_cv"], "host": host_cv})
         host_jerk = vsm.get("jerk_rms")
         if host_jerk and abs(sc["v_jerk"] - host_jerk) > 0.1 * host_jerk:
-            mismatches.append({"seg": si, "field": "v_jerk", "score": sc["v_jerk"], "host": host_jerk})
+            mismatches.append({"seg": rep["seg"], "field": "v_jerk", "score": sc["v_jerk"], "host": host_jerk})
         host_pauses = vsm.get("pause_count")
         if host_pauses is not None and sc["v_pauses"] != host_pauses:
-            mismatches.append({"seg": si, "field": "v_pauses", "score": sc["v_pauses"], "host": host_pauses})
+            mismatches.append({"seg": rep["seg"], "field": "v_pauses", "score": sc["v_pauses"], "host": host_pauses})
+    # Scored host segments the walk never reached have no SCORE line.
+    while p < nseg:
+        rep_p = seg_reports[p]
+        if "settles" in rep_p and not rep_p.get("home"):
+            mismatches.append({"seg": rep_p["seg"], "field": "score", "score": "missing", "host": "present"})
+        p += 1
     out["score_mismatch"] = mismatches
     out["scores"] = scores
 
@@ -483,11 +522,12 @@ def main():
     print("| seg | eff target | settle err V/H/T | spread | v_delay |")
     print("|---|---|---|---|---|")
     for rep in seg_reports:
+        tag = " home(excluded)" if rep.get("home") else ""
         if "settles" not in rep:
-            print(f"| {rep['seg']} | {rep['cmd']} | no BM rows | | |")
+            print(f"| {rep['seg']} | {rep['cmd']} | no BM rows{tag} | | |")
             continue
         errs = "/".join(str(int(st["err_eff"])) if st["err_eff"] is not None else "?" for st in rep["settles"])
-        print(f"| {rep['seg']} | {rep['eff']} | {errs} | {rep['settle_spread_traveled_ms']} | {rep.get('v_start_delay_ms')} |")
+        print(f"| {rep['seg']} | {rep['eff']} | {errs} | {rep['settle_spread_traveled_ms']} | {rep.get('v_start_delay_ms')} |{tag}")
     if mismatches:
         print("SCORE mismatches:", json.dumps(mismatches))
 
