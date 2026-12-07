@@ -29,3 +29,4 @@ GitHub Issues 跟踪（2026-12-04 建立）：#1 第五批 H 终端落点、#2 �
 15. **每电机最小占空比未 commit**：Motor.c per-motor min（VER10/HOR15/TILT20/LATCH30，固件 1b7dafad）已上板，未 commit；带载启动门槛未测，空载值是否适用于带载待定。
 16. **AGENTS.md §1 过时**：仍写旧「Motor 最小占空比 30%」与旧代码范围，未同步每电机最小值与临时轮询例外；待上述两项定版后更新。
 17. **tilt 物理检查未做**：379 硬停判断为物理行程末端，推杆行程/连杆/编码器安装的物理检查未做。
+18. **repeat home 回位階段 V 不下降（2026-12-07 第 5 輪 run 3，TF 段 1229）**：回位段 V 全程停在 14015、輸出 0.0、誤差 −12137，H/T 正常回位；FinishMotion `ver:14015, hor:6001, tilt:157`。後果：上行段 V 已在全部目標之上，只移動約 92 counts，全軌 V CV/jerk 為 null。另同輪 seg 5（終錨段）FinishMotion 後 V 反向（host `post_fin_nonzero_out_rows=4`，`post_fin_reverse_axes=[1,0,0]`）。Home 段已於 2026-12-07 由用戶確認不納入測試範圍，故不阻塞 SCORE 驗證；但屬真實控制／任務行為，待另行調查（控制／任務層，非 SCORE 口徑）。
