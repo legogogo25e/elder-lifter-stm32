@@ -489,6 +489,27 @@ static void gl_snapshot_seg_end(void){
    a power cycle. A new SetTarget / SetTarget_withoutInit / run:1 while
    latched prints "REFUSED: fault latched" and does not move. */
 static uint8_t gl_fault_latched=0;
+/* Boot-sync gate (step-7 smoke fix, Refs #4): the gate feed in
+   ActuatorSystem_Update runs only while Encoder_Ready() is true, so
+   INIT can never complete on five pre-sync 0s (Encoder_Read returns
+   encoder.Value[], zero-initialised until each axis's first Modbus
+   response). While !Encoder_Ready(), last_good / gate age / INIT are
+   untouched. Boot-sync timeout (same "rejection is never silent
+   forever" principle): if no axis has ever synced within 50 Update
+   ticks (5 s at 10 Hz) after boot, enter FAULT on the first axis whose
+   Raw_Value is still 0, reason NO_SYNC, via gl_enter_fault (same
+   format: FAULT <axis> NO_SYNC <rem> <tick>, rem = target - gated,
+   0 at boot with no plan active). Normal sync completes ~1.2 s after
+   boot (1 s boot encoder pause + ~200 ms poll of 3 axes), so 5 s
+   cannot misfire in normal operation. Once any sync has been seen
+   (gl_sync_seen) the timeout is permanently disarmed; later loss of
+   sync is the gate's N_FAULT business, not this path's. The counter
+   is boot-anchored and is NOT reset by stop:1, so a still-unsynced
+   encoder re-faults on the next tick after a clear -- the condition
+   persists, and silence would be a lie. */
+#define GL_NOSYNC_TICKS 50
+static uint8_t gl_sync_seen=0;
+static uint8_t gl_nosync_ticks=0;
 static void gl_enter_fault(int i, const char *reason, float rem){
   if(gl_fault_latched) return;
   gl_fault_latched=1;
@@ -1198,7 +1219,19 @@ float progress;
         uint32_t el=HAL_GetTick()-b1_seg_start; progress=(float)el/(float)b1_seg_T; if(progress>1)progress=1;
         for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); if(gl_hook.armed && gl_hook.axis==i){ aa[i]->current_position=(float)gl_hook.value; if(--gl_hook.count==0){ gl_hook.armed=0; printf("GLITCH OFF %s auto\n", gl_axis_name(i)); } } float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }        { uint32_t now=HAL_GetTick(); float dt_s=(float)(now-gl_last_update_tick)/1000.0f; if(dt_s<0.01f)dt_s=0.01f; if(dt_s>0.5f)dt_s=0.5f; gl_last_update_tick=now;
           gl_dt_ms=dt_s*1000.0f;
-          for(int i=0;i<3;i++){ float vplan=fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f); int dirp=(b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0); gl_update(i,aa[i]->current_position,now,dt_s,vplan,dirp,gl_prev_duty[i],vplan*dt_s); } }
+          if(Encoder_Ready()){
+            /* Gate feed: only on live encoder data. While !Encoder_Ready()
+               the raw positions are pre-sync 0s; feeding them would let
+               INIT anchor last_good=0 and fault the first real reading. */
+            gl_sync_seen=1; gl_nosync_ticks=0;
+            for(int i=0;i<3;i++){ float vplan=fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f); int dirp=(b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0); gl_update(i,aa[i]->current_position,now,dt_s,vplan,dirp,gl_prev_duty[i],vplan*dt_s); }
+          }else if(!gl_sync_seen){
+            /* Boot-sync timeout: never silent forever. */
+            if(gl_nosync_ticks<GL_NOSYNC_TICKS) gl_nosync_ticks++;
+            if(gl_nosync_ticks>=GL_NOSYNC_TICKS){
+              for(int i=0;i<3;i++) if(encoder.Raw_Value[i]==0){ gl_enter_fault(i, "NO_SYNC", aa[i]->target_position-gl_gated[i]); break; }
+            }
+          } }
 
         for(int i=0;i<3;i++){ if(gl_gate_fault[i] && !b1_fault[i]) gl_enter_fault(i, "N_FAULT", aa[i]->target_position-gl_gated[i]); }
         for(int i=0;i<3;i++){ float d=b1_plan_ok?b1_axis_duty(i,progress):0; gl_prev_duty[i]=d; SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; else if(!b1_fault[i]) aa[i]->state=SYSTEM_MOVING; }
