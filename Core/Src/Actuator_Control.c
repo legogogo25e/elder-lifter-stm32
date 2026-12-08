@@ -511,6 +511,12 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
 #ifndef CC_V_DUTY_SLEW
 #define CC_V_DUTY_SLEW 8.0f
 #endif
+#ifndef CC_V_DOWN_ZONE
+#define CC_V_DOWN_ZONE 1800.0f
+#endif
+#ifndef CC_V_UP_ZONE
+#define CC_V_UP_ZONE 900.0f
+#endif
 static float cc_v_hist_pos[4];
 static uint32_t cc_v_hist_tick[4];
 static uint8_t cc_v_hist_n=0;
@@ -538,7 +544,12 @@ static float cc_v_cap(float dir,float rem_along,float *zone){
   float floor_duty=(dir>0)?16.0f:10.0f;
   float cap=scale*(low+rem_along*k);
   if(cap<floor_duty) cap=floor_duty;
-  *zone=700.0f*scale;
+  /* Calibration 2026-12-08: zone 700 gave only ~0.3 s of deceleration
+     and true speed at rem300 stayed 1196-1450 counts/s for low/k
+     tiers 20/0.04, 14/0.04, 10/0.033 (duty slew 8/tick also bound).
+     Down zone widened to 1800 so cap bites near cruise duty and
+     decelerates over ~1 s; up keeps 900 (gravity assists stopping). */
+  *zone=((dir>0)?CC_V_UP_ZONE:CC_V_DOWN_ZONE)*scale;
   return cap;
 }
 static float cc_v_slew(void){
