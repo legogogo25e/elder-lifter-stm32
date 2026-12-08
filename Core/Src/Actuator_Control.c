@@ -74,6 +74,7 @@ static float total_speed_factor;
 // Subroutine -----------------------------------------------------
 void ActuatorSystem_Init(void);
 void ActuatorSystem_Update(void);
+static void gl_init_tick(uint32_t now);
 SystemState ActuatorSystem_GetState(void);
 static void InitActuator(Actuator* actuator);
 static void InitActuator_Nonstop(Actuator* actuator);
@@ -90,6 +91,7 @@ void Actuator_Control_Init(void)
 	ActuatorSystem_Init();
     current_state = SYSTEM_IDLE;
     total_speed_factor = 1;
+    gl_init_tick(HAL_GetTick());
 }
 
 void Actuator_Set_Debug(uint8_t enable)
@@ -320,6 +322,144 @@ static float b1_clamp(float v,float lo,float hi){return v<lo?lo:(v>hi?hi:v);}
 static float b1_v_cruise(float pct,int up){ if(pct<=30) return up?780:1100; if(pct>=100) return up?2700:2900; return up?1400:1600; }
 static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return 1700; return 900; }
 static float b1_t_cruise(float pct){ if(pct<=30) return 20; if(pct>=100) return 60; return 35; }
+/* ---- Done-latch fix, Phase 2 step 1: gated-position layer (spec §3.1) ----
+   One glitch-rejected (gated) position per axis, computed once per Update
+   tick from the raw encoder reading. Steps 2-5 consume it; this step only
+   builds the layer and feeds it (no control decision changes yet).
+   Constants are the plan's fixed values, measured on round-6 run 1
+   (spec §1.4): max legitimate per-tick |d| V 235 / H 318 / T 8 counts;
+   glitch value 1671 (V encoder only: H genuinely passes through
+   1661-1681 and H/T never read 1671 in 5,857 + 4,641 BM rows, so the
+   1671-specific rules are V-only, matching logic_new in
+   tools/replay_gated.py). E4 verdict (step 0): no wrap in range, gate
+   deltas are LINEAR, no modular arithmetic.
+   Rules, in the order logic_new applies them (any divergence between
+   this C code and logic_new on the replay is a bug in one of the two):
+   1. frozen-run tracking on the raw stream (|d|<=2 runs);
+   2. power-up INIT: 5 mutually consistent samples (each within D0 of
+      the previous, all within +-2 of the first) before the gate arms;
+      the first sample after boot is never trusted alone;
+   3. known-bad value (V only): |raw-1671|<=10 rejected while
+      |last_good-1671|>100;
+   4. slew gate: |raw-last_good| <= allowance, allowance =
+      min(D0(dt) + v_plan*age*dt, 2*D0), D0(dt) =
+      max(1.5*max_legit|d|, 2*v_max*dt), dt = measured tick interval;
+   5. ambiguous-zone consistency (V only, samples within +-10 of 1671
+      while |last_good-1671|<=D0): the sample must agree with the
+      extrapolation from the last two good samples within one axis
+      tolerance (REVISION 1: scoped to 1671-valued samples only; the
+      plan-literal form rejected genuine stale-read recovery jumps);
+   6. constant-value suspect (REVISION 3: zone-scoped to
+      |last_good-1671|<=D0): a >=3-tick near-identical raw run while a
+      non-zero duty is commanded and expected motion exceeds tolerance
+      is rejected as "frozen";
+   7. candidate resync (NOT "N agreeing samples"): while rejecting,
+      track a candidate; 3 consecutive steps each <=D0 from the
+      previous candidate, moving in the planned direction, resync
+      last_good to the candidate. A constant 1671 run never resyncs
+      (zero step, no planned-direction motion).
+   8. N_FAULT = 15 ticks with no valid sample -> gate fault (latched
+      here; the motion-level FAULT terminal state is step 5).
+   A rejected sample never updates last_good; the gated position holds
+   the last good value and its age (ticks) is counted. RAM: small
+   static state only (~200 B; bss ceiling 17,000 B).
+   BEGIN GATE BLOCK -- tools/check_c_gate.py extracts this region
+   verbatim and compiles it on host against logic_new; keep it
+   self-contained (only <math.h> float ops, no HAL calls). */
+#define GL_N_FAULT 15
+#define GL_N_INIT 5
+#define GL_GLITCH_VALUE 1671.0f
+static float gl_last_good[3], gl_prev_good[3];
+static uint8_t gl_age[3];
+static uint8_t gl_init_done[3];
+static float gl_init_samples[3][GL_N_INIT];
+static uint8_t gl_init_n[3];
+static uint8_t gl_gate_fault[3];
+static uint32_t gl_gate_fault_tick[3];
+static float gl_cand[3], gl_cand_prev[3];
+static uint8_t gl_cand_run[3], gl_cand_valid[3];
+static float gl_prev_raw[3];
+static uint8_t gl_frozen_run[3], gl_has_prev_raw[3];
+static uint16_t gl_reject_count[3];
+static float gl_gated[3];
+static uint8_t gl_accepted[3];
+static float gl_prev_duty[3];
+static uint32_t gl_last_update_tick;
+static void gl_init_tick(uint32_t now){ gl_last_update_tick=now; }
+static float gl_d0(int i, float dt_s){
+  static const float maxlegit[3]={235.0f,318.0f,8.0f};
+  static const float vmax2[3]={5800.0f,3400.0f,180.0f};
+  float a=1.5f*maxlegit[i], b=vmax2[i]*dt_s;
+  return a>b?a:b;
+}
+/* Feed one raw sample; returns the gated position. Sets gl_accepted[i]
+   (1 = sample accepted / resynced, 0 = rejected / init / fault) and
+   gl_gated[i]. Mirrors Gate.update() in tools/replay_gated.py. */
+static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan, int dir_plan, float duty_prev, float expected_motion){
+  float tol=(i==0)?100.0f:((i==1)?30.0f:20.0f);
+  float d0v=gl_d0(i,dt_s);
+  if(gl_has_prev_raw[i] && fabsf(raw-gl_prev_raw[i])<=2.0f) gl_frozen_run[i]++;
+  else gl_frozen_run[i]=1;
+  gl_prev_raw[i]=raw; gl_has_prev_raw[i]=1;
+  if(!gl_init_done[i]){
+    if(gl_init_n[i]==0){ gl_init_samples[i][0]=raw; gl_init_n[i]=1; }
+    else{
+      float prev=gl_init_samples[i][gl_init_n[i]-1];
+      float first=gl_init_samples[i][0];
+      if(fabsf(raw-prev)<=d0v && fabsf(raw-first)<=2.0f){ gl_init_samples[i][gl_init_n[i]]=raw; gl_init_n[i]++; }
+      else{ gl_init_samples[i][0]=raw; gl_init_n[i]=1; }
+    }
+    if(gl_init_n[i]>=GL_N_INIT){
+      gl_init_done[i]=1;
+      gl_prev_good[i]=gl_init_samples[i][GL_N_INIT-2];
+      gl_last_good[i]=gl_init_samples[i][GL_N_INIT-1];
+      gl_age[i]=0;
+      gl_gated[i]=gl_last_good[i];
+      gl_accepted[i]=0;
+      return gl_gated[i];
+    }
+    gl_accepted[i]=0;
+    gl_gated[i]=raw;
+    return gl_gated[i];
+  }
+  if(gl_gate_fault[i]){ gl_accepted[i]=0; gl_gated[i]=gl_last_good[i]; return gl_gated[i]; }
+  uint8_t reason=0;
+  float allowance=d0v+v_plan*(float)gl_age[i]*dt_s;
+  float cap=2.0f*d0v; if(allowance>cap) allowance=cap;
+  if(i==0 && fabsf(raw-GL_GLITCH_VALUE)<=10.0f && fabsf(gl_last_good[i]-GL_GLITCH_VALUE)>100.0f) reason=1;
+  if(reason==0 && fabsf(raw-gl_last_good[i])>allowance) reason=2;
+  if(reason==0 && i==0 && fabsf(raw-GL_GLITCH_VALUE)<=10.0f && fabsf(gl_last_good[i]-GL_GLITCH_VALUE)<=d0v){
+    float pred=gl_last_good[i]+(gl_last_good[i]-gl_prev_good[i]);
+    if(fabsf(raw-pred)>tol) reason=3;
+  }
+  if(reason==0 && gl_frozen_run[i]>=3 && duty_prev!=0.0f && expected_motion>tol && fabsf(gl_last_good[i]-GL_GLITCH_VALUE)<=d0v) reason=4;
+  if(reason!=0){
+    gl_age[i]++;
+    gl_reject_count[i]++;
+    uint8_t resync=0;
+    if(!gl_cand_valid[i]){ gl_cand[i]=raw; gl_cand_valid[i]=1; gl_cand_run[i]=1; }
+    else{
+      float step=raw-gl_cand[i];
+      if(fabsf(step)<=d0v && dir_plan!=0 && step*(float)dir_plan>0.0f){
+        gl_cand_prev[i]=gl_cand[i]; gl_cand[i]=raw; gl_cand_run[i]++;
+        if(gl_cand_run[i]>=3){
+          gl_prev_good[i]=gl_cand_prev[i]; gl_last_good[i]=gl_cand[i]; gl_age[i]=0;
+          gl_cand_valid[i]=0; gl_cand_run[i]=0; resync=1;
+        }
+      }else{ gl_cand[i]=raw; gl_cand_run[i]=1; }
+    }
+    if(gl_age[i]>=GL_N_FAULT && !gl_gate_fault[i]){ gl_gate_fault[i]=1; gl_gate_fault_tick[i]=tick; }
+    if(resync){ gl_accepted[i]=1; gl_gated[i]=gl_last_good[i]; return gl_gated[i]; }
+    gl_accepted[i]=0; gl_gated[i]=gl_last_good[i]; return gl_gated[i];
+  }
+  gl_prev_good[i]=gl_last_good[i];
+  gl_last_good[i]=raw;
+  gl_age[i]=0;
+  gl_cand_valid[i]=0; gl_cand_run[i]=0;
+  gl_accepted[i]=1; gl_gated[i]=raw;
+  return raw;
+}
+/* END GATE BLOCK */
 /* Hybrid SCORE: advisory on-device segment metrics (debug-gated).
    Read-only w.r.t. control state; host panel_score.py is authoritative.
    Per-tick raw history is stored; at segment close the metrics are
@@ -925,8 +1065,10 @@ float progress;
     {
         Actuator* aa[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
         uint32_t el=HAL_GetTick()-b1_seg_start; progress=(float)el/(float)b1_seg_T; if(progress>1)progress=1;
-        for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }
-        for(int i=0;i<3;i++){ float d=b1_axis_duty(i,progress); SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; }
+        for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }        { uint32_t now=HAL_GetTick(); float dt_s=(float)(now-gl_last_update_tick)/1000.0f; if(dt_s<0.01f)dt_s=0.01f; if(dt_s>0.5f)dt_s=0.5f; gl_last_update_tick=now;
+          for(int i=0;i<3;i++){ float vplan=fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f); int dirp=(b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0); gl_update(i,aa[i]->current_position,now,dt_s,vplan,dirp,gl_prev_duty[i],vplan*dt_s); } }
+
+        for(int i=0;i<3;i++){ float d=b1_axis_duty(i,progress); gl_prev_duty[i]=d; SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; }
         for(int i=0;i<3;i++) b1_last_pos[i]=aa[i]->current_position;
         if(Actuator_debug!=0) printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error); sc_update();
     }
