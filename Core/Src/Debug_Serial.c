@@ -282,6 +282,24 @@ float temp_float;
 					printf("uart segment refused: estop \n");
 				return len;
 			}
+			/* TEMP (Phase 2 step 6, user decision 5): fault-injection hook
+			   for Phase 3 L2 negative controls. glitch:<axis>,<count>,<value>
+			   (axis 0=V 1=H 2=T) replaces that axis' RAW encoder input with
+			   <value> for <count> Update ticks; glitch:off disarms. Check
+			   glitch:off FIRST -- strtol fails on "off". Removed in Phase 4. */
+			if(len>=10 && memcmp(rx_data,"glitch:off",10)==0)
+			{
+				Actuator_Glitch_Disarm();
+				return len;
+			}
+			{
+				int gvals[3];
+				if(Extract_Ints("glitch:", rx_data, len, gvals, 3))
+				{
+					Actuator_Glitch_Arm((uint8_t)gvals[0], (uint16_t)gvals[1], (uint16_t)gvals[2]);
+					return len;
+				}
+			}
 		}
 
 	//	if(Extract_Keyword("buz:",&temp_float, rx_data))

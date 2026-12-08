@@ -10,6 +10,11 @@ typedef enum {
 void Actuator_Control_Init(void);
 void Actuator_Control_Handler(void);
 void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt);
+/* TEMP (Phase 2 step 6, user decision 5): fault-injection hook for Phase 3
+   L2 negative controls. Removed in Phase 4 with the hook in
+   Actuator_Control.c and the glitch: handler in Debug_Serial.c. */
+void Actuator_Glitch_Arm(uint8_t axis, uint16_t count, uint16_t value);
+void Actuator_Glitch_Disarm(void);
 void ActuatorSystem_SetTarget_withoutInit(uint16_t vertical, uint16_t horizontal, uint16_t tilt);
 void ActuatorSystem_ToggleTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt);
 void Show_Actuator_Speed(void);

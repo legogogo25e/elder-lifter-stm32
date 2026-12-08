@@ -509,6 +509,31 @@ static uint8_t gl_clear_fault(void){
   for(int i=0;i<3;i++){ b1_fault[i]=0; gl_gate_fault[i]=0; gl_gate_fault_tick[i]=0; gl_age[i]=0; gl_cand_valid[i]=0; gl_cand_run[i]=0; }
   return 1;
 }
+/* TEMP (step 6, user decision 5): fault-injection hook for Phase 3 L2
+   negative controls. While armed, the gated layer's RAW input for one
+   axis is replaced by <value> for <count> Update ticks, then the hook
+   auto-disarms. The replacement happens at the READ point
+   (aa[i]->current_position in ActuatorSystem_Update's read loop, right
+   after ReadPositionSensor) so b1_vel, BM, and the gate all see the
+   injected value, exactly like a real encoder glitch -- "before the
+   gate, never the gated output". The hook persists across replans
+   (counts Update ticks regardless; never auto-disarmed in b1_plan --
+   I4 needs the burst to span the double replan).
+   REMOVAL (Phase 4): delete this block, the two prototypes in
+   Actuator_Control.h, and the glitch: handler in Debug_Serial.c.
+   TEST build only, never the shipping candidate. */
+static struct { uint8_t armed; uint8_t axis; uint16_t count; uint16_t value; } gl_hook={0,0,0,0};
+void Actuator_Glitch_Arm(uint8_t axis, uint16_t count, uint16_t value){
+  if(axis>2 || count==0){ printf("GLITCH ARM refused: axis=%u count=%u value=%u (axis 0=V 1=H 2=T)\n", (unsigned)axis, (unsigned)count, (unsigned)value); return; }
+  gl_hook.armed=1; gl_hook.axis=axis; gl_hook.count=count; gl_hook.value=value;
+  printf("GLITCH ARM %s count=%u value=%u\n", gl_axis_name(axis), (unsigned)count, (unsigned)value);
+}
+void Actuator_Glitch_Disarm(void){
+  if(!gl_hook.armed) return;
+  printf("GLITCH OFF %s manual\n", gl_axis_name(gl_hook.axis));
+  gl_hook.armed=0; gl_hook.count=0;
+}
+
 
 
 /* Hybrid SCORE: advisory on-device segment metrics (debug-gated).
@@ -1171,7 +1196,7 @@ float progress;
     {
         Actuator* aa[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
         uint32_t el=HAL_GetTick()-b1_seg_start; progress=(float)el/(float)b1_seg_T; if(progress>1)progress=1;
-        for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }        { uint32_t now=HAL_GetTick(); float dt_s=(float)(now-gl_last_update_tick)/1000.0f; if(dt_s<0.01f)dt_s=0.01f; if(dt_s>0.5f)dt_s=0.5f; gl_last_update_tick=now;
+        for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); if(gl_hook.armed && gl_hook.axis==i){ aa[i]->current_position=(float)gl_hook.value; if(--gl_hook.count==0){ gl_hook.armed=0; printf("GLITCH OFF %s auto\n", gl_axis_name(i)); } } float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }        { uint32_t now=HAL_GetTick(); float dt_s=(float)(now-gl_last_update_tick)/1000.0f; if(dt_s<0.01f)dt_s=0.01f; if(dt_s>0.5f)dt_s=0.5f; gl_last_update_tick=now;
           gl_dt_ms=dt_s*1000.0f;
           for(int i=0;i<3;i++){ float vplan=fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f); int dirp=(b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0); gl_update(i,aa[i]->current_position,now,dt_s,vplan,dirp,gl_prev_duty[i],vplan*dt_s); } }
 
