@@ -728,9 +728,20 @@ static float cc_h_cap(float dir,float rem_along,float *zone){
   float floor_duty=(dir>0)?CC_H_POS_FLOOR:CC_H_NEG_FLOOR;
   float cap=low+rem_along*k;
   if(cap<floor_duty) cap=floor_duty;
-  *zone=(dir>0)?CC_H_POS_ZONE:CC_H_NEG_ZONE;
+  /* Calibration 2026-12-08 (TF seg 1582): at 100% tier H cruise
+     ~1700 counts/s and encoder jumps ~490 counts/300 ms; zone 1400
+     bit too late (rem1430 duty95 -> rem937 duty28 -> rem174 cut on
+     estimator spike v1903, stall warn, land -66). Widen zone with
+     speed tier above 50% (100% -> zone x2) so deceleration starts
+     earlier; cap formula/terminal duty unchanged, 30/50% paths
+     verbatim. */
+  float scale=b1_clamp(b1_speed_pct/50.0f,1.0f,2.0f);
+  *zone=((dir>0)?CC_H_POS_ZONE:CC_H_NEG_ZONE)*scale;
   return cap;
 }
+#ifndef CC_H_CUT_VMAX
+#define CC_H_CUT_VMAX 600.0f
+#endif
 /* Plan-start bookkeeping (step 2): b1_plan_ok gates the duty loop (no
    successful plan yet -> all outputs 0); gl_seg_end_* snapshots the
    gated position when a segment ends (FinishMotion or Stop) for the
@@ -1164,6 +1175,10 @@ static float b1_axis_duty(int i, float progress){
   }
   float rem=x->target_position-gl_gated[i]; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
   float v_along=((i==0)?cc_v_vel:((i==1)?cc_h_vel:b1_vel[i]))*dir; if(v_along<0)v_along=0;
+  /* H estimator-spike guard: cruise-speed gated velocity (TF seg
+     1582 v1903 at rem174, 100% tier) must not inflate the cut
+     threshold into an early stop-short cut. */
+  if(i==1 && v_along>CC_H_CUT_VMAX) v_along=CC_H_CUT_VMAX;
   float coast_t=(i==0)?(dir>0?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T):((i==1)?((dir>0)?CC_H_POS_COAST_T:CC_H_NEG_COAST_T):0.15f);
   float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS):3);
   if(!b1_cut[i] && (i!=2 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
