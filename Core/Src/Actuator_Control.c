@@ -327,6 +327,7 @@ static float b1_settle_ms[3], b1_settle_ref[3];
 static float b1_t_stall_ref=0;
 static uint32_t b1_t_stall_start=0;
 static int b1_t_stall_dir=0;
+static float b1_t_boost=0;
 static float b1_speed_pct=50;
 static float b1_clamp(float v,float lo,float hi){return v<lo?lo:(v>hi?hi:v);}
 static float b1_v_cruise(float pct,int up){ if(pct<=30) return up?780:1100; if(pct>=100) return up?2700:2900; return up?1400:1600; }
@@ -1036,7 +1037,7 @@ static uint8_t b1_plan(void){
     }
   }
   for(int i=0;i<3;i++){ a[i]->target_position=b1_clamp(a[i]->target_position, a[i]->min_position, lim[i]); b1_start[i]=gl_gated[i]; b1_dist[i]=a[i]->target_position-gl_gated[i]; b1_done[i]=(fabsf(b1_dist[i])<=a[i]->target_tolerance); b1_cut[i]=0; b1_still[i]=0; b1_degraded[i]=0; b1_redrive_budget[i]=GL_REDRIVE_BUDGET; b1_fault[i]=0; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; b1_last_pos[i]=gl_gated[i]; b1_vel[i]=0; }
-  b1_t_stall_start=0; b1_t_stall_dir=0; b1_t_stall_ref=gl_gated[2];
+  b1_t_stall_start=0; b1_t_stall_dir=0; b1_t_stall_ref=gl_gated[2]; b1_t_boost=0;
   float Tv=fabsf(b1_dist[0])/b1_v_cruise(b1_speed_pct,b1_dist[0]>=0)*1000;
   float Th=fabsf(b1_dist[1])/b1_h_cruise(b1_speed_pct)*1000;
   float Tt=fabsf(b1_dist[2])/b1_t_max_speed(b1_dist[2])*1000;
@@ -1108,7 +1109,7 @@ static float b1_axis_duty(int i, float progress){
       }
     }
   }else if(i==1){ float cap=18+rem_along*0.03f; if(rem_along<700 && duty>cap)duty=cap; }
-  else { float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
+  else { float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; duty+=b1_t_boost; }
   float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; if(duty>95)duty=95;
   if(i==2){
     /* T stall: window net progress toward target. Slow legitimate
@@ -1122,9 +1123,10 @@ static float b1_axis_duty(int i, float progress){
       }else if(now-b1_t_stall_start>=(uint32_t)CC_T_STALL_WIN_MS){
         float progress=(gl_gated[i]-b1_t_stall_ref)*(float)sdir;
         b1_t_stall_start=now; b1_t_stall_ref=gl_gated[i];
+        if(progress>CC_T_STALL_MIN_PROGRESS) b1_t_boost=0;
         if(progress<=CC_T_STALL_MIN_PROGRESS){
           if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
-          else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; b1_t_stall_start=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
+          else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; b1_t_stall_start=0; b1_t_boost+=20.0f; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
           else { b1_terminal_warn(i, "retry-exhausted", rem, "stall"); return 0; }
         }
       }
