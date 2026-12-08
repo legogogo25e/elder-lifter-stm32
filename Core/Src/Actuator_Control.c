@@ -323,11 +323,90 @@ static float b1_start[3], b1_dist[3], b1_cruise_duty[3], b1_last_pos[3], b1_vel[
 static uint8_t b1_done[3], b1_cut[3], b1_still[3], b1_fault[3], b1_degraded[3];
 static uint8_t b1_redrive_budget[3];
 static float b1_settle_ms[3], b1_settle_ref[3];
+/* T stall window state (tilt landing fix): net-progress window, T only. */
+static float b1_t_stall_ref=0;
+static uint32_t b1_t_stall_start=0;
+static int b1_t_stall_dir=0;
 static float b1_speed_pct=50;
 static float b1_clamp(float v,float lo,float hi){return v<lo?lo:(v>hi?hi:v);}
 static float b1_v_cruise(float pct,int up){ if(pct<=30) return up?780:1100; if(pct>=100) return up?2700:2900; return up?1400:1600; }
 static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return 1700; return 900; }
-static float b1_t_cruise(float pct){ if(pct<=30) return 20; if(pct>=100) return 60; return 35; }
+/* T speed planning (user correction 2026-12-08 17:57): T is the
+   slowest actuator and must chase the others to synchronize, not
+   scale down with overall speed%. Planning cap is the calibrated
+   safe maximum (direction-specific, speed%-independent); segment
+   duration extends only when T at full chase cannot keep up.
+   Duty feedforward tracks required vt=|Tdist|/duration.
+   Calibrated 2026-12-08 empty load (TF seg 1562, relay capture):
+   duty 48-49 -> 49-58 counts/s, 68-74 -> 73-92, 84-91 -> 93-110,
+   landing within +/-6 at 154/369; safe planning max 80 both
+   directions, FF base12/k0.7 (vt80 -> duty68). */
+#ifndef CC_T_MAX_POS_SPEED
+#define CC_T_MAX_POS_SPEED 80.0f
+#endif
+#ifndef CC_T_MAX_NEG_SPEED
+#define CC_T_MAX_NEG_SPEED 80.0f
+#endif
+#ifndef CC_T_FF_BASE
+#define CC_T_FF_BASE 12.0f
+#endif
+#ifndef CC_T_FF_K
+#define CC_T_FF_K 0.7f
+#endif
+static float b1_t_max_speed(float dist){ return dist>=0?CC_T_MAX_POS_SPEED:CC_T_MAX_NEG_SPEED; }
+/* ---- Tilt landing fix (spec 2026-12-08, user-approved 17:50; RED
+   tools/replay_tilt.py commit bf2b7a7): T-only terminal approach cap
+   plus window net-progress stall detection. The shared H/T cap
+   (rem<700, low=28) always bound on the 312-count T span, holding
+   output at 27-33.5 and speed at 8-11 counts/s vs planned 35; the
+   per-tick still detector then misclassified ~1 count/tick slow
+   motion as stall. T cap now bites only in a short terminal zone
+   (direction-specific low/k/zone/floor, monotonic decel, anti-
+   stiction floor); H cap formula/params verbatim unchanged, V
+   cut/coast untouched. T stall: net progress toward target over
+   CC_T_STALL_WIN_MS must exceed CC_T_STALL_MIN_PROGRESS counts,
+   else redrive/degraded as before; V/H per-tick still detector
+   unchanged. Calibration variants override CC_T_* at compile time
+   (-DCC_T_POS_LOW=... etc.); restore = rebuild with defaults. */
+#ifndef CC_T_POS_LOW
+#define CC_T_POS_LOW 30.0f
+#endif
+#ifndef CC_T_POS_K
+#define CC_T_POS_K 0.25f
+#endif
+#ifndef CC_T_POS_ZONE
+#define CC_T_POS_ZONE 90.0f
+#endif
+#ifndef CC_T_POS_FLOOR
+#define CC_T_POS_FLOOR 26.0f
+#endif
+#ifndef CC_T_NEG_LOW
+#define CC_T_NEG_LOW 30.0f
+#endif
+#ifndef CC_T_NEG_K
+#define CC_T_NEG_K 0.25f
+#endif
+#ifndef CC_T_NEG_ZONE
+#define CC_T_NEG_ZONE 90.0f
+#endif
+#ifndef CC_T_NEG_FLOOR
+#define CC_T_NEG_FLOOR 26.0f
+#endif
+#ifndef CC_T_STALL_WIN_MS
+#define CC_T_STALL_WIN_MS 1000
+#endif
+#ifndef CC_T_STALL_MIN_PROGRESS
+#define CC_T_STALL_MIN_PROGRESS 2.0f
+#endif
+static float b1_t_cap(float dir,float rem_along,float *zone){
+  float low=(dir>0)?CC_T_POS_LOW:CC_T_NEG_LOW;
+  float k=(dir>0)?CC_T_POS_K:CC_T_NEG_K;
+  float floor_duty=(dir>0)?CC_T_POS_FLOOR:CC_T_NEG_FLOOR;
+  float cap=low+rem_along*k;
+  if(cap<floor_duty) cap=floor_duty;
+  *zone=(dir>0)?CC_T_POS_ZONE:CC_T_NEG_ZONE;
+  return cap;
+}
 /* ---- Done-latch fix, Phase 2 step 1: gated-position layer (spec §3.1) ----
    One glitch-rejected (gated) position per axis, computed once per Update
    tick from the raw encoder reading. Steps 2-5 consume it; this step only
@@ -950,14 +1029,15 @@ static uint8_t b1_plan(void){
     }
   }
   for(int i=0;i<3;i++){ a[i]->target_position=b1_clamp(a[i]->target_position, a[i]->min_position, lim[i]); b1_start[i]=gl_gated[i]; b1_dist[i]=a[i]->target_position-gl_gated[i]; b1_done[i]=(fabsf(b1_dist[i])<=a[i]->target_tolerance); b1_cut[i]=0; b1_still[i]=0; b1_degraded[i]=0; b1_redrive_budget[i]=GL_REDRIVE_BUDGET; b1_fault[i]=0; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; b1_last_pos[i]=gl_gated[i]; b1_vel[i]=0; }
+  b1_t_stall_start=0; b1_t_stall_dir=0; b1_t_stall_ref=gl_gated[2];
   float Tv=fabsf(b1_dist[0])/b1_v_cruise(b1_speed_pct,b1_dist[0]>=0)*1000;
   float Th=fabsf(b1_dist[1])/b1_h_cruise(b1_speed_pct)*1000;
-  float Tt=fabsf(b1_dist[2])/b1_t_cruise(b1_speed_pct)*1000;
+  float Tt=fabsf(b1_dist[2])/b1_t_max_speed(b1_dist[2])*1000;
   float T=Tv; if(Th>T)T=Th; if(Tt>T)T=Tt; if(T<800)T=800;
   b1_seg_T=(uint32_t)T; b1_seg_start=HAL_GetTick();
   { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
-  float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(20+vt*0.8,24,95);
+  float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+vt*CC_T_FF_K,20,95);
   gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); sc_open();
   return 1;
 }
@@ -977,7 +1057,7 @@ static float b1_axis_duty(int i, float progress){
     if(fabsf(rem0)>x->target_tolerance){
       if(rem_along0>x->target_tolerance && b1_redrive_budget[i]>0){
         b1_redrive_budget[i]--;
-        b1_done[i]=0; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0;
+        b1_done[i]=0; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; if(i==2)b1_t_stall_start=0;
         printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0, b1_redrive_budget[i]);
         /* fall through to the drive computation below */
       }else if(rem_along0>x->target_tolerance){
@@ -1001,7 +1081,7 @@ static float b1_axis_duty(int i, float progress){
     else { b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; }
     if(b1_settle_ms[i]>=500){
       if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f settled\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
-      else if(rem_along>x->target_tolerance && b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
+      else if(rem_along>x->target_tolerance && b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; if(i==2)b1_t_stall_start=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
       else if(rem_along<-x->target_tolerance){ b1_terminal_warn(i, "overshoot", rem, "settle"); }
       else { b1_terminal_warn(i, "retry-exhausted", rem, "settle"); }
     }
@@ -1020,9 +1100,29 @@ static float b1_axis_duty(int i, float progress){
         if(duty<prev-slew)duty=prev-slew;
       }
     }
-  }else { float low=(i==1)?18:28; float cap=low+rem_along*0.03f; if(rem_along<700 && duty>cap)duty=cap; }
+  }else if(i==1){ float cap=18+rem_along*0.03f; if(rem_along<700 && duty>cap)duty=cap; }
+  else { float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
   float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; if(duty>95)duty=95;
-  if(duty!=0.0f && gl_accepted[i]){
+  if(i==2){
+    /* T stall: window net progress toward target. Slow legitimate
+       motion (~1 count/tick) accumulates >CC_T_STALL_MIN_PROGRESS
+       over the window and never consumes redrive budget; a true
+       stall degrades after budget+1 bounded windows. */
+    if(duty!=0.0f && gl_accepted[i]){
+      uint32_t now=HAL_GetTick(); int sdir=(dir>0)?1:-1;
+      if(b1_t_stall_start==0 || b1_t_stall_dir!=sdir){
+        b1_t_stall_start=now; b1_t_stall_dir=sdir; b1_t_stall_ref=gl_gated[i];
+      }else if(now-b1_t_stall_start>=(uint32_t)CC_T_STALL_WIN_MS){
+        float progress=(gl_gated[i]-b1_t_stall_ref)*(float)sdir;
+        b1_t_stall_start=now; b1_t_stall_ref=gl_gated[i];
+        if(progress<=CC_T_STALL_MIN_PROGRESS){
+          if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
+          else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; b1_t_stall_start=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
+          else { b1_terminal_warn(i, "retry-exhausted", rem, "stall"); return 0; }
+        }
+      }
+    }else b1_t_stall_start=0;
+  }else if(duty!=0.0f && gl_accepted[i]){
     if(fabsf(gl_gated[i]-b1_last_pos[i])<=2) b1_still[i]++; else b1_still[i]=0;
     if(b1_still[i]>=3){
       if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }

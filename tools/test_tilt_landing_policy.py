@@ -29,6 +29,17 @@ class TiltLandingPolicyTest(unittest.TestCase):
             "missing T window net-progress stall detection",
         )
 
+    def test_t_planning_not_speed_pct_scaled(self):
+        # User correction 2026-12-08 17:57: T chases sync at its
+        # calibrated safe maximum, independent of overall speed%.
+        self.assertFalse(
+            "b1_t_cruise(b1_speed_pct)" in SRC,
+            "T planning still scales with speed%",
+        )
+        self.assertTrue("CC_T_MAX_POS_SPEED" in SRC, "missing T pos safe max")
+        self.assertTrue("CC_T_MAX_NEG_SPEED" in SRC, "missing T neg safe max")
+        self.assertTrue("CC_T_FF_" in SRC, "missing T duty feedforward params")
+
     def test_vh_still_detector_retained(self):
         self.assertTrue("b1_still[i]>=3" in SRC, "V/H still detector removed")
 
