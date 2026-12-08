@@ -865,6 +865,47 @@ void Actuator_Glitch_Disarm(void){
   printf("GLITCH OFF %s manual\n", gl_axis_name(gl_hook.axis));
   gl_hook.armed=0; gl_hook.count=0;
 }
+/* TEMP (L2 I10/I11, user-selected software stall simulation
+   2026-12-08): freeze one axis' RAW input at the true value captured
+   on the first armed Update tick, for <count> ticks, optionally
+   overlaying a 1671 burst at [burst_at, burst_at+burst_count).
+   Repeated constant samples are gate-accepted as stillness (away
+   from the 1671 zone), exercising still/redrive/retry-exhausted
+   without physically blocking the axis. On manual/auto disarm the
+   next true sample TEMP-resyncs the gate (last_good/gated/age) so
+   the artificial freeze-release jump cannot manufacture an
+   N_FAULT; this resync is test scaffolding only and never runs
+   unless the freeze hook was armed. REMOVAL (Phase 4): delete this
+   block, the freeze prototypes in Actuator_Control.h, the freeze:
+   handler in Debug_Serial.c, and the read-loop freeze branch.
+   Restore = rebuild/flash the pre-freeze firmware (ee68106d). */
+static struct { uint8_t armed; uint8_t axis; uint8_t captured;
+  uint8_t resync_pending; uint16_t count; uint16_t elapsed;
+  uint16_t burst_at; uint16_t burst_count; float value; }
+  gl_freeze={0,0,0,0,0,0,0,0,0};
+void Actuator_Freeze_Arm(uint8_t axis, uint16_t count,
+                         uint16_t burst_at, uint16_t burst_count){
+  if(axis>2 || count==0 || burst_at>count ||
+     burst_count>count-burst_at){
+    printf("FREEZE ARM refused: axis=%u count=%u burst_at=%u burst_count=%u\n",
+           (unsigned)axis, (unsigned)count, (unsigned)burst_at,
+           (unsigned)burst_count);
+    return;
+  }
+  gl_freeze.armed=1; gl_freeze.axis=axis; gl_freeze.captured=0;
+  gl_freeze.resync_pending=0; gl_freeze.count=count;
+  gl_freeze.elapsed=0; gl_freeze.burst_at=burst_at;
+  gl_freeze.burst_count=burst_count; gl_freeze.value=0;
+  printf("FREEZE ARM %s count=%u burst_at=%u burst_count=%u\n",
+         gl_axis_name(axis), (unsigned)count, (unsigned)burst_at,
+         (unsigned)burst_count);
+}
+void Actuator_Freeze_Disarm(void){
+  if(!gl_freeze.armed) return;
+  printf("FREEZE OFF %s manual elapsed=%u\n",
+         gl_axis_name(gl_freeze.axis), (unsigned)gl_freeze.elapsed);
+  gl_freeze.armed=0; gl_freeze.resync_pending=1;
+}
 
 
 
@@ -1593,7 +1634,23 @@ float progress;
     {
         Actuator* aa[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
         uint32_t el=HAL_GetTick()-b1_seg_start; progress=(float)el/(float)b1_seg_T; if(progress>1)progress=1;
-        for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); if(gl_hook.armed && gl_hook.axis==i){ aa[i]->current_position=(float)gl_hook.value; if(--gl_hook.count==0){ gl_hook.armed=0; printf("GLITCH OFF %s auto\n", gl_axis_name(i)); } } float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }        { uint32_t now=HAL_GetTick(); float dt_s=(float)(now-gl_last_update_tick)/1000.0f; if(dt_s<0.01f)dt_s=0.01f; if(dt_s>0.5f)dt_s=0.5f; gl_last_update_tick=now;
+        for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); if(gl_hook.armed && gl_hook.axis==i){ aa[i]->current_position=(float)gl_hook.value; if(--gl_hook.count==0){ gl_hook.armed=0; printf("GLITCH OFF %s auto\n", gl_axis_name(i)); } }
+          /* TEMP freeze hook (I10/I11): see Actuator_Freeze_Arm. */
+          if(gl_freeze.resync_pending && gl_freeze.axis==i){
+            gl_freeze.resync_pending=0;
+            gl_prev_good[i]=gl_last_good[i];
+            gl_last_good[i]=aa[i]->current_position;
+            gl_gated[i]=aa[i]->current_position; gl_age[i]=0;
+            gl_cand_valid[i]=0; gl_cand_run[i]=0; gl_accepted[i]=1;
+            printf("FREEZE RESYNC %s tick=%lu value=%.0f\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), aa[i]->current_position);
+          }else if(gl_freeze.armed && gl_freeze.axis==i){
+            if(!gl_freeze.captured){ gl_freeze.value=aa[i]->current_position; gl_freeze.captured=1; printf("FREEZE CAPTURE %s tick=%lu value=%.0f\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), gl_freeze.value); }
+            uint16_t fe=gl_freeze.elapsed++;
+            if(gl_freeze.burst_count>0 && fe>=gl_freeze.burst_at && fe<gl_freeze.burst_at+gl_freeze.burst_count) aa[i]->current_position=1671.0f;
+            else aa[i]->current_position=gl_freeze.value;
+            if(gl_freeze.elapsed>=gl_freeze.count){ gl_freeze.armed=0; gl_freeze.resync_pending=1; printf("FREEZE OFF %s auto elapsed=%u\n", gl_axis_name(i), (unsigned)gl_freeze.elapsed); }
+          }
+          float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }        { uint32_t now=HAL_GetTick(); float dt_s=(float)(now-gl_last_update_tick)/1000.0f; if(dt_s<0.01f)dt_s=0.01f; if(dt_s>0.5f)dt_s=0.5f; gl_last_update_tick=now;
           gl_dt_ms=dt_s*1000.0f;
           if(Encoder_Ready()){
             /* Gate feed: only on live encoder data. While !Encoder_Ready()

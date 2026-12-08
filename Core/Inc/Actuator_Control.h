@@ -15,6 +15,11 @@ void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t t
    Actuator_Control.c and the glitch: handler in Debug_Serial.c. */
 void Actuator_Glitch_Arm(uint8_t axis, uint16_t count, uint16_t value);
 void Actuator_Glitch_Disarm(void);
+/* TEMP (L2 I10/I11 software stall simulation): freeze hook,
+   removed in Phase 4 with the glitch hook. */
+void Actuator_Freeze_Arm(uint8_t axis, uint16_t count,
+                         uint16_t burst_at, uint16_t burst_count);
+void Actuator_Freeze_Disarm(void);
 void ActuatorSystem_SetTarget_withoutInit(uint16_t vertical, uint16_t horizontal, uint16_t tilt);
 void ActuatorSystem_ToggleTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt);
 void Show_Actuator_Speed(void);

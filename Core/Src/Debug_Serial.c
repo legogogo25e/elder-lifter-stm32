@@ -300,6 +300,23 @@ float temp_float;
 					return len;
 				}
 			}
+			/* TEMP (L2 I10/I11 software stall simulation):
+			   freeze:<axis>,<count>,<burst_at>,<burst_count> freezes
+			   RAW input at the captured true value; freeze:off
+			   disarms. Check freeze:off FIRST. Removed in Phase 4. */
+			if(len>=10 && memcmp(rx_data,"freeze:off",10)==0)
+			{
+				Actuator_Freeze_Disarm();
+				return len;
+			}
+			{
+				int fvals[4];
+				if(Extract_Ints("freeze:", rx_data, len, fvals, 4))
+				{
+					Actuator_Freeze_Arm((uint8_t)fvals[0], (uint16_t)fvals[1], (uint16_t)fvals[2], (uint16_t)fvals[3]);
+					return len;
+				}
+			}
 		}
 
 	//	if(Extract_Keyword("buz:",&temp_float, rx_data))
