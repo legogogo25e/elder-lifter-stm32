@@ -648,6 +648,89 @@ static float cc_v_slew(void){
   float scale=cc_v_scale();
   return CC_V_DUTY_SLEW*(scale>1.0f?scale:1.0f);
 }
+/* ---- H landing fix (spec 2026-12-08, user-approved 20:08; RED
+   tools/replay_h.py commit 8af0a46): H-axis only (i==1), V/T
+   constants and paths verbatim unchanged. RED proved H+ landing
+   errs +23..+81 (6/8 outside +/-30, all overshoot side) while H-
+   lands +1..+8: terminal duty 17-20 still gives true speed
+   300-500 counts/s, the ~300 ms encoder plateau/jump (50-160
+   counts per jump) leaps over the tolerance band, the v<=220 gate
+   blocks cut on jump ticks, and coast after cut reaches +51.
+   Cut-rule-only changes (relaxed v gate / bias / predictive alone)
+   replayed insufficient. Main fix: H direction-specific terminal
+   approach-speed cap (low + rem*k in zone, anti-stiction floor).
+   Supporting fix: H cut on gated-position 3-interval velocity
+   (age>0 holds last credible value, held samples never enter
+   history) with predictive-stop threshold rem<=v*coast_t+bias and
+   no v<=220 gate for H; cut still requires gl_age<=2. H- defaults
+   keep near-current effective behavior (RED H- already in
+   tolerance); H+ defaults are the calibration starting point.
+   Calibration variants override CC_H_* at compile time
+   (-DCC_H_POS_LOW=... etc.); restore = rebuild with defaults. */
+#ifndef CC_H_POS_LOW
+#define CC_H_POS_LOW 13.0f
+#endif
+#ifndef CC_H_POS_K
+#define CC_H_POS_K 0.016f
+#endif
+#ifndef CC_H_POS_ZONE
+#define CC_H_POS_ZONE 1400.0f
+#endif
+#ifndef CC_H_POS_FLOOR
+#define CC_H_POS_FLOOR 15.0f
+#endif
+#ifndef CC_H_POS_COAST_T
+#define CC_H_POS_COAST_T 0.12f
+#endif
+#ifndef CC_H_POS_BIAS
+#define CC_H_POS_BIAS 12.0f
+#endif
+#ifndef CC_H_NEG_LOW
+#define CC_H_NEG_LOW 18.0f
+#endif
+#ifndef CC_H_NEG_K
+#define CC_H_NEG_K 0.03f
+#endif
+#ifndef CC_H_NEG_ZONE
+#define CC_H_NEG_ZONE 700.0f
+#endif
+#ifndef CC_H_NEG_FLOOR
+#define CC_H_NEG_FLOOR 15.0f
+#endif
+#ifndef CC_H_NEG_COAST_T
+#define CC_H_NEG_COAST_T 0.05f
+#endif
+#ifndef CC_H_NEG_BIAS
+#define CC_H_NEG_BIAS 5.0f
+#endif
+static float cc_h_hist_pos[4];
+static uint32_t cc_h_hist_tick[4];
+static uint8_t cc_h_hist_n=0;
+static float cc_h_vel=0;
+static void cc_h_est_reset(void){ cc_h_hist_n=0; cc_h_vel=0; }
+static void cc_h_est_update(uint32_t now){
+  if(!gl_accepted[1]) return; /* age>0: hold last credible velocity */
+  if(cc_h_hist_n==4){
+    for(int j=0;j<3;j++){ cc_h_hist_pos[j]=cc_h_hist_pos[j+1]; cc_h_hist_tick[j]=cc_h_hist_tick[j+1]; }
+    cc_h_hist_n=3;
+  }
+  cc_h_hist_pos[cc_h_hist_n]=gl_gated[1];
+  cc_h_hist_tick[cc_h_hist_n]=now;
+  cc_h_hist_n++;
+  if(cc_h_hist_n>=2){
+    float dt_s=(float)(cc_h_hist_tick[cc_h_hist_n-1]-cc_h_hist_tick[0])/1000.0f;
+    if(dt_s>0.01f) cc_h_vel=(cc_h_hist_pos[cc_h_hist_n-1]-cc_h_hist_pos[0])/dt_s;
+  }
+}
+static float cc_h_cap(float dir,float rem_along,float *zone){
+  float low=(dir>0)?CC_H_POS_LOW:CC_H_NEG_LOW;
+  float k=(dir>0)?CC_H_POS_K:CC_H_NEG_K;
+  float floor_duty=(dir>0)?CC_H_POS_FLOOR:CC_H_NEG_FLOOR;
+  float cap=low+rem_along*k;
+  if(cap<floor_duty) cap=floor_duty;
+  *zone=(dir>0)?CC_H_POS_ZONE:CC_H_NEG_ZONE;
+  return cap;
+}
 /* Plan-start bookkeeping (step 2): b1_plan_ok gates the duty loop (no
    successful plan yet -> all outputs 0); gl_seg_end_* snapshots the
    gated position when a segment ends (FinishMotion or Stop) for the
@@ -1046,7 +1129,7 @@ static uint8_t b1_plan(void){
   { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
   float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+vt*CC_T_FF_K,CC_T_DUTY_FLOOR,95);
-  gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); sc_open();
+  gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset(); sc_open();
   return 1;
 }
 static float b1_axis_duty(int i, float progress){
@@ -1080,10 +1163,10 @@ static float b1_axis_duty(int i, float progress){
     }
   }
   float rem=x->target_position-gl_gated[i]; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
-  float v_along=((i==0)?cc_v_vel:b1_vel[i])*dir; if(v_along<0)v_along=0;
-  float coast_t=(i==0)?(dir>0?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T):((i==1)?0.70f:0.15f);
-  float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?20:3);
-  if(!b1_cut[i] && (i==0 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
+  float v_along=((i==0)?cc_v_vel:((i==1)?cc_h_vel:b1_vel[i]))*dir; if(v_along<0)v_along=0;
+  float coast_t=(i==0)?(dir>0?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T):((i==1)?((dir>0)?CC_H_POS_COAST_T:CC_H_NEG_COAST_T):0.15f);
+  float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS):3);
+  if(!b1_cut[i] && (i!=2 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
   if(b1_cut[i]){
     if(fabsf(gl_gated[i]-b1_settle_ref[i])<=2) b1_settle_ms[i]+=gl_dt_ms;
     else { b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; }
@@ -1108,7 +1191,7 @@ static float b1_axis_duty(int i, float progress){
         if(duty<prev-slew)duty=prev-slew;
       }
     }
-  }else if(i==1){ float cap=18+rem_along*0.03f; if(rem_along<700 && duty>cap)duty=cap; }
+  }else if(i==1){ float zone; float cap=cc_h_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
   else { float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; duty+=b1_t_boost; }
   float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; if(duty>95)duty=95;
   if(i==2){
@@ -1458,7 +1541,7 @@ float progress;
                INIT anchor last_good=0 and fault the first real reading. */
             gl_sync_seen=1; gl_nosync_ticks=0;
             for(int i=0;i<3;i++){ float vplan=fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f); int dirp=(b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0); gl_update(i,aa[i]->current_position,now,dt_s,vplan,dirp,gl_prev_duty[i],vplan*dt_s); }
-            cc_v_est_update(now);
+            cc_v_est_update(now); cc_h_est_update(now);
           }else if(!gl_sync_seen){
             /* Boot-sync timeout: never silent forever. */
             if(gl_nosync_ticks<GL_NOSYNC_TICKS) gl_nosync_ticks++;
