@@ -76,6 +76,7 @@ void ActuatorSystem_Init(void);
 void ActuatorSystem_Update(void);
 static void gl_init_tick(uint32_t now);
 static void gl_snapshot_seg_end(void);
+static uint8_t gl_clear_fault(void);
 SystemState ActuatorSystem_GetState(void);
 static void InitActuator(Actuator* actuator);
 static void InitActuator_Nonstop(Actuator* actuator);
@@ -301,6 +302,7 @@ void ActuatorSystem_Init(void) {
 
 void ActuatorSystem_Stop(void)
 {
+    if(gl_clear_fault()) printf("FAULT CLEARED by stop\n");
     SetActuatorSpeed(&vertical_actuator, 0);
     SetActuatorSpeed(&horizontal_actuator, 0);
     SetActuatorSpeed(&tilt_actuator, 0);
@@ -479,6 +481,35 @@ static void gl_snapshot_seg_end(void){
   for(int i=0;i<3;i++) gl_seg_end_gated[i]=gl_gated[i];
   gl_seg_end_valid=1; gl_seg_ended=1;
 }
+/* FAULT terminal state (step 5, user decision 2): retry exhaustion,
+   N_FAULT, or genuine overshoot stops the WHOLE machine -- all three
+   axes output 0, each axis SYSTEM_PAUSE, current_state = SYSTEM_ERROR
+   -- prints FAULT <axis> <reason> <rem_filtered> <tick>, and latches
+   until an explicit stop:1 (Task_Move_Stop -> ActuatorSystem_Stop) or
+   a power cycle. A new SetTarget / SetTarget_withoutInit / run:1 while
+   latched prints "REFUSED: fault latched" and does not move. */
+static uint8_t gl_fault_latched=0;
+static void gl_enter_fault(int i, const char *reason, float rem){
+  if(gl_fault_latched) return;
+  gl_fault_latched=1;
+  HandleSystemError();
+  Actuator* aa[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
+  for(int j=0;j<3;j++){ b1_fault[j]=1; aa[j]->state=SYSTEM_PAUSE; }
+  printf("FAULT %s %s %.0f %lu\n", gl_axis_name(i), reason, rem, (unsigned long)HAL_GetTick());
+}
+/* Clearing path (confirmed in Task_Move_Stop / stop:1 handling):
+   stop:1 calls Task_Move_Stop() -> ActuatorSystem_Stop(), which calls
+   this helper. Clearing also resets the per-axis gate faults so the
+   next accepted sample can re-anchor the gate; a still-bad encoder
+   re-faults after 15 more rejected ticks. Power cycle clears
+   everything (static zero-init). Returns 1 if a latch was cleared. */
+static uint8_t gl_clear_fault(void){
+  if(!gl_fault_latched) return 0;
+  gl_fault_latched=0;
+  for(int i=0;i<3;i++){ b1_fault[i]=0; gl_gate_fault[i]=0; gl_gate_fault_tick[i]=0; gl_age[i]=0; gl_cand_valid[i]=0; gl_cand_run[i]=0; }
+  return 1;
+}
+
 
 /* Hybrid SCORE: advisory on-device segment metrics (debug-gated).
    Read-only w.r.t. control state; host panel_score.py is authoritative.
@@ -792,11 +823,11 @@ static float b1_axis_duty(int i, float progress){
         /* fall through to the drive computation below */
       }else if(rem_along0>x->target_tolerance){
         printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0);
-        b1_fault[i]=1;
+        gl_enter_fault(i, "retry-exhausted", rem0);
         return 0;
       }else{
         printf("GLITCH OVERSHOOT %s tick=%lu rem=%.0f done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0);
-        b1_fault[i]=1;
+        gl_enter_fault(i, "overshoot", rem0);
         return 0;
       }
     }else{
@@ -814,8 +845,8 @@ static float b1_axis_duty(int i, float progress){
     if(b1_settle_ms[i]>=500){
       if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f settled\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
       else if(rem_along>x->target_tolerance && b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
-      else if(rem_along<-x->target_tolerance){ printf("GLITCH OVERSHOOT %s tick=%lu rem=%.0f settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); b1_fault[i]=1; }
-      else { printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); b1_fault[i]=1; }
+      else if(rem_along<-x->target_tolerance){ printf("GLITCH OVERSHOOT %s tick=%lu rem=%.0f settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); gl_enter_fault(i, "overshoot", rem); }
+      else { printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); gl_enter_fault(i, "retry-exhausted", rem); }
     }
     return 0;
   }
@@ -829,13 +860,14 @@ static float b1_axis_duty(int i, float progress){
     if(b1_still[i]>=3){
       if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
       else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
-      else { printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); b1_fault[i]=1; return 0; }
+      else { printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); gl_enter_fault(i, "retry-exhausted", rem); return 0; }
     }
   }
   if(i==0) b1_v_duty_prev=duty*dir; return duty*dir;
 }
 void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt)
 {
+    if(gl_fault_latched){ printf("REFUSED: fault latched\n"); return; }
     vertical_actuator.target_position = (float)vertical;
     horizontal_actuator.target_position = (float)horizontal;
     tilt_actuator.target_position = (float)tilt;
@@ -863,6 +895,7 @@ void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t t
 
 void ActuatorSystem_SetTarget_withoutInit(uint16_t vertical, uint16_t horizontal, uint16_t tilt)
 {
+    if(gl_fault_latched){ printf("REFUSED: fault latched\n"); return; }
     vertical_actuator.target_position = (float)vertical;
     horizontal_actuator.target_position = (float)horizontal;
     tilt_actuator.target_position = (float)tilt;
@@ -933,6 +966,7 @@ float v_distance=0, h_distance=0, t_distance=0;
    effects (FinishMotion zeroes the outputs). */
 static bool IsTargetReached(void) {
     if(current_state != SYSTEM_MOVING) return 0;
+    if(gl_fault_latched) return 0;
     if(!b1_plan_ok) return 0;
     Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
     for(int i=0;i<3;i++){
@@ -1141,6 +1175,7 @@ float progress;
           gl_dt_ms=dt_s*1000.0f;
           for(int i=0;i<3;i++){ float vplan=fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f); int dirp=(b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0); gl_update(i,aa[i]->current_position,now,dt_s,vplan,dirp,gl_prev_duty[i],vplan*dt_s); } }
 
+        for(int i=0;i<3;i++){ if(gl_gate_fault[i] && !b1_fault[i]) gl_enter_fault(i, "N_FAULT", aa[i]->target_position-gl_gated[i]); }
         for(int i=0;i<3;i++){ float d=b1_plan_ok?b1_axis_duty(i,progress):0; gl_prev_duty[i]=d; SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; else if(!b1_fault[i]) aa[i]->state=SYSTEM_MOVING; }
         for(int i=0;i<3;i++) b1_last_pos[i]=gl_gated[i];
         if(Actuator_debug!=0) printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error); sc_update();
