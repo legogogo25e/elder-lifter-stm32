@@ -234,13 +234,25 @@ printed on arm/disarm (`GLITCH ARM ...` / `GLITCH OFF ...`).
 | I5 | 5 samples | Near the cut point (V within 300 counts of target, moving) | Cut fires only on the true position (after the burst clears), final error within tolerance |
 | I6 | 5 samples | During coast (just after a genuine cut) | No false still/done; settle judged on the gated position after the burst |
 | I7 | 9 samples | V cruise | As I1 (longest observed burst) |
-| I8 | 10 samples | V cruise | Ends in FAULT (SYSTEM_ERROR, all outputs 0, `FAULT ...` line), NOT silent done, NOT unbounded rejection; FAULT within N_FAULT + 1 tick of burst end |
-| I9 | 15 samples | V cruise | As I8 |
+| I8 | 10 samples | V cruise | **RECOVERS (amended 2026-12-08, user decision):** no FAULT; axis re-drives after the burst clears and segment completes within tolerance (final V error within ±100), no spurious cut/done during the burst |
+| I9 | 15 samples | V cruise | Ends in FAULT (SYSTEM_ERROR, all outputs 0, `FAULT ...` line), NOT silent done, NOT unbounded rejection; FAULT within N_FAULT + 1 tick of burst end |
 | I10 | genuine stall, no glitch | V mid-segment (physically block the axis or command against the tilt 379 end-stop equivalent for V — method: drive V into its top mechanical end at 14,833 with a target above it; implementer to confirm the safe method in the step report) | FAULT within 9 ticks (900 ms) of the stall onset — 3 ticks still verdict + 2 × 3 ticks retry verification (see timing budget below) |
 | I11 | genuine stall + 5-sample glitch overlaid | V mid-segment | FAULT within 9 ticks + glitch length + 1 tick |
 | I12 | 5-sample burst, H axis, cruise | Segment completes, H error within ±30 | |
 | I13 | 5-sample burst, T axis, cruise | Segment completes, T error within ±20 | |
 | I14 | 3-sample burst, V down segment | Segment completes in tolerance (down direction is the observed failure direction) | |
+
+**Amendment 2026-12-08 — I8 expected outcome changed by user decision.**
+The offline oracle (Phase 1 `logic_new` replay) shows a 10-sample
+burst recovers: max gate age 12 < N_FAULT 15, so the age-scaled
+allowance + candidate resync ride through the burst and the axis
+re-drives. The frozen plan assumed 10 samples would fault; that
+assumption was wrong. I8 now expects RECOVERY (no FAULT, segment
+completes in tolerance). I9 (15 samples) still expects FAULT,
+unchanged — 15 rejected ticks reach N_FAULT. Rationale: N_FAULT=15
++ allowance + resync are designed to ride through bursts up to
+~12 ticks; historical max observed burst is 9 samples. (User decision
+2026-12-08 ~15:24 HKT, "改 I8：10 个样本毛刺预期恢复". Refs #4.)
 
 **Timing budget.** Genuine-stall detection: still verdict after 3
 ticks of commanded non-zero duty with gated |Δ| ≤ 2 counts, so
@@ -399,8 +411,9 @@ format, or the BUILD line.
 - Note the interaction with the old `IsTargetReached` all-outputs-0
   clause: that clause is removed while any axis is in FAULT or retry
   (step 2), so a FAULT can never be mistaken for a finish.
-- Verification: build + sizes; harness cases I8/I9/I10/I11 logic
-  (FAULT verdicts) must pass in the Python replica before flashing.
+- Verification: build + sizes; harness cases I9/I10/I11 logic
+  (FAULT verdicts) and I8 logic (recovery verdict, amended
+  2026-12-08) must pass in the Python replica before flashing.
 
 ### Step 6 — TEMP injection hook (user decision 5)
 
@@ -466,8 +479,9 @@ format, or the BUILD line.
   the segment. Then flash the fixed firmware and run cases I1–I14.
 - Each case in its own TF segment (`log.rotate` first); extract per
   AGENTS.md §9 item 8. Per-case pass/fail table in the report.
-- **Exit gate:** all of I1–I7, I10–I14 pass; I8/I9 end in FAULT as
-  specified. Any failure stops the phase — fix the code (new commit,
+- **Exit gate:** all of I1–I7, I10–I14 pass; I8 recovers as
+  specified (amended 2026-12-08); I9 ends in FAULT as specified.
+  Any failure stops the phase — fix the code (new commit,
   re-run the failing cases plus the previously passing ones), do not
   proceed to L4.
 

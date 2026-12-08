@@ -43,10 +43,12 @@ L2/L3 frozen cases -- confirmation of reading (plan sections 1.2/1.3):
     4. E5's method is explicitly left to the Phase 3 report ("method
        stated in the Phase 3 report"); only the recording requirement
        is frozen.
-    5. The I8/I9 FAULT window ("within N_FAULT + 1 tick of burst end")
+    5. The I9 FAULT window ("within N_FAULT + 1 tick of burst end")
        is measured from burst end; the FAULT line format itself is
        fixed by the Phase 2 implementer (plan: "exact format fixed by
-       the implementer and recorded in the step report").
+       the implementer and recorded in the step report"). I8 was
+       amended 2026-12-08 (user decision) to expect RECOVERY, not
+       FAULT -- see the plan's L2 table.
   No case's pass criterion was found ambiguous in a way that changes
   what is tested.
 """
