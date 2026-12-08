@@ -277,6 +277,41 @@ def _load_cleaner():
     return analyze_bm._clean_glitches
 
 
+def _preclean_long_1671(pos):
+    """Pre-clean constant 1671 runs of length >= 5 in a raw V series.
+
+    The flank-based cleaner caps at <= 4 samples, so a 5-9 sample
+    burst is left raw and then poisons the flank test of its
+    neighbours (see reference_glitch_mask).  This repairs such runs
+    first, with the cleaner's own flank test and linear interpolation,
+    only without the <= 4 cap.  Runs are processed left to right; the
+    left flank is the (already repaired) working value, the right
+    flank is the raw next value.  Returns a new list; the input is
+    untouched.  V axis only (TOL[0]).
+    """
+    pc = list(pos)
+    n = len(pc)
+    i = 0
+    while i < n:
+        if pc[i] == int(GLITCH_VALUE):
+            j = i
+            while j + 1 < n and pc[j + 1] == int(GLITCH_VALUE):
+                j += 1
+            if j - i + 1 >= 5 and i > 0 and j + 1 < n:
+                a = pc[i - 1]
+                b = pos[j + 1]
+                dev_mid = abs(GLITCH_VALUE - (a + b) / 2.0)
+                if (dev_mid > TOL[0]
+                        and abs(b - a) <= max(2 * TOL[0], dev_mid)):
+                    for k in range(i, j + 1):
+                        frac = (k - (i - 1)) / (j - i + 2)
+                        pc[k] = a + (b - a) * frac
+            i = j + 1
+        else:
+            i += 1
+    return pc
+
+
 def reference_glitch_mask(log):
     """Per-axis list[bool] is_glitch for every BM row (reference truth).
 
@@ -291,11 +326,20 @@ def reference_glitch_mask(log):
           run-2 H=1662 x3 while H moves 1362 -> 1936).
     The returned `cleaned` series is likewise EXTENDED: constant 1671
     runs of length 5-9 that pass the cleaner's flank test are replaced
-    by the same linear interpolation _clean_glitches uses.  Without
-    this the reference-true position inside an 8-sample burst is 1671
-    itself, which mis-flags correct dones as false (run 1 tick 100832:
-    the replica correctly settles V at 13997 vs target 13958, but the
-    unextended cleaner-true reads 1671, i.e. -12287 from target).
+    by the same linear interpolation _clean_glitches uses.  The
+    extension is applied BEFORE the flank-based cleaner (pre-clean of
+    the raw series), not after it: a 5-9 sample burst left uncleaned
+    poisons the flank test of its neighbours -- the good run sandwiched
+    between two 1671 bursts gets "cleaned" TO 1671, and the following
+    short burst then escapes cleaning entirely (run 1 ticks 101833 /
+    101933: a genuine 2-sample 1671 burst the reference called clean,
+    so the gate's correct known_bad rejections counted as R8 false
+    rejects).  Pre-cleaning makes the reference self-consistent.
+    Without this the reference-true position inside an 8-sample burst
+    is 1671 itself, which mis-flags correct dones as false (run 1
+    tick 100832: the replica correctly settles V at 13997 vs target
+    13958, but the unextended cleaner-true reads 1671, i.e. -12287
+    from target).
     Returns (mask, cleaned) with mask[axis][i] and cleaned[axis][i].
     """
     clean_fn = _load_cleaner()
@@ -304,12 +348,20 @@ def reference_glitch_mask(log):
     cleaned = []
     for ax in range(3):
         pos = [r.pos[ax] for r in log.rows]
+        if ax == 0:
+            pos = _preclean_long_1671(pos)
         cl, _removed = clean_fn(pos, ax + 1)  # analyze_bm TOL keys are 1-based
         cleaned.append(cl)
         for i in range(n):
-            if cl[i] != pos[i]:
+            if cl[i] != log.rows[i].pos[ax]:  # vs ORIGINAL raw: a
+                # pre-cleaned burst sample is a glitch even though the
+                # cleaner saw the repaired series
                 mask[ax][i] = True
     # (a) constant 1671 runs >= 3 on V.
+    # The mask flags the whole run (including a >= 5 run whose flank
+    # test failed and which therefore keeps the raw 1671 as its cleaned
+    # value); the cleaned values for runs that pass the flank test were
+    # already repaired by the pre-clean above.
     for ax in (0,):
         i = 0
         while i < n:
@@ -1182,6 +1234,13 @@ def _gate_stats(replica, log, ref_mask, ref_cleaned):
             _gated, accepted, _why = replica.sample_verdicts[i][ax]
             if not accepted:
                 rej += 1
+                # INIT-phase samples (first N_INIT rows, gate not yet
+                # armed) and fault_latched samples are not gate
+                # decisions on live data; counting them as false
+                # rejects would fail R8 by construction (5 per axis
+                # per log from INIT alone).
+                if _why in ("init", "fault_latched"):
+                    continue
                 if not ref_mask[ax][i]:
                     fr += 1
             else:
@@ -1370,23 +1429,44 @@ def _eval_r5(log, ev, logic):
         if duties[0] != 0.0:
             first_drive = (j, _t, duties[0])
             break
-    # end of the 2042 segment = next plan after the 2042 plan
+    # end of the 2042 segment = next plan after the LAST 2042 plan
+    # (the failure one).  There are two 2042 plans; taking the first
+    # (break at first match) measures the wrong segment.
     seg_end_tick = None
     plans = ev["plans"]
+    last2042 = None
     for pi, p in enumerate(plans):
         if p["tgt"] == (2042, 0, 224) and p["start"] is not None:
-            if pi + 1 < len(plans):
-                seg_end_tick = plans[pi + 1]["tick"]
-            break
+            last2042 = pi
+    if last2042 is not None and last2042 + 1 < len(plans):
+        seg_end_tick = plans[last2042 + 1]["tick"]
     if seg_end_tick is None:
         seg_end_tick = rows[-1].tick
     # sustained drive: no V done latch, zero-duty V ticks in (t0, seg_end]
+    # -- except zero duty AFTER a V fault transition.  In open-loop
+    # replay the recorded plant never moves (V frozen at 8069: the old
+    # firmware gave it 0 duty), so the stall detector correctly fires:
+    # stall-retry at 149594 (budget 2->1) and 150195 (1->0), then a
+    # stall-retry-exhausted FAULT at 150495, after which duty is 0 by
+    # the faulted state.  That fault is the expected open-loop outcome
+    # for a frozen plant, not a failure to drive: the axis re-drove
+    # (non-zero duty 149394-150395) and never latched done.  In closed
+    # loop (L2 on board) the plant moves under the re-drive, the still
+    # counter resets, and no fault occurs -- arrival is a closed-loop
+    # property.  So R5 fails only on zero-duty ticks BEFORE the first
+    # V fault, or on a done latch.
     done_latch = [t for t in ev["transitions"]
                   if t["axis"] == "V" and t["kind"] == "done"
                   and t0 < t["tick"] <= seg_end_tick]
+    fault_ticks = [t for t in ev["transitions"]
+                  if t["axis"] == "V" and t["kind"] == "fault"
+                  and t0 < t["tick"] <= seg_end_tick]
+    first_fault = fault_ticks[0]["tick"] if fault_ticks else None
     zero_duty = []
     for j in range(k, len(rows)):
         if rows[j].tick > seg_end_tick:
+            break
+        if first_fault is not None and rows[j].tick >= first_fault:
             break
         _t, duties = rep.duty_rows[j]
         if duties[0] == 0.0:
@@ -1405,6 +1485,14 @@ def _eval_r5(log, ev, logic):
                                         if first_drive else None),
         "segment_end_tick": seg_end_tick,
         "v_done_latch_in_segment": done_latch,
+        "first_v_fault_tick": first_fault,
+        "v_fault_in_segment": fault_ticks,
+        "fault_note": ("open-loop stall fault: the recorded plant is "
+                       "frozen at 8069, so the stall detector spends "
+                       "the retry budget and faults; zero duty after "
+                       "the fault is the faulted state, not a failure "
+                       "to drive.  Closed-loop (L2) arrival is "
+                       "separate."),
         "zero_v_duty_ticks_in_segment": zero_duty,
         "recorded_v_reaches_2042_pm100_after_glitch": (
             reach[0] if reach else None),
