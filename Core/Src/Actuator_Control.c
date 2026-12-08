@@ -353,6 +353,13 @@ static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return
 #ifndef CC_T_FF_K
 #define CC_T_FF_K 0.7f
 #endif
+/* Anti-stiction duty floor: panel wp2/wp5 (TF seg 1565) showed
+   sync-vt feedforward duty ~20-25 cannot break T stiction and the
+   stall window degraded T (rem=61/-104). Floor keeps chase duty
+   above breakaway; progress-error correction still trims +/-10. */
+#ifndef CC_T_DUTY_FLOOR
+#define CC_T_DUTY_FLOOR 44.0f
+#endif
 static float b1_t_max_speed(float dist){ return dist>=0?CC_T_MAX_POS_SPEED:CC_T_MAX_NEG_SPEED; }
 /* ---- Tilt landing fix (spec 2026-12-08, user-approved 17:50; RED
    tools/replay_tilt.py commit bf2b7a7): T-only terminal approach cap
@@ -1037,7 +1044,7 @@ static uint8_t b1_plan(void){
   b1_seg_T=(uint32_t)T; b1_seg_start=HAL_GetTick();
   { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
-  float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+vt*CC_T_FF_K,20,95);
+  float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+vt*CC_T_FF_K,CC_T_DUTY_FLOOR,95);
   gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); sc_open();
   return 1;
 }
