@@ -608,9 +608,25 @@ static float cc_v_hist_pos[4];
 static uint32_t cc_v_hist_tick[4];
 static uint8_t cc_v_hist_n=0;
 static float cc_v_vel=0;
-static void cc_v_est_reset(void){ cc_v_hist_n=0; cc_v_vel=0; }
+/* I5 blind-zone cut state (spec 2026-12-08, RED 849f80d): tick of
+   the last gate-accepted V sample, for blind elapsed time. Reset
+   with the estimator at plan time; invalid until the first accepted
+   sample of the segment. */
+static uint32_t cc_v_last_good_tick=0;
+static uint8_t cc_v_last_good_valid=0;
+#ifndef CC_V_BLIND_ZONE
+#define CC_V_BLIND_ZONE 1000.0f
+#endif
+#ifndef CC_V_BLIND_VMAX
+#define CC_V_BLIND_VMAX 700.0f
+#endif
+#ifndef CC_V_BLIND_BACKSTOP_REM
+#define CC_V_BLIND_BACKSTOP_REM 150.0f
+#endif
+static void cc_v_est_reset(void){ cc_v_hist_n=0; cc_v_vel=0; cc_v_last_good_valid=0; }
 static void cc_v_est_update(uint32_t now){
   if(!gl_accepted[0]) return; /* age>0: hold last credible velocity */
+  cc_v_last_good_tick=now; cc_v_last_good_valid=1;
   if(cc_v_hist_n==4){
     for(int j=0;j<3;j++){ cc_v_hist_pos[j]=cc_v_hist_pos[j+1]; cc_v_hist_tick[j]=cc_v_hist_tick[j+1]; }
     cc_v_hist_n=3;
@@ -1184,7 +1200,34 @@ static float b1_axis_duty(int i, float progress){
   float coast_t=(i==0)?(dir>0?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T):((i==1)?((dir>0)?CC_H_POS_COAST_T:CC_H_NEG_COAST_T):0.15f);
   float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS):3);
   if(!b1_cut[i] && (i!=2 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
+  /* I5 blind-zone predictive cut (V only, spec 2026-12-08, RED
+     849f80d): age>2 means the gated position is frozen; continuing
+     to drive on the frozen rem near the target pushed the true
+     position through it (TF1592 landing -126). Extrapolate the
+     current rem from the last credible position/velocity over the
+     measured blind elapsed time and stop driving when the predicted
+     rem enters the normal predictive-stop threshold. The frozen-rem
+     zone gate keeps cruise bursts (rem in the thousands) driving;
+     velocity is clamped against estimator spikes. Extrapolation is
+     used only for this stop-drive decision, never written back to
+     the gated position or the normal cut. Age is not reset: at
+     GL_N_FAULT the gate still faults the whole machine. */
+  if(i==0 && !b1_cut[i] && gl_age[i]>2 && rem_along<=CC_V_BLIND_ZONE){
+    float v_blind=v_along; float vmax=CC_V_BLIND_VMAX*cc_v_scale();
+    if(v_blind>vmax) v_blind=vmax;
+    float blind_s=cc_v_last_good_valid?((float)(HAL_GetTick()-cc_v_last_good_tick)/1000.0f):((float)gl_age[i]*gl_dt_ms/1000.0f);
+    float rem_pred=rem_along-v_blind*blind_s;
+    if(rem_pred<=v_blind*coast_t+bias || rem_along<=CC_V_BLIND_BACKSTOP_REM){
+      b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i];
+      printf("GLITCH BLIND CUT V tick=%lu rem_along=%.0f rem_pred=%.0f v_along=%.0f age=%d\n", (unsigned long)HAL_GetTick(), rem_along, rem_pred, v_blind, gl_age[i]);
+    }
+  }
   if(b1_cut[i]){
+    /* Settle freeze in the blind zone (V only): output stays 0 but
+       settle timing/judgement waits for a fresh gated sample, so a
+       burst during coast (I6) or a blind cut is never judged done/
+       warn on the frozen position. H/T settle paths unchanged. */
+    if(i==0 && gl_age[i]>2) return 0;
     if(fabsf(gl_gated[i]-b1_settle_ref[i])<=2) b1_settle_ms[i]+=gl_dt_ms;
     else { b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; }
     if(b1_settle_ms[i]>=500){
