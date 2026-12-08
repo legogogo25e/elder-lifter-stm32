@@ -75,6 +75,7 @@ static float total_speed_factor;
 void ActuatorSystem_Init(void);
 void ActuatorSystem_Update(void);
 static void gl_init_tick(uint32_t now);
+static void gl_snapshot_seg_end(void);
 SystemState ActuatorSystem_GetState(void);
 static void InitActuator(Actuator* actuator);
 static void InitActuator_Nonstop(Actuator* actuator);
@@ -310,6 +311,7 @@ void ActuatorSystem_Stop(void)
     }
 	if((GPIO_Get_Sensor() & ESTOP_KEY)==0)
 		LED_RS485_Color(LED_GREEN_COLOR,10);
+    gl_snapshot_seg_end();
 }
 
 
@@ -460,6 +462,20 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
   return raw;
 }
 /* END GATE BLOCK */
+/* Plan-start bookkeeping (step 2): b1_plan_ok gates the duty loop (no
+   successful plan yet -> all outputs 0); gl_seg_end_* snapshots the
+   gated position when a segment ends (FinishMotion or Stop) for the
+   plan-start jump guard. */
+static uint8_t b1_plan_ok=0;
+static float gl_seg_end_gated[3];
+static uint8_t gl_seg_end_valid=0, gl_seg_ended=0;
+static const char *gl_axis_name(int i){ return i==0?"V":((i==1)?"H":"T"); }
+static void gl_snapshot_seg_end(void){
+  for(int i=0;i<3;i++){ if(!gl_init_done[i]){ gl_seg_end_valid=0; gl_seg_ended=0; return; } }
+  for(int i=0;i<3;i++) gl_seg_end_gated[i]=gl_gated[i];
+  gl_seg_end_valid=1; gl_seg_ended=1;
+}
+
 /* Hybrid SCORE: advisory on-device segment metrics (debug-gated).
    Read-only w.r.t. control state; host panel_score.py is authoritative.
    Per-tick raw history is stored; at segment close the metrics are
@@ -700,11 +716,47 @@ static void sc_update(void){
   }
 }
 
-static void b1_plan(void){
+/* Plan from the GATED position (step 2, spec §3.2/§3.5). Returns 1 on
+   success, 0 on refusal. On refusal the previous plan (if any) continues
+   untouched -- the refused target is restored from b1_start+b1_dist and
+   no new segment opens -- exactly as Replica.do_plan returns early in
+   tools/replay_gated.py. "Do not move" means: never act on the refused
+   target; stopping the whole machine on a transient glitch at replan
+   time would strand it mid-trajectory (the task layer has no timeout
+   to recover), while the old plan keeps the machine moving toward a
+   target the task layer will advance past on look-ahead / FINISH.
+   Refusal cases: gate not armed (INIT), gated stale (age>2), or the
+   plan-start jump guard (below). The jump guard applies ONLY when the
+   previous segment ended (gl_seg_ended): a mid-motion replan
+   legitimately finds the axis far from the previous segment's end, so
+   guarding there would refuse every look-ahead replan. Its threshold
+   is D0 at the nominal 100 ms tick. */
+static uint8_t b1_plan(void){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   float lim[3]={14733,6023,369};
   b1_speed_pct = total_speed_factor*100; if(b1_speed_pct<30) b1_speed_pct=30; if(b1_speed_pct>100) b1_speed_pct=100;
-  for(int i=0;i<3;i++){ a[i]->target_position=b1_clamp(a[i]->target_position, a[i]->min_position, lim[i]); a[i]->current_position=ReadPositionSensor(a[i]); b1_start[i]=a[i]->current_position; b1_dist[i]=a[i]->target_position-a[i]->current_position; b1_done[i]=(fabsf(b1_dist[i])<=a[i]->target_tolerance); b1_cut[i]=0; b1_still[i]=0; b1_redrive[i]=0; b1_last_pos[i]=a[i]->current_position; b1_vel[i]=0; }
+  int init_ok=1, max_age=0;
+  for(int i=0;i<3;i++){ if(!gl_init_done[i]) init_ok=0; if(gl_age[i]>max_age) max_age=gl_age[i]; }
+  if(!init_ok){
+    for(int i=0;i<3;i++) a[i]->target_position=b1_start[i]+b1_dist[i];
+    printf("PLAN REFUSED: no gated start\n");
+    return 0;
+  }
+  if(max_age>2){
+    for(int i=0;i<3;i++) a[i]->target_position=b1_start[i]+b1_dist[i];
+    printf("PLAN REFUSED: stale gated start age=%d\n", max_age);
+    return 0;
+  }
+  if(gl_seg_end_valid && gl_seg_ended){
+    for(int i=0;i<3;i++){
+      if(fabsf(gl_gated[i]-gl_seg_end_gated[i])>gl_d0(i,0.1f)){
+        for(int j=0;j<3;j++) a[j]->target_position=b1_start[j]+b1_dist[j];
+        printf("PLAN REFUSED: start jump %s gated=%.0f prev_end=%.0f\n", gl_axis_name(i), gl_gated[i], gl_seg_end_gated[i]);
+        return 0;
+      }
+    }
+  }
+  for(int i=0;i<3;i++){ a[i]->target_position=b1_clamp(a[i]->target_position, a[i]->min_position, lim[i]); b1_start[i]=gl_gated[i]; b1_dist[i]=a[i]->target_position-gl_gated[i]; b1_done[i]=(fabsf(b1_dist[i])<=a[i]->target_tolerance); b1_cut[i]=0; b1_still[i]=0; b1_redrive[i]=0; b1_last_pos[i]=gl_gated[i]; b1_vel[i]=0; }
   float Tv=fabsf(b1_dist[0])/b1_v_cruise(b1_speed_pct,b1_dist[0]>=0)*1000;
   float Th=fabsf(b1_dist[1])/b1_h_cruise(b1_speed_pct)*1000;
   float Tt=fabsf(b1_dist[2])/b1_t_cruise(b1_speed_pct)*1000;
@@ -712,24 +764,26 @@ static void b1_plan(void){
   b1_seg_T=(uint32_t)T; b1_seg_start=HAL_GetTick();
   { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
-  float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(20+vt*0.8,24,95); sc_open();
+  float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(20+vt*0.8,24,95);
+  gl_seg_ended=0; b1_plan_ok=1; sc_open();
+  return 1;
 }
 static float b1_axis_duty(int i, float progress){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   Actuator* x=a[i]; if(b1_done[i]) return 0;
-  float rem=x->target_position-x->current_position; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
+  float rem=x->target_position-gl_gated[i]; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
   float v_along=b1_vel[i]*dir; if(v_along<0)v_along=0;
   float coast_t=(i==0)?(dir>0?0.05f:0.12f):((i==1)?0.70f:0.15f);
   float bias=(i==0)?30:((i==1)?20:3);
-  if(!b1_cut[i] && (i==0 || v_along<=220) && rem_along<=v_along*coast_t+bias){ b1_cut[i]=1; }
+  if(!b1_cut[i] && (i==0 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; }
   if(b1_cut[i]){
-    if(fabsf(x->current_position-b1_last_pos[i])<=2) b1_still[i]++; else b1_still[i]=0;
+    if(fabsf(gl_gated[i]-b1_last_pos[i])<=2) b1_still[i]++; else b1_still[i]=0;
     if(b1_still[i]>=3){ if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; } else if(!b1_redrive[i] && rem_along>x->target_tolerance*((i==1)?2.5f:1.5f)){ b1_redrive[i]=1; b1_cut[i]=0; b1_still[i]=0; } else { b1_done[i]=1; } }
     return 0;
   }
   float duty;
-  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=b1_start[0]+progress*b1_dist[0]; float err=ref-x->current_position; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0; }
-  else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-x->current_position; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
+  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=b1_start[0]+progress*b1_dist[0]; float err=ref-gl_gated[i]; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0; }
+  else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-gl_gated[i]; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
   { float low=(i==0)?30:((i==1)?18:28); float cap=low+rem_along*0.03f; if(rem_along<700 && duty>cap)duty=cap; }
   float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; if(duty>95)duty=95;
   if(i==0) b1_v_duty_prev=duty*dir; return duty*dir;
@@ -753,7 +807,7 @@ void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t t
        moves and seg: diagnostics); its SCORE is suppressed, see
        sc_suppress_next. Repeat up/down segments use withoutInit. */
     sc_suppress_next=1;
-    b1_plan();
+    if(!b1_plan()){ sc_suppress_next=0; return; }
     if((Lifter_Error_Debug!=0) || (Actuator_debug!=0))
     {
     	printf("set target ver:%d, hor:%d, tilt:%d, speed:%.1f\n", vertical, horizontal, tilt, total_speed_factor);
@@ -776,7 +830,7 @@ void ActuatorSystem_SetTarget_withoutInit(uint16_t vertical, uint16_t horizontal
     horizontal_actuator.state = SYSTEM_MOVING;
     tilt_actuator.state = SYSTEM_MOVING;
     CalculateSyncFactor();
-    b1_plan();
+    if(!b1_plan()) return;
 
     if((Lifter_Error_Debug!=0) || (Actuator_debug!=0))
     {
@@ -824,51 +878,23 @@ float v_distance=0, h_distance=0, t_distance=0;
 }
 
 // 检查是否到达目标位置
+/* Segment close on the GATED position (step 2, spec §3.2): all three
+   axes done-via-gated-tolerance, with the same freshness rule
+   (age<=2) as the cut. The old per-axis pause-on-raw blocks could pause
+   an axis on a glitch reading past its target, and the all-outputs-0
+   clause fired while an axis was merely cut (or faulted, or retrying);
+   both are removed -- this function is now a pure check with no side
+   effects (FinishMotion zeroes the outputs). */
 static bool IsTargetReached(void) {
-//	if((fabsf(vertical_actuator.current_position - vertical_actuator.target_position) < POSITION_TOLERANCE) && (vertical_actuator.state == SYSTEM_MOVING))
-	if(vertical_actuator.state == SYSTEM_MOVING)
-	{
-		if((fabsf(vertical_actuator.current_position - vertical_actuator.target_position) < vertical_actuator.target_tolerance) || ((vertical_actuator.current_direction>0)&&(vertical_actuator.current_position>vertical_actuator.target_position)) || ((vertical_actuator.current_direction<0)&&(vertical_actuator.current_position<vertical_actuator.target_position)))
-		{
-			SetActuatorSpeed(&vertical_actuator, 0);
-			vertical_actuator.state = SYSTEM_PAUSE;	//pause for all actuator reach
-			if(Actuator_debug!=0)
-				printf("vertical_actuator:%.0f reach target:%.0f \n", vertical_actuator.current_position, vertical_actuator.target_position);
-		}
-	}
-
-//	if((fabsf(horizontal_actuator.current_position - horizontal_actuator.target_position) < 30) && (horizontal_actuator.state == SYSTEM_MOVING))
-	if(horizontal_actuator.state == SYSTEM_MOVING)
-	{
-		if((fabsf(horizontal_actuator.current_position - horizontal_actuator.target_position) < horizontal_actuator.target_tolerance) || ((horizontal_actuator.current_direction>0)&&(horizontal_actuator.current_position>horizontal_actuator.target_position)) || ((horizontal_actuator.current_direction<0)&&(horizontal_actuator.current_position<horizontal_actuator.target_position)))
-		{
-			SetActuatorSpeed(&horizontal_actuator, 0);
-			horizontal_actuator.state = SYSTEM_PAUSE;	//pause for all actuator reach
-			if(Actuator_debug!=0)
-				printf("horizontal_actuator:%.0f reach target:%.0f \n", horizontal_actuator.current_position, horizontal_actuator.target_position);
-		}
-	}
-
-	if(tilt_actuator.state == SYSTEM_MOVING)
-	{
-		if((fabsf(tilt_actuator.current_position - tilt_actuator.target_position) < tilt_actuator.target_tolerance) || ((tilt_actuator.current_direction>0)&&(tilt_actuator.current_position>tilt_actuator.target_position)) || ((tilt_actuator.current_direction<0)&&(tilt_actuator.current_position<tilt_actuator.target_position)))
-		{
-			SetActuatorSpeed(&tilt_actuator, 0);
-			tilt_actuator.state = SYSTEM_PAUSE;	//pause for all actuator reach
-			if(Actuator_debug!=0)
-				printf("tilt_actuator:%.0f reach target:%.0f \n", tilt_actuator.current_position, tilt_actuator.target_position);
-		}
-	}
-
-	if((current_state == SYSTEM_MOVING) && (vertical_actuator.state == SYSTEM_PAUSE) && (horizontal_actuator.state == SYSTEM_PAUSE) && (tilt_actuator.state == SYSTEM_PAUSE))
-//	if((current_state == SYSTEM_MOVING) && (tilt_actuator.state == SYSTEM_PAUSE))
-		return 1;
-
-	if((current_state == SYSTEM_MOVING) && (vertical_actuator.prev_output == 0) && (horizontal_actuator.prev_output == 0) && (tilt_actuator.prev_output == 0))
-		return 1;
-
-
-	return 0;
+    if(current_state != SYSTEM_MOVING) return 0;
+    if(!b1_plan_ok) return 0;
+    Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
+    for(int i=0;i<3;i++){
+        if(!b1_done[i]) return 0;
+        if(fabsf(gl_gated[i]-a[i]->target_position) > a[i]->target_tolerance) return 0;
+        if(gl_age[i]>2) return 0;
+    }
+    return 1;
 }
 
 static void InitActuator(Actuator* actuator) {
@@ -1068,8 +1094,8 @@ float progress;
         for(int i=0;i<3;i++){ float prev=aa[i]->current_position; aa[i]->current_position=ReadPositionSensor(aa[i]); float dv=aa[i]->current_position-prev; if(fabsf(dv)<600) b1_vel[i]=dv*10; aa[i]->position_error=aa[i]->target_position-aa[i]->current_position; }        { uint32_t now=HAL_GetTick(); float dt_s=(float)(now-gl_last_update_tick)/1000.0f; if(dt_s<0.01f)dt_s=0.01f; if(dt_s>0.5f)dt_s=0.5f; gl_last_update_tick=now;
           for(int i=0;i<3;i++){ float vplan=fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f); int dirp=(b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0); gl_update(i,aa[i]->current_position,now,dt_s,vplan,dirp,gl_prev_duty[i],vplan*dt_s); } }
 
-        for(int i=0;i<3;i++){ float d=b1_axis_duty(i,progress); gl_prev_duty[i]=d; SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; }
-        for(int i=0;i<3;i++) b1_last_pos[i]=aa[i]->current_position;
+        for(int i=0;i<3;i++){ float d=b1_plan_ok?b1_axis_duty(i,progress):0; gl_prev_duty[i]=d; SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; }
+        for(int i=0;i<3;i++) b1_last_pos[i]=gl_gated[i];
         if(Actuator_debug!=0) printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error); sc_update();
     }
     // 检查是否到达目标位置
@@ -1084,6 +1110,7 @@ SystemState ActuatorSystem_GetState(void) {
 
 // 运动完成处理
 static void FinishMotion(void) {
+    gl_snapshot_seg_end();
 //    // 平滑停止所有执行器
 //    SmoothStop(&vertical_actuator);
 //    SmoothStop(&horizontal_actuator);
