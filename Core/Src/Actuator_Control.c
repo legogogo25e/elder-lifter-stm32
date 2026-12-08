@@ -320,7 +320,7 @@ void ActuatorSystem_Stop(void)
 /* Batch1: V-master plan state */
 static uint32_t b1_seg_start=0, b1_seg_T=1000;
 static float b1_start[3], b1_dist[3], b1_cruise_duty[3], b1_last_pos[3], b1_vel[3]; static float b1_v_duty_prev; static float b1_v_ramp0;
-static uint8_t b1_done[3], b1_cut[3], b1_still[3], b1_fault[3];
+static uint8_t b1_done[3], b1_cut[3], b1_still[3], b1_fault[3], b1_degraded[3];
 static uint8_t b1_redrive_budget[3];
 static float b1_settle_ms[3], b1_settle_ref[3];
 static float b1_speed_pct=50;
@@ -576,13 +576,16 @@ static void gl_snapshot_seg_end(void){
   for(int i=0;i<3;i++) gl_seg_end_gated[i]=gl_gated[i];
   gl_seg_end_valid=1; gl_seg_ended=1;
 }
-/* FAULT terminal state (step 5, user decision 2): retry exhaustion,
-   N_FAULT, or genuine overshoot stops the WHOLE machine -- all three
-   axes output 0, each axis SYSTEM_PAUSE, current_state = SYSTEM_ERROR
-   -- prints FAULT <axis> <reason> <rem_filtered> <tick>, and latches
-   until an explicit stop:1 (Task_Move_Stop -> ActuatorSystem_Stop) or
-   a power cycle. A new SetTarget / SetTarget_withoutInit / run:1 while
-   latched prints "REFUSED: fault latched" and does not move. */
+/* FAULT terminal state (step 5, user decision 2; narrowed by user
+   decision 2026-12-08 17:38): only position-unknown NO_SYNC / N_FAULT
+   stops the WHOLE machine -- all three axes output 0, each axis
+   SYSTEM_PAUSE, current_state = SYSTEM_ERROR -- prints
+   FAULT <axis> <reason> <rem_filtered> <tick>, and latches until an
+   explicit stop:1 (Task_Move_Stop -> ActuatorSystem_Stop) or a power
+   cycle. A new SetTarget / SetTarget_withoutInit / run:1 while latched
+   prints "REFUSED: fault latched" and does not move. Terminal
+   overshoot / retry-exhausted are NOT faults any more: see
+   b1_terminal_warn below. */
 static uint8_t gl_fault_latched=0;
 /* Boot-sync gate (step-7 smoke fix, Refs #4): the gate feed in
    ActuatorSystem_Update runs only while Encoder_Ready() is true, so
@@ -624,6 +627,20 @@ static uint8_t gl_clear_fault(void){
   gl_fault_latched=0;
   for(int i=0;i<3;i++){ b1_fault[i]=0; gl_gate_fault[i]=0; gl_gate_fault_tick[i]=0; gl_age[i]=0; gl_cand_valid[i]=0; gl_cand_run[i]=0; }
   return 1;
+}
+/* Terminal tolerance error (user decision 2026-12-08 17:38): overshoot
+   and retry-exhausted no longer stop/latch the machine. The axis is
+   done/degraded for this segment, output 0, never auto-reverses, and
+   the segment / repeat trajectory may continue. Recorded once per
+   axis per segment; b1_plan resets b1_degraded. Position-unknown
+   NO_SYNC / N_FAULT above remain whole-machine FAULTs because the
+   axis position itself cannot be trusted. */
+static void b1_terminal_warn(int i, const char *reason, float rem, const char *path){
+  if(!b1_degraded[i]){
+    b1_degraded[i]=1;
+    printf("TERMINAL WARN %s %s rem=%.0f tick=%lu %s\n", gl_axis_name(i), reason, rem, (unsigned long)HAL_GetTick(), path);
+  }
+  b1_done[i]=1; b1_cut[i]=1; b1_still[i]=0;
 }
 /* TEMP (step 6, user decision 5): fault-injection hook for Phase 3 L2
    negative controls. While armed, the gated layer's RAW input for one
@@ -932,7 +949,7 @@ static uint8_t b1_plan(void){
       }
     }
   }
-  for(int i=0;i<3;i++){ a[i]->target_position=b1_clamp(a[i]->target_position, a[i]->min_position, lim[i]); b1_start[i]=gl_gated[i]; b1_dist[i]=a[i]->target_position-gl_gated[i]; b1_done[i]=(fabsf(b1_dist[i])<=a[i]->target_tolerance); b1_cut[i]=0; b1_still[i]=0; b1_redrive_budget[i]=GL_REDRIVE_BUDGET; b1_fault[i]=0; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; b1_last_pos[i]=gl_gated[i]; b1_vel[i]=0; }
+  for(int i=0;i<3;i++){ a[i]->target_position=b1_clamp(a[i]->target_position, a[i]->min_position, lim[i]); b1_start[i]=gl_gated[i]; b1_dist[i]=a[i]->target_position-gl_gated[i]; b1_done[i]=(fabsf(b1_dist[i])<=a[i]->target_tolerance); b1_cut[i]=0; b1_still[i]=0; b1_degraded[i]=0; b1_redrive_budget[i]=GL_REDRIVE_BUDGET; b1_fault[i]=0; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; b1_last_pos[i]=gl_gated[i]; b1_vel[i]=0; }
   float Tv=fabsf(b1_dist[0])/b1_v_cruise(b1_speed_pct,b1_dist[0]>=0)*1000;
   float Th=fabsf(b1_dist[1])/b1_h_cruise(b1_speed_pct)*1000;
   float Tt=fabsf(b1_dist[2])/b1_t_cruise(b1_speed_pct)*1000;
@@ -948,6 +965,7 @@ static float b1_axis_duty(int i, float progress){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   Actuator* x=a[i];
   if(b1_fault[i]) return 0;
+  if(b1_degraded[i]) return 0;
   if(b1_done[i]){
     /* Recoverable done (step 4, spec §3.4): a done axis keeps evaluating
        its gated position each tick. Re-drive only on a SIGNED
@@ -963,12 +981,10 @@ static float b1_axis_duty(int i, float progress){
         printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0, b1_redrive_budget[i]);
         /* fall through to the drive computation below */
       }else if(rem_along0>x->target_tolerance){
-        printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0);
-        gl_enter_fault(i, "retry-exhausted", rem0);
+        b1_terminal_warn(i, "retry-exhausted", rem0, "done");
         return 0;
       }else{
-        printf("GLITCH OVERSHOOT %s tick=%lu rem=%.0f done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0);
-        gl_enter_fault(i, "overshoot", rem0);
+        b1_terminal_warn(i, "overshoot", rem0, "done");
         return 0;
       }
     }else{
@@ -986,8 +1002,8 @@ static float b1_axis_duty(int i, float progress){
     if(b1_settle_ms[i]>=500){
       if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f settled\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
       else if(rem_along>x->target_tolerance && b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
-      else if(rem_along<-x->target_tolerance){ printf("GLITCH OVERSHOOT %s tick=%lu rem=%.0f settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); gl_enter_fault(i, "overshoot", rem); }
-      else { printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); gl_enter_fault(i, "retry-exhausted", rem); }
+      else if(rem_along<-x->target_tolerance){ b1_terminal_warn(i, "overshoot", rem, "settle"); }
+      else { b1_terminal_warn(i, "retry-exhausted", rem, "settle"); }
     }
     return 0;
   }
@@ -1011,7 +1027,7 @@ static float b1_axis_duty(int i, float progress){
     if(b1_still[i]>=3){
       if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
       else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
-      else { printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); gl_enter_fault(i, "retry-exhausted", rem); return 0; }
+      else { b1_terminal_warn(i, "retry-exhausted", rem, "stall"); return 0; }
     }
   }
   if(i==0) b1_v_duty_prev=duty*dir; return duty*dir;
@@ -1109,12 +1125,15 @@ float v_distance=0, h_distance=0, t_distance=0;
 
 // 检查是否到达目标位置
 /* Segment close on the GATED position (step 2, spec §3.2): all three
-   axes done-via-gated-tolerance, with the same freshness rule
-   (age<=2) as the cut. The old per-axis pause-on-raw blocks could pause
-   an axis on a glitch reading past its target, and the all-outputs-0
-   clause fired while an axis was merely cut (or faulted, or retrying);
-   both are removed -- this function is now a pure check with no side
-   effects (FinishMotion zeroes the outputs). */
+   axes done, normally within gated tolerance and with the same
+   freshness rule (age<=2) as the cut. A degraded axis (terminal
+   overshoot / retry-exhausted warning, user decision 2026-12-08) is
+   done out of tolerance and must not block segment close. The old
+   per-axis pause-on-raw blocks could pause an axis on a glitch reading
+   past its target, and the all-outputs-0 clause fired while an axis
+   was merely cut (or faulted, or retrying); both are removed -- this
+   function is now a pure check with no side effects (FinishMotion
+   zeroes the outputs). */
 static bool IsTargetReached(void) {
     if(current_state != SYSTEM_MOVING) return 0;
     if(gl_fault_latched) return 0;
@@ -1122,7 +1141,7 @@ static bool IsTargetReached(void) {
     Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
     for(int i=0;i<3;i++){
         if(!b1_done[i]) return 0;
-        if(fabsf(gl_gated[i]-a[i]->target_position) > a[i]->target_tolerance) return 0;
+        if(!b1_degraded[i] && fabsf(gl_gated[i]-a[i]->target_position) > a[i]->target_tolerance) return 0;
         if(gl_age[i]>2) return 0;
     }
     return 1;
