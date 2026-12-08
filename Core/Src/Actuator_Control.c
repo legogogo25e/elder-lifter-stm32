@@ -480,15 +480,15 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
    age>0 (gate rejection) holds the last credible value and held
    samples never enter the history (denominator spans the burst);
    cut still requires gl_age<=2. Coast/bias recalibrated for the
-   decelerated working point (down bias 30->55 shifts the mean to
-   the short side 0..+40; verified by board calibration/A/B).
+   decelerated working point (down bias 35 at 50% tier, scaled by
+   speed tier; A/B mean +24.6 short-side).
    Calibration variants override the CC_V_* macros at compile time
    (-DCC_V_DOWN_LOW=... etc.); restore = rebuild with defaults. */
 #ifndef CC_V_DOWN_LOW
 #define CC_V_DOWN_LOW 14.0f
 #endif
 #ifndef CC_V_DOWN_K
-#define CC_V_DOWN_K 0.04f
+#define CC_V_DOWN_K 0.02f
 #endif
 #ifndef CC_V_UP_LOW
 #define CC_V_UP_LOW 24.0f
@@ -500,7 +500,7 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
 #define CC_V_DOWN_COAST_T 0.12f
 #endif
 #ifndef CC_V_DOWN_BIAS
-#define CC_V_DOWN_BIAS 55.0f
+#define CC_V_DOWN_BIAS 35.0f
 #endif
 #ifndef CC_V_UP_COAST_T
 #define CC_V_UP_COAST_T 0.05f
@@ -539,10 +539,15 @@ static void cc_v_est_update(uint32_t now){
 static float cc_v_scale(void){ return b1_clamp(b1_speed_pct/50.0f,0.6f,2.0f); }
 static float cc_v_cap(float dir,float rem_along,float *zone){
   float scale=cc_v_scale();
+  /* Tier calibration 2026-12-08: down100 with cap scale 2.0 left
+     true speed 1780-1803 at rem300 (proportional target <=1400)
+     and landings -70/-95/-67. Halve the cap-scale excess above the
+     50% tier for down only; 30/50% paths unchanged. */
+  float cap_scale=(dir<0 && scale>1.0f)?1.0f+(scale-1.0f)*0.5f:scale;
   float low=(dir>0)?CC_V_UP_LOW:CC_V_DOWN_LOW;
   float k=(dir>0)?CC_V_UP_K:CC_V_DOWN_K;
   float floor_duty=(dir>0)?16.0f:10.0f;
-  float cap=scale*(low+rem_along*k);
+  float cap=cap_scale*(low+rem_along*k);
   if(cap<floor_duty) cap=floor_duty;
   /* Calibration 2026-12-08: zone 700 gave only ~0.3 s of deceleration
      and true speed at rem300 stayed 1196-1450 counts/s for low/k
@@ -973,7 +978,7 @@ static float b1_axis_duty(int i, float progress){
   float rem=x->target_position-gl_gated[i]; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
   float v_along=((i==0)?cc_v_vel:b1_vel[i])*dir; if(v_along<0)v_along=0;
   float coast_t=(i==0)?(dir>0?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T):((i==1)?0.70f:0.15f);
-  float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS):((i==1)?20:3);
+  float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?20:3);
   if(!b1_cut[i] && (i==0 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
   if(b1_cut[i]){
     if(fabsf(gl_gated[i]-b1_settle_ref[i])<=2) b1_settle_ms[i]+=gl_dt_ms;
