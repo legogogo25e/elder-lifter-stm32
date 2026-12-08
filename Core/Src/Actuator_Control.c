@@ -662,9 +662,11 @@ static float cc_v_slew(void){
    Supporting fix: H cut on gated-position 3-interval velocity
    (age>0 holds last credible value, held samples never enter
    history) with predictive-stop threshold rem<=v*coast_t+bias and
-   no v<=220 gate for H; cut still requires gl_age<=2. H- defaults
-   keep near-current effective behavior (RED H- already in
-   tolerance); H+ defaults are the calibration starting point.
+   no v<=220 gate for H; cut still requires gl_age<=2. H- long
+   approaches landed +4..+6 with near-current cap, but seg verify
+   (TF seg 1584) short H- 6027->5403 overshot -86 with warn, so
+   H- cap defaults match H+ magnitude; H- coast/bias stay smaller
+   (RED H- coast 0-21 vs H+ up to +51).
    Calibration variants override CC_H_* at compile time
    (-DCC_H_POS_LOW=... etc.); restore = rebuild with defaults. */
 #ifndef CC_H_POS_LOW
@@ -686,13 +688,13 @@ static float cc_v_slew(void){
 #define CC_H_POS_BIAS 12.0f
 #endif
 #ifndef CC_H_NEG_LOW
-#define CC_H_NEG_LOW 18.0f
+#define CC_H_NEG_LOW 13.0f
 #endif
 #ifndef CC_H_NEG_K
-#define CC_H_NEG_K 0.03f
+#define CC_H_NEG_K 0.016f
 #endif
 #ifndef CC_H_NEG_ZONE
-#define CC_H_NEG_ZONE 700.0f
+#define CC_H_NEG_ZONE 1400.0f
 #endif
 #ifndef CC_H_NEG_FLOOR
 #define CC_H_NEG_FLOOR 15.0f
