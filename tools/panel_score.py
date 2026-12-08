@@ -28,7 +28,7 @@ def load(path):
     rows, events, scores = [], [], []
     bad = 0
     build = False
-    for line in open(path, encoding="utf-8", errors="replace"):
+    for ln, line in enumerate(open(path, encoding="utf-8", errors="replace")):
         line = line.strip()
         if not line:
             continue
@@ -50,16 +50,17 @@ def load(path):
                            "v_pauses": g[7], "v_pause_ms": g[8], "v_n": g[9],
                            "err": g[10:13], "settle": g[13:16],
                            "spread": g[16], "fin_err": g[17:20],
-                           "settled": g[20:23], "glitch": g[23], "up": up})
+                           "settled": g[20:23], "glitch": g[23], "up": up,
+                           "line": ln})
             continue
         m = BM_RE.search(text)
         if m:
             v = [float(x) for x in m.groups()]
-            rows.append({"tick": int(v[0]), "up": up,
+            rows.append({"tick": int(v[0]), "up": up, "line": ln,
                          "pos": [v[1], v[5], v[9]], "tgt": [v[2], v[6], v[10]],
                          "out": [v[3], v[7], v[11]], "err": [v[4], v[8], v[12]]})
             continue
-        events.append({"up": up, "type": typ, "text": text})
+        events.append({"up": up, "line": ln, "type": typ, "text": text})
     return rows, events, scores, bad, build
 
 def row_at_uptime(rows, up):
@@ -264,32 +265,61 @@ def main():
         m = SET_RE.search(e["text"])
         if m:
             tgt = [int(m.group(1)), int(m.group(2)), int(m.group(3))]
-            segs.append({"set_up": e["up"], "cmd": tgt, "eff": clamp(tgt)})
+            segs.append({"set_up": e["up"], "set_line": e.get("line"),
+                         "cmd": tgt, "eff": clamp(tgt)})
     fins = []
     for e in events:
         m = FIN_RE.search(e["text"])
         if m:
-            fins.append({"up": e["up"], "pos": [float(m.group(1)), float(m.group(2)), float(m.group(3))]})
+            fins.append({"up": e["up"], "line": e.get("line"),
+                         "pos": [float(m.group(1)), float(m.group(2)), float(m.group(3))]})
+    # Segment windows are resolved in FILE ORDER (line number), not by
+    # uptime comparison. The device history is tick-ordered: its first
+    # sample is the first BM row printed after the set-target line, and
+    # its last sample is the last BM row before the next set-target
+    # line. Uptime ties break this: in capture-derived reconstructed
+    # files several BM rows share one mapped uptime (mono plateau), so
+    # `up >= start_up` starts the window at the plateau's first row
+    # (Chi seg 4 v_delay 650 vs board 300) and `up < end_up` drops the
+    # reach row tied at the next set-target's uptime (panel seg 3,
+    # Chi seg 3/6 err). File order is exact in both native TF logs
+    # (FIFO logger) and reconstructed captures (capture order).
     # Home segment (user decision 2026-12-07): the repeat return
     # segment is out of test scope. It is the first set-target after
     # each "repeat run start" event. It is still reported in the
     # segment table, but never scored or cross-checked. Without a
     # repeat-run marker (e.g. seg: logs) nothing is excluded.
-    run_starts = [e["up"] for e in events
+    run_starts = [(e["up"], e.get("line")) for e in events
                   if e["up"] is not None and "repeat run start" in e["text"]]
     home_idx = set()
-    for rs in run_starts:
+    for rs_up, rs_line in run_starts:
         for si, s in enumerate(segs):
-            if s["set_up"] is not None and s["set_up"] >= rs and si not in home_idx:
+            if rs_line is not None and s.get("set_line") is not None:
+                after = s["set_line"] > rs_line
+            else:
+                after = s["set_up"] is not None and s["set_up"] >= rs_up
+            if after and si not in home_idx:
                 home_idx.add(si)
                 break
     for si, s in enumerate(segs):
         start_up = s["set_up"]
         end_up = segs[si+1]["set_up"] if si + 1 < len(segs) else None
-        idx = [i for i, r in enumerate(rows) if r["up"] is not None and r["up"] >= start_up and (end_up is None or r["up"] < end_up)]
+        if s.get("set_line") is not None:
+            next_line = segs[si+1].get("set_line") if si + 1 < len(segs) else None
+            idx = [i for i, r in enumerate(rows)
+                   if r.get("line") is not None and r["line"] > s["set_line"]
+                   and (next_line is None or r["line"] < next_line)]
+        else:
+            idx = [i for i, r in enumerate(rows) if r["up"] is not None and r["up"] >= start_up and (end_up is None or r["up"] < end_up)]
         s["i0"] = idx[0] if idx else None
         s["i1"] = idx[-1] if idx else None
-        s["fin"] = next((f for f in fins if f["up"] >= start_up and (end_up is None or f["up"] < end_up)), None)
+        if s.get("set_line") is not None:
+            next_line = segs[si+1].get("set_line") if si + 1 < len(segs) else None
+            s["fin"] = next((f for f in fins
+                             if f.get("line") is not None and f["line"] > s["set_line"]
+                             and (next_line is None or f["line"] < next_line)), None)
+        else:
+            s["fin"] = next((f for f in fins if f["up"] >= start_up and (end_up is None or f["up"] < end_up)), None)
 
     for f in fins:
         # FinishMotion glitch check against the despiked BM series: the
@@ -450,21 +480,75 @@ def main():
 
     # SCORE cross-check (host authoritative). Scores arrive in
     # segment order; match each to the next host segment with the
-    # same effective target, walking forward. Home segments and
-    # segments with no BM rows are excluded from comparison on both
-    # sides: the device never emits for them (home: init-variant
-    # open; no-op: <2 history samples), and old firmware that did
-    # emit for them still aligns because matching is by target, not
-    # by position. A scored host segment skipped by the walk has no
-    # SCORE line; a SCORE line with no remaining matching segment is
-    # reported as present/host-missing.
+    # same effective target, walking forward. Home segments, segments
+    # with no BM rows, and single-row segments (i0==i1) are excluded
+    # from comparison on both sides: the device never emits for them
+    # (home: init-variant open; no-op: <2 history samples), and old
+    # firmware that did emit for them still aligns because matching
+    # is by target, not by position. A scored host segment skipped by
+    # the walk has no SCORE line; a SCORE line with no remaining
+    # matching segment is reported as present/host-missing.
+    #
+    # Comparison windows: settle/err/spread are compared on the
+    # window the device actually saw, i.e. rows up to the SCORE emit
+    # (last BM row before the SCORE line in file order). The device
+    # emits at segment close and its history ends there, while the
+    # host oracle window runs to the next set-target / end of file;
+    # post-emit idle creep (panel seg 10: H 6029 -> 6061 after
+    # FinishMotion, device anchored to fin, host full-window settle
+    # 6061) would otherwise mismatch forever. The authoritative
+    # oracle values in the segment table keep the full window; only
+    # the comparison is truncated. v_delay/v_cv/jerk/pauses are
+    # motion-phase quantities and are unaffected by the truncation
+    # (emit is after motion ends), so they keep the full window.
+    def _scored(rep):
+        return ("settles" in rep and not rep.get("home")
+                and rep.get("i0") is not None and rep.get("i1") is not None
+                and rep["i1"] > rep["i0"])
+
+    def _emit_end(rep, sc):
+        """Last row index of the device history at SCORE emit: the
+        last BM row before the SCORE line in file order (uptime
+        fallback: last row with up <= SCORE up). None if unknown."""
+        if sc.get("line") is not None:
+            cand = [i for i, r in enumerate(rows)
+                    if r.get("line") is not None and r["line"] < sc["line"]]
+            if cand:
+                return cand[-1]
+        if sc.get("up") is not None:
+            cand = [i for i, r in enumerate(rows)
+                    if r["up"] is not None and r["up"] <= sc["up"]]
+            if cand:
+                return cand[-1]
+        return None
+
+    def _cmp_settles(rep, sc):
+        """Settle errors / spread on the emit-truncated window.
+        Returns (err_eff[3], spread_traveled_ms)."""
+        ti1 = rep["i1"]
+        ie = _emit_end(rep, sc)
+        if ie is not None and ie >= rep["i0"]:
+            ti1 = min(ie, rep["i1"])
+        fin_pos = rep.get("fin_pos")
+        errs = [None, None, None]
+        ticks = []
+        for a in range(3):
+            anchor = fin_pos[a] if fin_pos else None
+            si_idx, spos = settle(rows, rep["i0"], ti1, a, anchor=anchor)
+            if si_idx is not None:
+                errs[a] = spos - rep["eff"][a]
+                if rep.get("traveled", [False, False, False])[a]:
+                    ticks.append(rows[si_idx]["tick"])
+        spread = (max(ticks) - min(ticks)) if len(ticks) >= 2 else None
+        return errs, spread
+
     mismatches = []
     p = 0
     nseg = len(seg_reports)
     for sc in scores:
         while p < nseg and segs[p]["eff"] != sc["tgt"]:
             rep_p = seg_reports[p]
-            if "settles" in rep_p and not rep_p.get("home"):
+            if _scored(rep_p):
                 mismatches.append({"seg": rep_p["seg"], "field": "score", "score": "missing", "host": "present"})
             p += 1
         if p >= nseg:
@@ -472,23 +556,29 @@ def main():
             continue
         rep = seg_reports[p]
         p += 1
-        if rep.get("home") or "settles" not in rep:
+        if not _scored(rep):
             continue
+        cmp_errs, cmp_spread = _cmp_settles(rep, sc)
         for a in range(3):
-            # Settled axes: compare landing errors. Unsettled axes:
-            # SCORE err is the advance error at emit; host equivalent is
-            # the last BM row of the window.
+            # Settled axes: compare landing errors on the
+            # emit-truncated window. Unsettled axes: SCORE err is
+            # the advance error at emit; host equivalent is the last
+            # BM row of the emit-truncated window.
             if sc["settled"][a]:
-                host_err = rep["settles"][a]["err_eff"]
+                host_err = cmp_errs[a]
             else:
                 # Same anchor-cleaned final as the device emits (see
-                # anchor_clean); the raw window final may sit inside a
-                # trailing glitch run the device never saw.
+                # anchor_clean); the raw window final may sit inside
+                # a trailing glitch run the device never saw.
                 fin_a = (rep.get("fin_pos") or [None, None, None])[a]
-                host_err = anchor_clean(despiked(rows, rep["i0"], rep["i1"], a), a, fin_a)[-1] - rep["eff"][a] if "i1" in rep else None
+                ti1 = rep["i1"]
+                ie = _emit_end(rep, sc)
+                if ie is not None and ie >= rep["i0"]:
+                    ti1 = min(ie, rep["i1"])
+                host_err = anchor_clean(despiked(rows, rep["i0"], ti1, a), a, fin_a)[-1] - rep["eff"][a] if "i1" in rep else None
             if host_err is not None and abs(sc["err"][a] - host_err) > 3:
                 mismatches.append({"seg": rep["seg"], "field": f"err[{a}]", "score": sc["err"][a], "host": host_err})
-        host_spread = rep.get("settle_spread_traveled_ms")
+        host_spread = cmp_spread
         if host_spread is not None and sc["spread"] >= 0 and abs(sc["spread"] - host_spread) > 200:
             mismatches.append({"seg": rep["seg"], "field": "spread", "score": sc["spread"], "host": host_spread})
         host_delay = rep.get("v_start_delay_ms")
@@ -507,7 +597,7 @@ def main():
     # Scored host segments the walk never reached have no SCORE line.
     while p < nseg:
         rep_p = seg_reports[p]
-        if "settles" in rep_p and not rep_p.get("home"):
+        if _scored(rep_p):
             mismatches.append({"seg": rep_p["seg"], "field": "score", "score": "missing", "host": "present"})
         p += 1
     out["score_mismatch"] = mismatches

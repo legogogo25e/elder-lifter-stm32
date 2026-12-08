@@ -327,6 +327,7 @@ static float b1_t_cruise(float pct){ if(pct<=30) return 20; if(pct>=100) return 
    run-based glitch cleaning, 300 ms forward-window velocity, frozen
    settle definition. */
 static uint32_t sc_seg=0, sc_open_tick=0, sc_fin_tick=0;
+static int sc_fin_idx=-1; /* history index of the FinishMotion sample */
 static uint8_t sc_active=0, sc_fin=0;
 /* Set by ActuatorSystem_SetTarget (init variant) before b1_plan():
    the segment it opens is out of test scope -- the repeat home
@@ -411,6 +412,32 @@ static void sc_emit(void){
   if(sc_hist_n<2){ sc_active=0; return; }
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   int n=sc_hist_n;
+  /* (b) FinishMotion anchor from history median (round 6): the raw
+     FinishMotion reading can itself be the 1671 glitch (run 3 seg 7:
+     fin V=1671, board err -6351 vs host +5882; run 1 seg 6 fin_err
+     -12287; run 3 seg 28 fin_err -12287). When the anchor is the
+     glitch value the trailing fixup in sc_clean cannot fire (the
+     genuine settled run disagrees with the glitch anchor), so the
+     glitch run becomes final_pos / a fake settle. Mirror the host
+     round-4 fin check: replace the anchor with the median of
+     history samples +-10 around the fin sample when it differs by
+     >50 counts. A <=9-sample burst cannot dominate the 21-sample
+     median. Only the SCORE anchor is corrected; control state is
+     untouched. Runs before any sc_clean call so both the trailing
+     fixup and fin_err use the corrected anchor. */
+  if(sc_fin && sc_fin_idx>=0 && n>0){
+    int lo=sc_fin_idx-10; if(lo<0) lo=0;
+    int hi=sc_fin_idx+10; if(hi>n-1) hi=n-1;
+    if(hi-lo+1>=3){
+      for(int i=0;i<3;i++){
+        int16_t w[21]; int m=0;
+        for(int k=lo;k<=hi;k++) w[m++]=sc_hist_pos[i][k];
+        for(int x=0;x<m;x++) for(int y=x+1;y<m;y++) if(w[y]<w[x]){int16_t t=w[x];w[x]=w[y];w[y]=t;}
+        float med=(m%2)?w[m/2]:(w[m/2-1]+w[m/2])/2.0f;
+        if(fabsf(sc_fin_pos[i]-med)>50) sc_fin_pos[i]=med;
+      }
+    }
+  }
   /* V smoothness from cleaned history, forward 300 ms window */
   sc_clean(0);
   float start0=sc_med3();
@@ -481,13 +508,16 @@ static void sc_open(void){
   if(sc_active) sc_emit();
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   sc_seg++;
-  if(sc_suppress_next){ sc_suppress_next=0; sc_active=0; sc_fin=0; sc_hist_n=0; return; }
-  sc_active=1; sc_fin=0; sc_open_tick=HAL_GetTick(); sc_glitch=0; sc_hist_n=0;
+  if(sc_suppress_next){ sc_suppress_next=0; sc_active=0; sc_fin=0; sc_fin_idx=-1; sc_hist_n=0; return; }
+  sc_active=1; sc_fin=0; sc_fin_idx=-1; sc_open_tick=HAL_GetTick(); sc_glitch=0; sc_hist_n=0;
   for(int i=0;i<3;i++){ sc_start[i]=b1_start[i]; sc_tgt[i]=a[i]->target_position; sc_pos[i]=a[i]->current_position; sc_prev_raw[i]=a[i]->current_position; sc_prev_init[i]=1; }
 }
 static void sc_finish(void){
   if(!sc_active) return;
   sc_fin=1; sc_fin_tick=HAL_GetTick();
+  /* The fin sample is the last history sample: sc_update records the
+     current tick before IsTargetReached runs in the same Update. */
+  sc_fin_idx=(sc_hist_n>0)?(sc_hist_n-1):-1;
   for(int i=0;i<3;i++) sc_fin_pos[i]=sc_pos[i];
 }
 static void sc_update(void){
