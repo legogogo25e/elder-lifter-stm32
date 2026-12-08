@@ -318,7 +318,8 @@ void ActuatorSystem_Stop(void)
 /* Batch1: V-master plan state */
 static uint32_t b1_seg_start=0, b1_seg_T=1000;
 static float b1_start[3], b1_dist[3], b1_cruise_duty[3], b1_last_pos[3], b1_vel[3]; static float b1_v_duty_prev; static float b1_v_ramp0;
-static uint8_t b1_done[3], b1_cut[3], b1_still[3], b1_redrive[3];
+static uint8_t b1_done[3], b1_cut[3], b1_still[3], b1_fault[3];
+static uint8_t b1_redrive_budget[3];
 static float b1_settle_ms[3], b1_settle_ref[3];
 static float b1_speed_pct=50;
 static float b1_clamp(float v,float lo,float hi){return v<lo?lo:(v>hi?hi:v);}
@@ -467,6 +468,7 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
    successful plan yet -> all outputs 0); gl_seg_end_* snapshots the
    gated position when a segment ends (FinishMotion or Stop) for the
    plan-start jump guard. */
+#define GL_REDRIVE_BUDGET 2
 static uint8_t b1_plan_ok=0;
 static float gl_dt_ms=100.0f;
 static float gl_seg_end_gated[3];
@@ -758,7 +760,7 @@ static uint8_t b1_plan(void){
       }
     }
   }
-  for(int i=0;i<3;i++){ a[i]->target_position=b1_clamp(a[i]->target_position, a[i]->min_position, lim[i]); b1_start[i]=gl_gated[i]; b1_dist[i]=a[i]->target_position-gl_gated[i]; b1_done[i]=(fabsf(b1_dist[i])<=a[i]->target_tolerance); b1_cut[i]=0; b1_still[i]=0; b1_redrive[i]=0; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; b1_last_pos[i]=gl_gated[i]; b1_vel[i]=0; }
+  for(int i=0;i<3;i++){ a[i]->target_position=b1_clamp(a[i]->target_position, a[i]->min_position, lim[i]); b1_start[i]=gl_gated[i]; b1_dist[i]=a[i]->target_position-gl_gated[i]; b1_done[i]=(fabsf(b1_dist[i])<=a[i]->target_tolerance); b1_cut[i]=0; b1_still[i]=0; b1_redrive_budget[i]=GL_REDRIVE_BUDGET; b1_fault[i]=0; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; b1_last_pos[i]=gl_gated[i]; b1_vel[i]=0; }
   float Tv=fabsf(b1_dist[0])/b1_v_cruise(b1_speed_pct,b1_dist[0]>=0)*1000;
   float Th=fabsf(b1_dist[1])/b1_h_cruise(b1_speed_pct)*1000;
   float Tt=fabsf(b1_dist[2])/b1_t_cruise(b1_speed_pct)*1000;
@@ -772,20 +774,49 @@ static uint8_t b1_plan(void){
 }
 static float b1_axis_duty(int i, float progress){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
-  Actuator* x=a[i]; if(b1_done[i]) return 0;
+  Actuator* x=a[i];
+  if(b1_fault[i]) return 0;
+  if(b1_done[i]){
+    /* Recoverable done (step 4, spec §3.4): a done axis keeps evaluating
+       its gated position each tick. Re-drive only on a SIGNED
+       undershoot in the planned direction (rem_along > tolerance);
+       a genuine overshoot never re-drives and never auto-reverses. */
+    float rem0=x->target_position-gl_gated[i];
+    int dir0=(b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0);
+    float rem_along0=(dir0!=0)?rem0*(float)dir0:rem0;
+    if(fabsf(rem0)>x->target_tolerance){
+      if(rem_along0>x->target_tolerance && b1_redrive_budget[i]>0){
+        b1_redrive_budget[i]--;
+        b1_done[i]=0; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0;
+        printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0, b1_redrive_budget[i]);
+        /* fall through to the drive computation below */
+      }else if(rem_along0>x->target_tolerance){
+        printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0);
+        b1_fault[i]=1;
+        return 0;
+      }else{
+        printf("GLITCH OVERSHOOT %s tick=%lu rem=%.0f done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0);
+        b1_fault[i]=1;
+        return 0;
+      }
+    }else{
+      return 0;
+    }
+  }
   float rem=x->target_position-gl_gated[i]; float dir=(b1_dist[i]>=0)?1:-1; float rem_along=rem*dir;
   float v_along=b1_vel[i]*dir; if(v_along<0)v_along=0;
   float coast_t=(i==0)?(dir>0?0.05f:0.12f):((i==1)?0.70f:0.15f);
   float bias=(i==0)?30:((i==1)?20:3);
-  if(!b1_cut[i] && (i==0 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; }
+  if(!b1_cut[i] && (i==0 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
   if(b1_cut[i]){
-    /* Post-cut settle (step 3, spec §3.3): judged by the FROZEN settle
-       definition (gated position change <=2 counts sustained >=500 ms),
-       not by the 3-tick still counter. Cut ticks command duty 0 by
-       design, so they can never count toward "stuck". */
     if(fabsf(gl_gated[i]-b1_settle_ref[i])<=2) b1_settle_ms[i]+=gl_dt_ms;
     else { b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; }
-    if(b1_settle_ms[i]>=500){ if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; } else if(!b1_redrive[i] && rem_along>x->target_tolerance*((i==1)?2.5f:1.5f)){ b1_redrive[i]=1; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; } else { b1_done[i]=1; } }
+    if(b1_settle_ms[i]>=500){
+      if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f settled\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
+      else if(rem_along>x->target_tolerance && b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
+      else if(rem_along<-x->target_tolerance){ printf("GLITCH OVERSHOOT %s tick=%lu rem=%.0f settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); b1_fault[i]=1; }
+      else { printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); b1_fault[i]=1; }
+    }
     return 0;
   }
   float duty;
@@ -793,19 +824,12 @@ static float b1_axis_duty(int i, float progress){
   else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-gl_gated[i]; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
   { float low=(i==0)?30:((i==1)?18:28); float cap=low+rem_along*0.03f; if(rem_along<700 && duty>cap)duty=cap; }
   float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; if(duty>95)duty=95;
-  /* Stall detection (step 3, spec §3.3): the still counter increments
-     ONLY on ticks where a non-zero duty was commanded for this axis.
-     On a rejected (glitch) sample it is FROZEN -- not reset, not
-     incremented -- so a glitch neither manufactures stillness nor
-     erases genuine stillness. Decision semantics here are still the
-     old terminal-done ones; step 4 makes done recoverable with a
-     bounded retry budget and the signed re-drive test. */
   if(duty!=0.0f && gl_accepted[i]){
     if(fabsf(gl_gated[i]-b1_last_pos[i])<=2) b1_still[i]++; else b1_still[i]=0;
     if(b1_still[i]>=3){
-      if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; }
-      else if(!b1_redrive[i] && rem_along>x->target_tolerance*((i==1)?2.5f:1.5f)){ b1_redrive[i]=1; b1_cut[i]=0; b1_still[i]=0; }
-      else { b1_done[i]=1; }
+      if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
+      else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
+      else { printf("GLITCH RETRY-EXHAUSTED %s tick=%lu rem=%.0f stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); b1_fault[i]=1; return 0; }
     }
   }
   if(i==0) b1_v_duty_prev=duty*dir; return duty*dir;
@@ -1117,7 +1141,7 @@ float progress;
           gl_dt_ms=dt_s*1000.0f;
           for(int i=0;i<3;i++){ float vplan=fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f); int dirp=(b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0); gl_update(i,aa[i]->current_position,now,dt_s,vplan,dirp,gl_prev_duty[i],vplan*dt_s); } }
 
-        for(int i=0;i<3;i++){ float d=b1_plan_ok?b1_axis_duty(i,progress):0; gl_prev_duty[i]=d; SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; }
+        for(int i=0;i<3;i++){ float d=b1_plan_ok?b1_axis_duty(i,progress):0; gl_prev_duty[i]=d; SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; else if(!b1_fault[i]) aa[i]->state=SYSTEM_MOVING; }
         for(int i=0;i<3;i++) b1_last_pos[i]=gl_gated[i];
         if(Actuator_debug!=0) printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error); sc_update();
     }
