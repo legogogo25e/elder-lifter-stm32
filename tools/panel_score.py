@@ -19,6 +19,7 @@ SET_RE = re.compile(r"set target ver:(-?\d+), hor:(-?\d+), tilt:(-?\d+)")
 FIN_RE = re.compile(r"FinishMotion Encoder Data: ver:(-?\d+), hor:(-?\d+), tilt:(-?\d+)")
 REACH_UP_RE = re.compile(r"repeat move up waypoint(\d+) reach")
 REACH_DN_RE = re.compile(r"repeat move down waypoint(\d+) reach")
+PHASE_RE = re.compile(r"PHASE plan n=(\d+) t_raw=(-?\d+) extend=(-?\d+) t_phase=(-?\d+) leadH=(-?\d+) leadT=(-?\d+) vV=(-?\d+) vH=(-?\d+) vT=(-?[\d.]+) speed=(-?\d+)")
 SCORE_RE = re.compile(r"SCORE,seg=(-?\d+),tgt=(-?\d+)/(-?\d+)/(-?\d+),v_delay=(-?\d+),v_cv=(-?\d+),v_jerk=(-?\d+),v_pauses=(-?\d+),v_pause_ms=(-?\d+),v_n=(-?\d+),err=(-?\d+)/(-?\d+)/(-?\d+),settle=(-?\d+)/(-?\d+)/(-?\d+),spread=(-?\d+),fin_err=(-?\d+)/(-?\d+)/(-?\d+),settled=([01])([01])([01]),glitch=(-?\d+)")
 
 def clamp(t):
@@ -477,6 +478,60 @@ def main():
                     adv.append({"event": e["text"], "up": e["up"], "wp": k,
                                 "err_eff": [r["pos"][a] - eff[a] for a in range(3)]})
     out["advance_events"] = adv
+
+    # Batch 2b phase anchors (spec section 5): only when the capture
+    # contains PHASE plan lines, so old sub-segment captures score
+    # identically. For each phase segment, intermediate anchors get
+    # per-axis closest-approach error and tick offset searched in
+    # the whole phase window (despiked), replacing the advance-event
+    # table that phase mode no longer emits.
+    phase_events = []
+    for e in events:
+        m = PHASE_RE.search(e["text"])
+        if m:
+            g = m.groups()
+            phase_events.append({"line": e.get("line"), "n": int(g[0]),
+                                 "t_raw_ms": int(g[1]), "extend_ms": int(g[2]),
+                                 "t_phase_ms": int(g[3]), "leadH_ms": int(g[4]),
+                                 "leadT_ms": int(g[5]), "vV": int(g[6]),
+                                 "vH": int(g[7]), "vT": float(g[8]),
+                                 "speed": int(g[9])})
+    if phase_events:
+        out["phase_plans"] = phase_events
+        anchors_out = []
+        for rep in seg_reports:
+            if "settles" not in rep or rep.get("home"):
+                continue
+            seg_line = segs[rep["seg"]].get("set_line")
+            plan = None
+            for pe in phase_events:
+                if pe["line"] is not None and seg_line is not None and pe["line"] < seg_line:
+                    plan = pe
+            if plan is None:
+                continue
+            if rep["eff"] == clamp(wps[-1]):
+                mids = wps[1:-1]
+            elif rep["eff"] == clamp(wps[0]):
+                mids = list(reversed(wps[1:-1]))
+            else:
+                continue
+            i0, i1 = rep["i0"], rep["i1"]
+            cleaned = [despiked(rows, i0, i1, a) for a in range(3)]
+            for wp in mids:
+                eff = clamp(wp)
+                closest = []
+                for a in range(3):
+                    best_k = min(range(i1 - i0 + 1),
+                                 key=lambda k: abs(cleaned[a][k] - eff[a]))
+                    closest.append({
+                        "axis": a,
+                        "err": cleaned[a][best_k] - eff[a],
+                        "tick_offset_ms": rows[i0 + best_k]["tick"] - rows[i0]["tick"],
+                        "pos": [rows[i0 + best_k]["pos"][x] for x in range(3)],
+                    })
+                anchors_out.append({"seg": rep["seg"], "wp": wp,
+                                    "eff": eff, "closest": closest})
+        out["phase_anchors"] = anchors_out
 
     # SCORE cross-check (host authoritative). Scores arrive in
     # segment order; match each to the next host segment with the
