@@ -25,6 +25,16 @@ uint16_t Encoder_Pause_Timer;
  * handler remains as timeout fallback (30 ms deadline). */
 static uint8_t Encoder_Poll_Pending;
 static uint32_t Encoder_Poll_Deadline;
+/* TEMP diag 2026-12-09 (start-delay measurement, Refs #4): single-
+ * encoder polling + 1 Hz response-rate print. Restore by reverting
+ * this commit; formal firmware is 20bcb4ac. */
+static uint8_t Encoder_Diag_Single=0; /* 0=all axes, 1..3=only that addr */
+static uint32_t Encoder_Diag_Count[3];
+static uint32_t Encoder_Diag_Last_Print=0;
+void Encoder_Set_Diag(uint8_t single){
+	Encoder_Diag_Single=(single<=3)?single:0;
+	printf("DIAGENC mode=%d\n",Encoder_Diag_Single);
+}
 // Subroutine -----------------------------------------------------
 uint8_t Encoder_Serial_CheckPacket(uint8_t *rx_data, uint8_t len, uint8_t addr);
 
@@ -87,6 +97,7 @@ void Encoder_GetValue(void)
 	{
 		Encoder_Poll_Pending = 1;
 		Encoder_Poll_Deadline = HAL_GetTick() + 30;
+		if(Encoder_Diag_Single) encoder.Last_Addr=Encoder_Diag_Single-1; /* TEMP diag */
 		if(++encoder.Last_Addr > MAX_ENCODER)
 			encoder.Last_Addr = 1;
 	//	HAL_UART_Transmit_IT(&Encoder_RS485_Tx, Encoder_GetValue_CMD[encoder.Last_Addr-1], 8);
@@ -129,6 +140,18 @@ uint8_t i;
 			value = 0;
 
 		encoder.Value[encoder.Last_Addr-1]=value;
+		/* TEMP diag: response-rate counter, 1 Hz print */
+		Encoder_Diag_Count[encoder.Last_Addr-1]++;
+		if(HAL_GetTick()-Encoder_Diag_Last_Print>=1000){
+			Encoder_Diag_Last_Print=HAL_GetTick();
+			printf("DIAGENC tick=%lu mode=%d cnt=%lu,%lu,%lu val=%d,%d,%d\n",
+				(unsigned long)HAL_GetTick(),Encoder_Diag_Single,
+				(unsigned long)Encoder_Diag_Count[0],
+				(unsigned long)Encoder_Diag_Count[1],
+				(unsigned long)Encoder_Diag_Count[2],
+				encoder.Value[0],encoder.Value[1],encoder.Value[2]);
+			Encoder_Diag_Count[0]=Encoder_Diag_Count[1]=Encoder_Diag_Count[2]=0;
+		}
 
 		Encoder_Poll_Pending = 0;
 		Encoder_GetValue(); /* chain next request immediately */

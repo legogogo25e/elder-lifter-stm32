@@ -21,6 +21,7 @@ uint8_t Encoder_Ready(void);
 void Encoder_Set_Pause(uint16_t time);
 void Encoder_Write_Calibrate(void);
 void Encoder_Show_Offset(void);
+void Encoder_Set_Diag(uint8_t single); /* TEMP diag 2026-12-09, revert after measurement */
 
 extern Encoder_TypeDef encoder;
 
