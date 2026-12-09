@@ -20,8 +20,8 @@ class I5BlindPolicyTest(unittest.TestCase):
     def test_blind_cut_v_only_age_zone_clamp(self):
         self.assertTrue("GLITCH BLIND CUT V" in SRC)
         self.assertTrue(
-            "i==0 && !b1_cut[i] && gl_age[i]>2 && rem_along<=CC_V_BLIND_ZONE" in SRC,
-            "blind cut must be V-only, age>2, zone-gated",
+            "i==0 && !b1_cut[i] && (!ph_active || ph_final_leg[i]) && gl_age[i]>2 && rem_along<=CC_V_BLIND_ZONE" in SRC,
+            "blind cut must be V-only, age>2, zone-gated, final-leg in phase (Batch 2b; blind params unchanged)",
         )
         self.assertTrue("CC_V_BLIND_VMAX*cc_v_scale()" in SRC,
                         "blind velocity must be clamped by tier")
