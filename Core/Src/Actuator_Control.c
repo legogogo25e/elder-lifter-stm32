@@ -826,13 +826,26 @@ static float cc_h_cap(float dir,float rem_along,float *zone){
 #ifndef CC_PH_T_LEG_FLOOR
 #define CC_PH_T_LEG_FLOOR 60.0f
 #endif
-/* Board lead calibration trims (step 6, panel two rounds; compile
-   time variants, restore = rebuild with defaults 0). */
-#ifndef CC_PH_LEAD_H_TRIM_MS
-#define CC_PH_LEAD_H_TRIM_MS 0.0f
+/* Board lead calibration trims (step 6, panel two rounds A/B
+   TF1647/1648, firmware 569f712d, relay full capture):
+   up settle V15199/15098 H15799/15798 T15399/15398 (H-V
+   600/700, T-V 200/300); down V13685/13786 H15787/15587
+   T13685/13585 (H-V 2102/1801, T-V 0/-201). Actual H approach
+   offset ~+3100 ms both directions vs model ~1500 (H+ actual
+   ~485 counts/s at duty 56-65 vs feedforward 900 assumption);
+   V offset up ~+926 vs model -27, down ~-298 vs model +180.
+   Trims are direction-specific means; sensitivity 1.0 ms/ms. */
+#ifndef CC_PH_LEAD_H_TRIM_UP_MS
+#define CC_PH_LEAD_H_TRIM_UP_MS 650.0f
 #endif
-#ifndef CC_PH_LEAD_T_TRIM_MS
-#define CC_PH_LEAD_T_TRIM_MS 0.0f
+#ifndef CC_PH_LEAD_H_TRIM_DOWN_MS
+#define CC_PH_LEAD_H_TRIM_DOWN_MS 1950.0f
+#endif
+#ifndef CC_PH_LEAD_T_TRIM_UP_MS
+#define CC_PH_LEAD_T_TRIM_UP_MS 250.0f
+#endif
+#ifndef CC_PH_LEAD_T_TRIM_DOWN_MS
+#define CC_PH_LEAD_T_TRIM_DOWN_MS 0.0f
 #endif
 #define PH_MAX_WP 10
 typedef struct {
@@ -927,8 +940,8 @@ static uint8_t ph_plan_compute(const float start[3], const float wp[][3],
     off[i]=ph_approach_offset_ms(i,v,up,pct);
   }
   out->lead_ms[0]=0.0f;
-  out->lead_ms[1]=off[1]-off[0]+CC_PH_LEAD_H_TRIM_MS;
-  out->lead_ms[2]=off[2]-off[0]+CC_PH_LEAD_T_TRIM_MS;
+  out->lead_ms[1]=off[1]-off[0]+(up?CC_PH_LEAD_H_TRIM_UP_MS:CC_PH_LEAD_H_TRIM_DOWN_MS);
+  out->lead_ms[2]=off[2]-off[0]+(up?CC_PH_LEAD_T_TRIM_UP_MS:CC_PH_LEAD_T_TRIM_DOWN_MS);
   float extend=0.0f;
   for(int i=1;i<3;i++){
     float slack=t_raw-need[i]/caps[i]*1000.0f;

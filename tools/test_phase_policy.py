@@ -111,21 +111,22 @@ class PhasePolicyTest(unittest.TestCase):
         self.assertTrue(abs(got - want) <= tol, f"{row}.{key}={got} want {want}+-{tol}")
 
     def test_panel_up_lead_extension(self):
-        # RED: Tphase 12.70 -> 14.23 s, vV 952 -> 849, lead_H 1530.
+        # RED model lead_H 1530 + board trim up 650 (panel A/B
+        # TF1647/1648): Tphase 12.70 -> 14.88 s, vV ~812.
         self.near("panelUp50", "t_raw", 12696, 30)
-        self.near("panelUp50", "leadH", 1530, 60)
-        self.near("panelUp50", "t_phase", 14226, 90)
-        self.near("panelUp50", "vV", 849, 12)
+        self.near("panelUp50", "leadH", 2180, 60)
+        self.near("panelUp50", "t_phase", 14876, 90)
+        self.near("panelUp50", "vV", 812, 12)
         self.near("panelUp50", "vH", 900, 5)   # H ref at cap in its window
         self.assertEqual(self.r["panelUp50"]["degen"], "0")
 
     def test_panel_down_and_chi(self):
-        self.near("panelDn50", "leadH", 1346, 60)
+        self.near("panelDn50", "leadH", 3296, 60)  # model 1346 + trim down 1950
         self.near("chiUp50", "t_raw", 5079, 30)
-        self.near("chiUp50", "leadH", 1541, 60)
-        self.near("chiUp50", "t_phase", 6620, 90)
-        self.near("chiUp50", "vV", 592, 12)
-        self.near("chiDn50", "leadH", 1473, 60)
+        self.near("chiUp50", "leadH", 2191, 60)  # model 1541 + trim up 650
+        self.near("chiUp50", "t_phase", 7270, 90)
+        self.near("chiUp50", "vV", 539, 12)
+        self.near("chiDn50", "leadH", 3423, 60)  # model 1473 + trim down 1950
 
     def test_degenerate_d4(self):
         self.assertEqual(self.r["smallDn50"]["degen"], "1")  # Traw 1.56 s
