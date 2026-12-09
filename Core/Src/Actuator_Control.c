@@ -1453,7 +1453,10 @@ static uint8_t b1_plan(void){
    start until displacement >=3 counts (max 1.5 s) and on stall
    boost, cruise duty is feedforward+P and may fall to 0 while
    T is ahead of reference by more than tolerance (no reverse).
-   Redrive in phase = duty boost + budget, never replan (would
+   V progress P uses along-track error in phase (segment code
+   is direction-blind: down-phase V ahead of reference got more
+   duty, panelC down settle offset -1832 ms). Redrive in phase
+   = duty boost + budget, never replan (would
    change vV). stop:1 fault clear keeps the phase plan, so the
    known old-plan continuation continues the whole phase. */
 static PhPlan ph_plan;
@@ -1467,8 +1470,9 @@ static float ph_leg_start_pos[3];
 static float ph_final_leg_start[3];
 static uint32_t ph_dir_change_tick[3], ph_leg_start_tick[3];
 /* Returns 1 phase started, 0 degenerate (caller falls back to
-   sub-segments), -1 refused (fault/gate; no motion on this
-   target). vht = n triples of commanded anchors W1..Wn. */
+   sub-segments), -1 fault latched, -2 gate not ready/stale/jump
+   (retryable: panelD TF1651, V 1671 burst age=10 at phase start
+   aborted the whole repeat). vht = n anchor triples W1..Wn. */
 int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   if(gl_fault_latched){ printf("REFUSED: fault latched\n"); return -1; }
@@ -1476,13 +1480,13 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   b1_speed_pct = total_speed_factor*100; if(b1_speed_pct<30) b1_speed_pct=30; if(b1_speed_pct>100) b1_speed_pct=100;
   int init_ok=1, max_age=0;
   for(int i=0;i<3;i++){ if(!gl_init_done[i]) init_ok=0; if(gl_age[i]>max_age) max_age=gl_age[i]; }
-  if(!init_ok){ printf("PLAN REFUSED: no gated start\n"); return -1; }
-  if(max_age>2){ printf("PLAN REFUSED: stale gated start age=%d\n", max_age); return -1; }
+  if(!init_ok){ printf("PLAN REFUSED: no gated start\n"); return -2; }
+  if(max_age>2){ printf("PLAN REFUSED: stale gated start age=%d\n", max_age); return -2; }
   if(gl_seg_end_valid && gl_seg_ended){
     for(int i=0;i<3;i++){
       if(fabsf(gl_gated[i]-gl_seg_end_gated[i])>gl_d0(i,0.1f)){
         printf("PLAN REFUSED: start jump %s gated=%.0f prev_end=%.0f\n", gl_axis_name(i), gl_gated[i], gl_seg_end_gated[i]);
-        return -1;
+        return -2;
       }
     }
   }
@@ -1652,7 +1656,7 @@ static float b1_axis_duty(int i, float progress){
     return 0;
   }
   float duty;
-  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=ph_active?ph_ref[0]:b1_start[0]+progress*b1_dist[0]; float err=ref-gl_gated[i]; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0;
+  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=ph_active?ph_ref[0]:b1_start[0]+progress*b1_dist[0]; float err=ref-gl_gated[i]; if(ph_active) err*=(b1_dist[0]>=0)?1.0f:-1.0f; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0;
     /* a4 start boost (spec 2026-12-09, user-approved 10:24; RED
        tools/replay_a4.py): static-start V delay reached 401 ms
        (up wp2, cruise duty 12) / 500 ms (down wp4, duty -24

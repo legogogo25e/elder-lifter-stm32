@@ -31,6 +31,7 @@ Waypoint_TypeDef Task_Load_Waypoint(uint8_t pointer);
    back to the existing per-waypoint推进 below. Control logic
    stays in Actuator_Control. */
 static uint8_t task_phase_active=0;
+static uint8_t task_phase_retry=0;
 static int8_t Task_Try_Phase(uint8_t up){
 	uint16_t vht[10*3]; uint8_t n=0; Waypoint_TypeDef wp;
 	if(up){
@@ -315,7 +316,9 @@ Waypoint_TypeDef target;
 				if((Lifter_Error_Debug!=0) || (Task_Serial_debug!=0))
 					printf("repeat move up\n");
 				{ int8_t ph=Task_Try_Phase(1);
-				  if(ph==1){ task_phase_active=1; task.last_action=task.state; task.state=REPEAT_UP_RUNNING_STATE; break; }
+				  if(ph==1){ task_phase_active=1; task_phase_retry=0; task.last_action=task.state; task.state=REPEAT_UP_RUNNING_STATE; break; }
+				  if(ph==-2 && task_phase_retry<50){ task_phase_retry++; break; }
+				  task_phase_retry=0;
 				  if(ph<0){ task.state=REPEAT_UP_FINISH_STATE; break; } }
 				target = Task_Load_Waypoint(task.pointer);
 				if(target.id!=0)
@@ -379,7 +382,9 @@ Waypoint_TypeDef target;
 				if((Lifter_Error_Debug!=0) || (Task_Serial_debug!=0))
 					printf("repeat move down\n");
 				{ int8_t ph=Task_Try_Phase(0);
-				  if(ph==1){ task_phase_active=1; task.last_action=task.state; task.state=REPEAT_DOWN_RUNNING_STATE; break; }
+				  if(ph==1){ task_phase_active=1; task_phase_retry=0; task.last_action=task.state; task.state=REPEAT_DOWN_RUNNING_STATE; break; }
+				  if(ph==-2 && task_phase_retry<50){ task_phase_retry++; break; }
+				  task_phase_retry=0;
 				  if(ph<0){ task.state=REPEAT_DOWN_FINISH_STATE; break; } }
 				target = Task_Load_Waypoint(task.pointer);
 				if(target.id!=0)
