@@ -604,6 +604,21 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
 #ifndef CC_V_UP_ZONE
 #define CC_V_UP_ZONE 900.0f
 #endif
+/* a4 start-boost defaults (spec 2026-12-09): direction floors
+   above the in-situ breakaway band (V+ ~12, V- ~24-30), window
+   and move-exit bounds. See b1_axis_duty. */
+#ifndef CC_A4_POS_DUTY
+#define CC_A4_POS_DUTY 22.0f
+#endif
+#ifndef CC_A4_NEG_DUTY
+#define CC_A4_NEG_DUTY 34.0f
+#endif
+#ifndef CC_A4_WINDOW_MS
+#define CC_A4_WINDOW_MS 600
+#endif
+#ifndef CC_A4_MOVE_COUNTS
+#define CC_A4_MOVE_COUNTS 3.0f
+#endif
 static float cc_v_hist_pos[4];
 static uint32_t cc_v_hist_tick[4];
 static uint8_t cc_v_hist_n=0;
@@ -1280,7 +1295,31 @@ static float b1_axis_duty(int i, float progress){
     return 0;
   }
   float duty;
-  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=b1_start[0]+progress*b1_dist[0]; float err=ref-gl_gated[i]; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0; }
+  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=b1_start[0]+progress*b1_dist[0]; float err=ref-gl_gated[i]; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0;
+    /* a4 start boost (spec 2026-12-09, user-approved 10:24; RED
+       tools/replay_a4.py): static-start V delay reached 401 ms
+       (up wp2, cruise duty 12) / 500 ms (down wp4, duty -24
+       still unmoved) vs the <=300 ms gate, because the ramp +
+       low cruise dwell below the in-situ breakaway band
+       (V+ ~12, V- ~24-30). Bounded duty floor, V only: while
+       segment elapsed <= CC_A4_WINDOW_MS, gated displacement
+       along plan < CC_A4_MOVE_COUNTS and gate fresh
+       (gl_age[0]<=2, never boost blind), duty is floored at
+       the direction-specific CC_A4_POS_DUTY/CC_A4_NEG_DUTY.
+       Exit is immediate on first motion or window expiry,
+       back to the unchanged ramp/cruise (ramp is timed from
+       segment start, so no duty step back to the ramp foot).
+       Terminal cap + duty slew below still apply after the
+       boost, so short segments stay cap-limited. H/T paths,
+       V cruise/ramp/P, cap/cut/coast and gate untouched.
+       Calibration variants override CC_A4_* at compile time;
+       restore = rebuild with defaults. */
+    { uint32_t el=HAL_GetTick()-b1_seg_start;
+      float disp_along=(gl_gated[0]-b1_start[0])*dir;
+      if(el<=(uint32_t)CC_A4_WINDOW_MS && disp_along<CC_A4_MOVE_COUNTS && gl_age[0]<=2){
+        float floor_duty=(dir>0)?CC_A4_POS_DUTY:CC_A4_NEG_DUTY;
+        if(duty<floor_duty)duty=floor_duty;
+      } } }
   else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-gl_gated[i]; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
   if(i==0){
     float zone; float cap=cc_v_cap(dir,rem_along,&zone);
