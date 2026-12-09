@@ -779,6 +779,202 @@ static float cc_h_cap(float dir,float rem_along,float *zone){
    successful plan yet -> all outputs 0); gl_seg_end_* snapshots the
    gated position when a segment ends (FinishMotion or Stop) for the
    plan-start jump guard. */
+/* ---- Batch 2b phase planning pure functions (spec 2026-12-09,
+   user-approved 2026-12-09 11:02 HKT incl. lead extension of
+   Tphase; RED tools/replay_phase.py + measurements
+   2026-12-09-batch2b-red.md). One phase = one repeat up or down
+   waypoint sequence. Tphase_raw = max(dv/Vcap, Hpath/Hcap,
+   Tpath/80); V single cruise speed dv/Tphase; H/T constant speed
+   magnitude along their anchor polylines. Terminal lead: H/T
+   reference completion is shifted earlier by lead_H/lead_T (cap
+   approach model mirrored from replay_phase.lead_model, incl.
+   its use of the V direction flag for coast/bias selection);
+   because panel/Chi are H-set (H slack=0), a positive lead is
+   only feasible by extending Tphase (approved D3), so
+   Tphase = Tphase_raw + max(0, lead_H-slack_H, lead_T-slack_T)
+   and each axis reference duration is Tphase-lead_i (lead_V=0;
+   a negative lead delays that axis reference). Lead sensitivity
+   is 1.0 ms/ms (pure reference shift; spec section 6.1.4
+   "<1" corrected in the RED report). D4 degenerate rule
+   (approved): Tphase_raw<2000 ms or dv<1000 or vV_raw<250
+   counts/s falls back to the per-sub-segment path; Tmin is a
+   threshold, never a stretch. Extra safety fallback: a
+   non-monotonic V polyline (Vpath > dv+200) also falls back,
+   since the spec phase definition assumes monotonic V.
+   T planning cap 80 counts/s never scales with speed%.
+   BEGIN PHASE BLOCK -- tools/test_phase_policy.py extracts this
+   region verbatim and compiles it on host; keep it self-contained
+   apart from b1_clamp/b1_v_cruise/b1_h_cruise and the CC_* cap
+   macros above. */
+#ifndef CC_PH_TMIN_MS
+#define CC_PH_TMIN_MS 2000.0f
+#endif
+#ifndef CC_PH_DV_MIN
+#define CC_PH_DV_MIN 1000.0f
+#endif
+#ifndef CC_PH_VV_MIN
+#define CC_PH_VV_MIN 250.0f
+#endif
+#ifndef CC_PH_REVERSAL_MS
+#define CC_PH_REVERSAL_MS 250.0f
+#endif
+/* Board lead calibration trims (step 6, panel two rounds; compile
+   time variants, restore = rebuild with defaults 0). */
+#ifndef CC_PH_LEAD_H_TRIM_MS
+#define CC_PH_LEAD_H_TRIM_MS 0.0f
+#endif
+#ifndef CC_PH_LEAD_T_TRIM_MS
+#define CC_PH_LEAD_T_TRIM_MS 0.0f
+#endif
+#define PH_MAX_WP 10
+typedef struct {
+  float t_raw_ms, t_phase_ms, extend_ms;
+  float lead_ms[3], axis_ms[3], speed[3], path[3];
+  float dv;
+  uint8_t degenerate;
+} PhPlan;
+static float ph_clamp_wp(int i, float v){
+  static const float lo[3]={0.0f,0.0f,75.0f};
+  static const float hi[3]={14733.0f,6023.0f,369.0f};
+  return b1_clamp(v,lo[i],hi[i]);
+}
+/* Cap-approach settle offset vs reference arrival, ms. Mirrors
+   replay_phase.approach_offset: measured low-duty speed
+   coefficients V~35*duty, H~20*duty, T~1.23*duty-6. */
+static float ph_approach_offset_ms(int axis, float v_ref, int up, float pct){
+  float zone, coast_t, bias;
+  if(v_ref<=0.0f) return 0.0f;
+  if(axis==0){
+    float scale=b1_clamp(pct/50.0f,0.6f,2.0f);
+    zone=((up)?CC_V_UP_ZONE:CC_V_DOWN_ZONE)*scale;
+    coast_t=up?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T;
+    bias=up?CC_V_UP_BIAS:CC_V_DOWN_BIAS*scale;
+  }else if(axis==1){
+    zone=CC_H_POS_ZONE*b1_clamp(pct/50.0f,1.0f,2.0f);
+    coast_t=up?CC_H_POS_COAST_T:CC_H_NEG_COAST_T;
+    bias=up?CC_H_POS_BIAS:CC_H_NEG_BIAS;
+  }else{
+    zone=CC_T_POS_ZONE; coast_t=0.15f; bias=3.0f;
+  }
+  float rem=zone, dur=0.0f;
+  while(rem>0.0f){
+    float duty, cap_v;
+    if(axis==0){
+      float scale=b1_clamp(pct/50.0f,0.6f,2.0f);
+      float cap_scale=(!up && scale>1.0f)?1.0f+(scale-1.0f)*0.5f:scale;
+      float low=up?CC_V_UP_LOW:CC_V_DOWN_LOW;
+      float k=up?CC_V_UP_K:CC_V_DOWN_K;
+      float floor_duty=up?16.0f:10.0f;
+      duty=cap_scale*(low+rem*k); if(duty<floor_duty)duty=floor_duty;
+      cap_v=35.0f*duty;
+    }else if(axis==1){
+      duty=CC_H_POS_LOW+rem*CC_H_POS_K;
+      if(duty<CC_H_POS_FLOOR)duty=CC_H_POS_FLOOR;
+      cap_v=20.0f*duty;
+    }else{
+      duty=CC_T_POS_LOW+rem*CC_T_POS_K;
+      if(duty<CC_T_POS_FLOOR)duty=CC_T_POS_FLOOR;
+      cap_v=1.23f*duty-6.0f; if(cap_v<1.0f)cap_v=1.0f;
+    }
+    float v=(v_ref<cap_v)?v_ref:cap_v;
+    if(rem<=v*coast_t+bias) break;
+    dur+=2.0f/v; rem-=2.0f;
+  }
+  dur+=coast_t;
+  return (dur-zone/v_ref)*1000.0f;
+}
+/* Compute a phase plan. start = gated position, wp[0..n-1] =
+   anchors W1..Wn (clamped inside). Returns 1 if the phase path
+   applies, 0 if degenerate (fall back to sub-segments). */
+static uint8_t ph_plan_compute(const float start[3], const float wp[][3],
+                               int n, float pct, PhPlan *out){
+  float prev[3]={start[0],start[1],start[2]};
+  float fin[3];
+  for(int i=0;i<3;i++){ out->path[i]=0.0f; fin[i]=ph_clamp_wp(i,wp[n-1][i]); }
+  for(int k=0;k<n;k++){
+    for(int i=0;i<3;i++){
+      float w=ph_clamp_wp(i,wp[k][i]);
+      out->path[i]+=fabsf(w-prev[i]); prev[i]=w;
+    }
+  }
+  out->dv=fabsf(fin[0]-start[0]);
+  int up=(fin[0]>=start[0])?1:0;
+  float caps[3];
+  caps[0]=b1_v_cruise(pct,up); caps[1]=b1_h_cruise(pct);
+  caps[2]=CC_T_MAX_POS_SPEED;
+  float need[3]={out->dv, out->path[1], out->path[2]};
+  float t_raw=0.0f;
+  for(int i=0;i<3;i++){
+    float t=need[i]/caps[i]*1000.0f;
+    if(t>t_raw)t_raw=t;
+  }
+  out->t_raw_ms=t_raw;
+  float v_raw=(t_raw>0.0f)?out->dv/(t_raw/1000.0f):0.0f;
+  out->degenerate=(t_raw<CC_PH_TMIN_MS || out->dv<CC_PH_DV_MIN ||
+                   v_raw<CC_PH_VV_MIN ||
+                   out->path[0]>out->dv+200.0f)?1:0;
+  float off[3];
+  for(int i=0;i<3;i++){
+    float v=(t_raw>0.0f)?need[i]/(t_raw/1000.0f):0.0f;
+    off[i]=ph_approach_offset_ms(i,v,up,pct);
+  }
+  out->lead_ms[0]=0.0f;
+  out->lead_ms[1]=off[1]-off[0]+CC_PH_LEAD_H_TRIM_MS;
+  out->lead_ms[2]=off[2]-off[0]+CC_PH_LEAD_T_TRIM_MS;
+  float extend=0.0f;
+  for(int i=1;i<3;i++){
+    float slack=t_raw-need[i]/caps[i]*1000.0f;
+    float e=out->lead_ms[i]-slack;
+    if(e>extend)extend=e;
+  }
+  out->extend_ms=extend;
+  out->t_phase_ms=t_raw+extend;
+  for(int i=0;i<3;i++){
+    out->axis_ms[i]=out->t_phase_ms-out->lead_ms[i];
+    if(out->axis_ms[i]<100.0f)out->axis_ms[i]=100.0f;
+    out->speed[i]=out->path[i]/(out->axis_ms[i]/1000.0f);
+  }
+  return out->degenerate?0:1;
+}
+/* Anchor k (0-based into wp) arrival time for one axis, ms from
+   phase start, by cumulative path fraction. */
+static float ph_anchor_tau_ms(const float start[3], const float wp[][3],
+                              int n, int axis, int k, const PhPlan *plan){
+  (void)n;
+  if(plan->path[axis]<=0.0f) return 0.0f;
+  float prev=start[axis], cum=0.0f;
+  for(int j=0;j<=k;j++){
+    float w=ph_clamp_wp(axis,wp[j][axis]);
+    cum+=fabsf(w-prev); prev=w;
+  }
+  return plan->axis_ms[axis]*cum/plan->path[axis];
+}
+/* Polyline reference position for one axis at arc length arc
+   (counts along the anchor polyline from start). Also reports the
+   current leg direction (+1/-1/0) and whether arc is in the
+   final leg when the pointers are non-NULL. */
+static float ph_ref_pos(const float start[3], const float wp[][3], int n,
+                        int axis, float arc, int *dir_out,
+                        uint8_t *final_leg_out){
+  float prev=start[axis];
+  float remain=arc;
+  for(int k=0;k<n;k++){
+    float w=ph_clamp_wp(axis,wp[k][axis]);
+    float leg=fabsf(w-prev);
+    int dir=(w>prev)?1:((w<prev)?-1:0);
+    if(remain<leg || k==n-1){
+      float used=(remain<leg)?remain:leg;
+      if(dir_out)*dir_out=dir;
+      if(final_leg_out)*final_leg_out=(k==n-1)?1:0;
+      return prev+(float)dir*used;
+    }
+    remain-=leg; prev=w;
+  }
+  if(dir_out)*dir_out=0;
+  if(final_leg_out)*final_leg_out=1;
+  return prev;
+}
+/* END PHASE BLOCK */
 #define GL_REDRIVE_BUDGET 2
 static uint8_t b1_plan_ok=0;
 static float gl_dt_ms=100.0f;
