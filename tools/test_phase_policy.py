@@ -82,6 +82,7 @@ int main(void){
   const float se[3]={3000,500,180};
   show("smallUp50",ss,su,2,50); show("smallDn50",se,sd,1,50);
   show("panelUp30",ps,pu,4,30); show("panelUp100",ps,pu,4,100);
+  show("chiUp30",cs,cu,3,30); show("chiUp100",cs,cu,3,100);
   return 0;
 }
 '''
@@ -132,8 +133,9 @@ class PhasePolicyTest(unittest.TestCase):
         self.near("panelDn50", "leadH", 3494, 80)
         self.near("chiUp50", "t_raw", 5079, 30)
         # Chi up H terminal leg 0: no cap delay, H is delayed
-        # (negative lead), phase not extended.
-        self.near("chiUp50", "leadH", -1216, 100)
+        # (negative lead), phase not extended. Start/stop comp
+        # (2026-12-09) adds ~+202 ms: -1216 -> ~-1005.
+        self.near("chiUp50", "leadH", -1005, 100)
         self.near("chiUp50", "t_phase", 5079, 60)
         self.near("chiUp50", "vV", 772, 20)
         self.near("chiDn50", "leadH", 3455, 80)  # terminal leg 4568
