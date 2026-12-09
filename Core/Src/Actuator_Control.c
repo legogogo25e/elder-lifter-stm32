@@ -1683,7 +1683,7 @@ static float b1_axis_duty(int i, float progress){
       } } }
   else if(ph_active){ float err_along=(ph_ref[i]-gl_gated[i])*dir; duty=b1_cruise_duty[i]+b1_clamp(err_along*0.05f,-10,10);
     if(i==2){
-      if(err_along<-x->target_tolerance) duty=0;
+      if(err_along<-5.0f) duty=0; /* panelE TF1654: T pressed into 379 hard end at duty 26 while ref flat at 369, then -80 could not reverse; wait earlier */
       else if(duty>0 && fabsf(gl_gated[i]-ph_leg_start_pos[i])<20.0f && HAL_GetTick()-ph_leg_start_tick[i]<2000 && duty<CC_PH_T_LEG_FLOOR) duty=CC_PH_T_LEG_FLOOR;
     } }
   else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-gl_gated[i]; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
