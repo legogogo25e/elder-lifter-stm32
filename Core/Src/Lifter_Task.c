@@ -24,6 +24,29 @@ bool Task_Serial_debug;
 
 // Subroutine -----------------------------------------------------
 void Task_Clear_Repeat(void);
+Waypoint_TypeDef Task_Load_Waypoint(uint8_t pointer);
+/* Batch 2b phase handoff (D1 minimal scope, user-approved
+   2026-12-09): repeat up/down hand the whole remaining waypoint
+   sequence to ActuatorSystem_SetPhase; degenerate phases fall
+   back to the existing per-waypoint推进 below. Control logic
+   stays in Actuator_Control. */
+static uint8_t task_phase_active=0;
+static int8_t Task_Try_Phase(uint8_t up){
+	uint16_t vht[10*3]; uint8_t n=0; Waypoint_TypeDef wp;
+	if(up){
+		for(uint8_t p=task.pointer+1;p<=task.total_waypoint;p++){
+			wp=Task_Load_Waypoint(p);
+			vht[n*3]=wp.target_V; vht[n*3+1]=wp.target_H; vht[n*3+2]=wp.target_T; n++;
+		}
+	}else{
+		for(int p=(int)task.pointer-1;p>=1;p--){
+			wp=Task_Load_Waypoint((uint8_t)p);
+			vht[n*3]=wp.target_V; vht[n*3+1]=wp.target_H; vht[n*3+2]=wp.target_T; n++;
+		}
+	}
+	if(n==0) return 0;
+	return ActuatorSystem_SetPhase(vht,n);
+}
 
 // Code -----------------------------------------------------------
 void Task_Init(void)
@@ -291,7 +314,9 @@ Waypoint_TypeDef target;
 			{
 				if((Lifter_Error_Debug!=0) || (Task_Serial_debug!=0))
 					printf("repeat move up\n");
-
+				{ int8_t ph=Task_Try_Phase(1);
+				  if(ph==1){ task_phase_active=1; task.last_action=task.state; task.state=REPEAT_UP_RUNNING_STATE; break; }
+				  if(ph<0){ task.state=REPEAT_UP_FINISH_STATE; break; } }
 				target = Task_Load_Waypoint(task.pointer);
 				if(target.id!=0)
 				{
@@ -311,6 +336,13 @@ Waypoint_TypeDef target;
 			}
 			break;
 		case REPEAT_UP_RUNNING_STATE:
+			if(task_phase_active){
+				if(Actuator_Get_State() == SYSTEM_FINISH){
+					task_phase_active=0; task.pointer=task.total_waypoint;
+					task.state = REPEAT_UP_FINISH_STATE;
+				}
+				break;
+			}
 			if((Actuator_Get_State() == SYSTEM_FINISH) || (Actuator_Reach_Look_Ahead_Distance()!=0))
 			{
 				if(task.pointer < task.total_waypoint)
@@ -346,7 +378,9 @@ Waypoint_TypeDef target;
 			{
 				if((Lifter_Error_Debug!=0) || (Task_Serial_debug!=0))
 					printf("repeat move down\n");
-
+				{ int8_t ph=Task_Try_Phase(0);
+				  if(ph==1){ task_phase_active=1; task.last_action=task.state; task.state=REPEAT_DOWN_RUNNING_STATE; break; }
+				  if(ph<0){ task.state=REPEAT_DOWN_FINISH_STATE; break; } }
 				target = Task_Load_Waypoint(task.pointer);
 				if(target.id!=0)
 				{
@@ -366,6 +400,13 @@ Waypoint_TypeDef target;
 			}
 			break;
 		case REPEAT_DOWN_RUNNING_STATE:
+			if(task_phase_active){
+				if(Actuator_Get_State() == SYSTEM_FINISH){
+					task_phase_active=0; task.pointer=1;
+					task.state = REPEAT_DOWN_FINISH_STATE;
+				}
+				break;
+			}
 			if((Actuator_Get_State() == SYSTEM_FINISH) || (Actuator_Reach_Look_Ahead_Distance()!=0))
 			{
 				if(task.pointer!=0)

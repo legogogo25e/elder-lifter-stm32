@@ -21,6 +21,10 @@ void Actuator_Freeze_Arm(uint8_t axis, uint16_t count,
                          uint16_t burst_at, uint16_t burst_count);
 void Actuator_Freeze_Disarm(void);
 void ActuatorSystem_SetTarget_withoutInit(uint16_t vertical, uint16_t horizontal, uint16_t tilt);
+/* Batch 2b phase handoff (D1 scope): whole repeat up/down waypoint
+   sequence (n V/H/T triples). Returns 1 phase started, 0 degenerate
+   (fall back to sub-segments), -1 refused. */
+int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n);
 void ActuatorSystem_ToggleTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt);
 void Show_Actuator_Speed(void);
 void ActuatorSystem_Stop(void);
