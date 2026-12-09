@@ -818,6 +818,14 @@ static float cc_h_cap(float dir,float rem_along,float *zone){
 #ifndef CC_PH_REVERSAL_MS
 #define CC_PH_REVERSAL_MS 250.0f
 #endif
+/* T leg-start breakaway floor (panel1 TF1645: floor 44 moved T
+   155->161 then stick at duty 28.5, stall budget exhausted at
+   phase start; final-leg T- at duty -44 did not break at all.
+   Floor 60 until 20 counts displacement gets T to sustain
+   speed before release to feedforward+P. */
+#ifndef CC_PH_T_LEG_FLOOR
+#define CC_PH_T_LEG_FLOOR 60.0f
+#endif
 /* Board lead calibration trims (step 6, panel two rounds; compile
    time variants, restore = rebuild with defaults 0). */
 #ifndef CC_PH_LEAD_H_TRIM_MS
@@ -1443,6 +1451,7 @@ static int ph_dir[3], ph_final_dir[3];
 static uint8_t ph_final_leg[3];
 static float ph_ref[3], ph_prev_signed[3], ph_boost[3];
 static float ph_leg_start_pos[3];
+static float ph_final_leg_start[3];
 static uint32_t ph_dir_change_tick[3], ph_leg_start_tick[3];
 /* Returns 1 phase started, 0 degenerate (caller falls back to
    sub-segments), -1 refused (fault/gate; no motion on this
@@ -1488,6 +1497,7 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
     ph_dir_change_tick[i]=HAL_GetTick()-1000;
     ph_leg_start_tick[i]=HAL_GetTick();
     float prev=(n>=2)?ph_clamp_wp(i,wp[n-2][i]):start[i];
+    ph_final_leg_start[i]=prev;
     float fin=a[i]->target_position;
     ph_final_dir[i]=(fin>prev)?1:((fin<prev)?-1:((b1_dist[i]>0)?1:-1));
     ph_ref[i]=ph_ref_pos(start,wp,n,i,0,&ph_dir[i],&ph_final_leg[i]);
@@ -1531,8 +1541,25 @@ static void ph_update_ref(uint32_t now){
       ph_dir_change_tick[i]=now;
       ph_leg_start_pos[i]=gl_gated[i];
       ph_leg_start_tick[i]=now;
+      /* New leg, new redrive budget (panel1: budget exhausted at
+         phase start left the final leg no stall recovery). */
+      b1_redrive_budget[i]=GL_REDRIVE_BUDGET;
+      ph_boost[i]=0;
+      if(i==2) b1_t_boost=0;
     }
   }
+}
+/* Terminal cap/cut eligibility in phase: reference final leg, or
+   the actual axis already past the final-leg start anchor moving
+   in the final direction with small rem (panel1 down: V ahead of
+   reference reached the target before the reference final leg
+   and drove to the 0 limit because cap/cut were leg-gated). */
+static uint8_t ph_terminal_eligible(int i, float dir, float rem_along){
+  if(!ph_active) return 1;
+  if(ph_final_leg[i]) return 1;
+  if((int)dir!=ph_final_dir[i]) return 0;
+  if((gl_gated[i]-ph_final_leg_start[i])*(float)ph_final_dir[i]<0) return 0;
+  return (rem_along>=-100.0f && rem_along<=2000.0f)?1:0;
 }
 static float b1_axis_duty(int i, float progress){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
@@ -1572,7 +1599,7 @@ static float b1_axis_duty(int i, float progress){
   if(i==1 && v_along>CC_H_CUT_VMAX) v_along=CC_H_CUT_VMAX;
   float coast_t=(i==0)?(dir>0?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T):((i==1)?((dir>0)?CC_H_POS_COAST_T:CC_H_NEG_COAST_T):0.15f);
   float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS):3);
-  if(!b1_cut[i] && (!ph_active || ph_final_leg[i]) && (i!=2 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
+  if(!b1_cut[i] && ph_terminal_eligible(i,dir,rem_along) && (i!=2 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
   /* I5 blind-zone predictive cut (V only, spec 2026-12-08, RED
      849f80d): age>2 means the gated position is frozen; continuing
      to drive on the frozen rem near the target pushed the true
@@ -1585,7 +1612,7 @@ static float b1_axis_duty(int i, float progress){
      used only for this stop-drive decision, never written back to
      the gated position or the normal cut. Age is not reset: at
      GL_N_FAULT the gate still faults the whole machine. */
-  if(i==0 && !b1_cut[i] && (!ph_active || ph_final_leg[i]) && gl_age[i]>2 && rem_along<=CC_V_BLIND_ZONE){
+  if(i==0 && !b1_cut[i] && ph_terminal_eligible(i,dir,rem_along) && gl_age[i]>2 && rem_along<=CC_V_BLIND_ZONE){
     float v_blind=v_along; float vmax=CC_V_BLIND_VMAX*cc_v_scale();
     if(v_blind>vmax) v_blind=vmax;
     float blind_s=cc_v_last_good_valid?((float)(HAL_GetTick()-cc_v_last_good_tick)/1000.0f):((float)gl_age[i]*gl_dt_ms/1000.0f);
@@ -1640,11 +1667,14 @@ static float b1_axis_duty(int i, float progress){
   else if(ph_active){ float err_along=(ph_ref[i]-gl_gated[i])*dir; duty=b1_cruise_duty[i]+b1_clamp(err_along*0.05f,-10,10);
     if(i==2){
       if(err_along<-x->target_tolerance) duty=0;
-      else if(duty>0 && fabsf(gl_gated[i]-ph_leg_start_pos[i])<3.0f && HAL_GetTick()-ph_leg_start_tick[i]<1500 && duty<CC_T_DUTY_FLOOR) duty=CC_T_DUTY_FLOOR;
+      else if(duty>0 && fabsf(gl_gated[i]-ph_leg_start_pos[i])<20.0f && HAL_GetTick()-ph_leg_start_tick[i]<2000 && duty<CC_PH_T_LEG_FLOOR) duty=CC_PH_T_LEG_FLOOR;
     } }
   else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-gl_gated[i]; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
-  if(ph_active && i<2) duty+=ph_boost[i];
-  if(i==0 && (!ph_active || ph_final_leg[i])){
+  if(ph_active && i<2){
+    if(fabsf(gl_gated[i]-b1_last_pos[i])>2.0f) ph_boost[i]=0;
+    duty+=ph_boost[i];
+  }
+  if(i==0 && ph_terminal_eligible(i,dir,rem_along)){
     float zone; float cap=cc_v_cap(dir,rem_along,&zone);
     if(rem_along<zone){
       if(duty>cap)duty=cap;
@@ -1654,8 +1684,8 @@ static float b1_axis_duty(int i, float progress){
         if(duty<prev-slew)duty=prev-slew;
       }
     }
-  }else if(i==1 && (!ph_active || ph_final_leg[i])){ float zone; float cap=cc_h_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
-  else if(i==2){ if(!ph_active || ph_final_leg[i]){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0) duty+=b1_t_boost; }
+  }else if(i==1 && ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=cc_h_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
+  else if(i==2){ if(ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0) duty+=b1_t_boost; }
   if(ph_active && i==2){ if(duty<0)duty=0; }
   else { float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; }
   if(duty>95)duty=95;
