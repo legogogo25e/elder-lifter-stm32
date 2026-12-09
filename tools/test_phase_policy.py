@@ -43,8 +43,16 @@ static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return
 #define CC_H_POS_FLOOR 15.0f
 #define CC_H_POS_COAST_T 0.12f
 #define CC_H_POS_BIAS 12.0f
+#define CC_H_NEG_LOW 13.0f
+#define CC_H_NEG_K 0.016f
+#define CC_H_NEG_ZONE 1400.0f
+#define CC_H_NEG_FLOOR 15.0f
 #define CC_H_NEG_COAST_T 0.05f
 #define CC_H_NEG_BIAS 5.0f
+#define CC_T_NEG_LOW 30.0f
+#define CC_T_NEG_K 0.25f
+#define CC_T_NEG_ZONE 90.0f
+#define CC_T_NEG_FLOOR 26.0f
 __BLOCK__
 static void show(const char*name,const float start[3],const float wp[][3],int n,float pct){
   PhPlan p; uint8_t ok=ph_plan_compute(start,wp,n,pct,&p);
@@ -111,22 +119,24 @@ class PhasePolicyTest(unittest.TestCase):
         self.assertTrue(abs(got - want) <= tol, f"{row}.{key}={got} want {want}+-{tol}")
 
     def test_panel_up_lead_extension(self):
-        # RED model lead_H 1530 + board trim up 650 (panel A/B
-        # TF1647/1648): Tphase 12.70 -> 14.88 s, vV ~812.
+        # Generic lead formula (tools/replay_lead.py): panel H
+        # terminal leg 5403 -> full cap zone, leadH ~2126.
         self.near("panelUp50", "t_raw", 12696, 30)
-        self.near("panelUp50", "leadH", 2180, 60)
-        self.near("panelUp50", "t_phase", 14876, 90)
-        self.near("panelUp50", "vV", 812, 12)
+        self.near("panelUp50", "leadH", 2126, 80)
+        self.near("panelUp50", "t_phase", 14821, 120)
+        self.near("panelUp50", "vV", 815, 12)
         self.near("panelUp50", "vH", 900, 5)   # H ref at cap in its window
         self.assertEqual(self.r["panelUp50"]["degen"], "0")
 
     def test_panel_down_and_chi(self):
-        self.near("panelDn50", "leadH", 3296, 60)  # model 1346 + trim down 1950
+        self.near("panelDn50", "leadH", 3494, 80)
         self.near("chiUp50", "t_raw", 5079, 30)
-        self.near("chiUp50", "leadH", 2191, 60)  # model 1541 + trim up 650
-        self.near("chiUp50", "t_phase", 7270, 90)
-        self.near("chiUp50", "vV", 539, 12)
-        self.near("chiDn50", "leadH", 3423, 60)  # model 1473 + trim down 1950
+        # Chi up H terminal leg 0: no cap delay, H is delayed
+        # (negative lead), phase not extended.
+        self.near("chiUp50", "leadH", -1216, 100)
+        self.near("chiUp50", "t_phase", 5079, 60)
+        self.near("chiUp50", "vV", 772, 20)
+        self.near("chiDn50", "leadH", 3455, 80)  # terminal leg 4568
 
     def test_degenerate_d4(self):
         self.assertEqual(self.r["smallDn50"]["degen"], "1")  # Traw 1.56 s

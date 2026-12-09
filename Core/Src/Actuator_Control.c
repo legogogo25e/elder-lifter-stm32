@@ -826,27 +826,16 @@ static float cc_h_cap(float dir,float rem_along,float *zone){
 #ifndef CC_PH_T_LEG_FLOOR
 #define CC_PH_T_LEG_FLOOR 60.0f
 #endif
-/* Board lead calibration trims (step 6, panel two rounds A/B
-   TF1647/1648, firmware 569f712d, relay full capture):
-   up settle V15199/15098 H15799/15798 T15399/15398 (H-V
-   600/700, T-V 200/300); down V13685/13786 H15787/15587
-   T13685/13585 (H-V 2102/1801, T-V 0/-201). Actual H approach
-   offset ~+3100 ms both directions vs model ~1500 (H+ actual
-   ~485 counts/s at duty 56-65 vs feedforward 900 assumption);
-   V offset up ~+926 vs model -27, down ~-298 vs model +180.
-   Trims are direction-specific means; sensitivity 1.0 ms/ms. */
-#ifndef CC_PH_LEAD_H_TRIM_UP_MS
-#define CC_PH_LEAD_H_TRIM_UP_MS 650.0f
-#endif
-#ifndef CC_PH_LEAD_H_TRIM_DOWN_MS
-#define CC_PH_LEAD_H_TRIM_DOWN_MS 1950.0f
-#endif
-#ifndef CC_PH_LEAD_T_TRIM_UP_MS
-#define CC_PH_LEAD_T_TRIM_UP_MS 250.0f
-#endif
-#ifndef CC_PH_LEAD_T_TRIM_DOWN_MS
-#define CC_PH_LEAD_T_TRIM_DOWN_MS 0.0f
-#endif
+/* Generic lead coefficients (2026-12-09 Chi spread batch,
+   tools/replay_lead.py): lead_i = off_i - off_V where off_i is
+   the predicted settle offset vs reference completion, a
+   function of terminal-leg direction/distance, whole-axis path,
+   axis reference speed and speed tier. Terminal cap/cut are
+   only eligible in the final leg, so the cap delay scales with
+   zone_eff=min(cap zone, terminal-leg distance): panel H legs
+   5403/6023 give full-zone delay, Chi up H leg 0 gives ~none
+   (the old panel fixed trim over-led Chi up by 2.8-4.3 s).
+   No per-trajectory constants or trajectory-name branches. */
 #define PH_MAX_WP 10
 typedef struct {
   float t_raw_ms, t_phase_ms, extend_ms;
@@ -859,50 +848,69 @@ static float ph_clamp_wp(int i, float v){
   static const float hi[3]={14733.0f,6023.0f,369.0f};
   return b1_clamp(v,lo[i],hi[i]);
 }
-/* Cap-approach settle offset vs reference arrival, ms. Mirrors
-   replay_phase.approach_offset: measured low-duty speed
-   coefficients V~35*duty, H~20*duty, T~1.23*duty-6. */
-static float ph_approach_offset_ms(int axis, float v_ref, int up, float pct){
-  float zone, coast_t, bias;
+/* Predicted settle offset vs reference completion, ms.
+   V/H: P-lag (feedforward vs fitted duty->speed affine
+   speed=alpha*(duty-duty0), saturated at the P clamp,
+   transient-scaled by path) + cap traversal integral over
+   zone_eff=min(zone, terminal-leg distance) with direction-
+   specific cap low/k/floor, minus zone_eff/v_ref, plus
+   const + c_path*path. T: regression on direction, vT,
+   terminal-leg distance and path (stick-slip/ahead-wait does
+   not follow the cap integral; fitted RMSE ~300 ms). Fitted
+   on panel F/G/H + Chi 50/30/100 + Small 50 relay captures
+   (tools/replay_lead.py, leadH mean|err| 187 ms). */
+static float ph_approach_offset_ms(int axis, int dir, float path,
+                                   float legdist, float v_ref,
+                                   float pct){
+  float zone, low, k, floor_duty;
   if(v_ref<=0.0f) return 0.0f;
   if(axis==0){
     float scale=b1_clamp(pct/50.0f,0.6f,2.0f);
-    zone=((up)?CC_V_UP_ZONE:CC_V_DOWN_ZONE)*scale;
-    coast_t=up?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T;
-    bias=up?CC_V_UP_BIAS:CC_V_DOWN_BIAS*scale;
+    float cap_scale=(dir<0 && scale>1.0f)?1.0f+(scale-1.0f)*0.5f:scale;
+    low=((dir>0)?CC_V_UP_LOW:CC_V_DOWN_LOW)*cap_scale;
+    k=((dir>0)?CC_V_UP_K:CC_V_DOWN_K)*cap_scale;
+    zone=((dir>0)?CC_V_UP_ZONE:CC_V_DOWN_ZONE)*scale;
+    floor_duty=(dir>0)?16.0f:10.0f;
   }else if(axis==1){
-    zone=CC_H_POS_ZONE*b1_clamp(pct/50.0f,1.0f,2.0f);
-    coast_t=up?CC_H_POS_COAST_T:CC_H_NEG_COAST_T;
-    bias=up?CC_H_POS_BIAS:CC_H_NEG_BIAS;
+    low=(dir>0)?CC_H_POS_LOW:CC_H_NEG_LOW;
+    k=(dir>0)?CC_H_POS_K:CC_H_NEG_K;
+    zone=((dir>0)?CC_H_POS_ZONE:CC_H_NEG_ZONE)*
+         b1_clamp(pct/50.0f,1.0f,2.0f);
+    floor_duty=(dir>0)?CC_H_POS_FLOOR:CC_H_NEG_FLOOR;
   }else{
-    zone=CC_T_POS_ZONE; coast_t=0.15f; bias=3.0f;
+    float leg_c=legdist>120.0f?120.0f:legdist;
+    float path_c=path>350.0f?350.0f:path;
+    return 1188.0f-128.0f*(float)dir+32.1f*v_ref
+           +13.0f*leg_c-8.58f*path_c;
   }
-  float rem=zone, dur=0.0f;
+  float alpha, duty0, konst, cpath, ff, kp, pmax;
+  if(axis==0){
+    ff=8.0f+0.03f*v_ref; kp=0.006f; pmax=6.0f;
+    if(dir>0){ alpha=24.0f; duty0=6.0f; konst=-124.0f; cpath=-0.0326f; }
+    else     { alpha=20.0f; duty0=3.0f; konst=-2131.0f; cpath=-0.0039f; }
+  }else{
+    ff=15.0f+0.045f*v_ref; kp=0.05f; pmax=10.0f;
+    if(dir>0){ alpha=22.0f; duty0=7.0f; konst=-73.0f; cpath=0.0486f; }
+    else     { alpha=40.0f; duty0=13.0f; konst=95.0f; cpath=0.0234f; }
+  }
+  float err=(duty0+v_ref/alpha-ff)/kp;
+  float err_max=pmax/kp;
+  if(err>err_max)err=err_max;
+  if(err<-err_max)err=-err_max;
+  err*=path/(path+300.0f);
+  float ze=zone<legdist?zone:legdist;
+  float vmax=alpha*(ff+pmax-duty0);
+  float dur=0.0f, rem=ze;
   while(rem>0.0f){
-    float duty, cap_v;
-    if(axis==0){
-      float scale=b1_clamp(pct/50.0f,0.6f,2.0f);
-      float cap_scale=(!up && scale>1.0f)?1.0f+(scale-1.0f)*0.5f:scale;
-      float low=up?CC_V_UP_LOW:CC_V_DOWN_LOW;
-      float k=up?CC_V_UP_K:CC_V_DOWN_K;
-      float floor_duty=up?16.0f:10.0f;
-      duty=cap_scale*(low+rem*k); if(duty<floor_duty)duty=floor_duty;
-      cap_v=35.0f*duty;
-    }else if(axis==1){
-      duty=CC_H_POS_LOW+rem*CC_H_POS_K;
-      if(duty<CC_H_POS_FLOOR)duty=CC_H_POS_FLOOR;
-      cap_v=20.0f*duty;
-    }else{
-      duty=CC_T_POS_LOW+rem*CC_T_POS_K;
-      if(duty<CC_T_POS_FLOOR)duty=CC_T_POS_FLOOR;
-      cap_v=1.23f*duty-6.0f; if(cap_v<1.0f)cap_v=1.0f;
-    }
-    float v=(v_ref<cap_v)?v_ref:cap_v;
-    if(rem<=v*coast_t+bias) break;
-    dur+=2.0f/v; rem-=2.0f;
+    float duty=low+rem*k;
+    if(duty<floor_duty)duty=floor_duty;
+    float spd=alpha*(duty-duty0);
+    if(spd>vmax)spd=vmax;
+    if(spd<3.0f)spd=3.0f;
+    float step=rem<10.0f?rem:10.0f;
+    dur+=step/spd; rem-=step;
   }
-  dur+=coast_t;
-  return (dur-zone/v_ref)*1000.0f;
+  return err/v_ref*1000.0f+(dur-ze/v_ref)*1000.0f+konst+cpath*path;
 }
 /* Compute a phase plan. start = gated position, wp[0..n-1] =
    anchors W1..Wn (clamped inside). Returns 1 if the phase path
@@ -934,20 +942,63 @@ static uint8_t ph_plan_compute(const float start[3], const float wp[][3],
   out->degenerate=(t_raw<CC_PH_TMIN_MS || out->dv<CC_PH_DV_MIN ||
                    v_raw<CC_PH_VV_MIN ||
                    out->path[0]>out->dv+200.0f)?1:0;
-  float off[3];
-  for(int i=0;i<3;i++){
-    float v=(t_raw>0.0f)?need[i]/(t_raw/1000.0f):0.0f;
-    off[i]=ph_approach_offset_ms(i,v,up,pct);
+  /* Terminal-leg direction/distance per axis: direction of the
+     last leg longer than the axis tolerance (a zero/tiny final
+     leg inherits the approach direction), distance = final leg
+     length (cap eligibility window). */
+  float legdist[3]; int term_dir[3];
+  {
+    static const float tol[3]={100.0f,30.0f,20.0f};
+    float pv[3]={start[0],start[1],start[2]};
+    float last_big[3]={0.0f,0.0f,0.0f};
+    for(int k2=0;k2<n;k2++){
+      for(int i=0;i<3;i++){
+        float w=ph_clamp_wp(i,wp[k2][i]);
+        if(fabsf(w-pv[i])>tol[i]) last_big[i]=w-pv[i];
+        if(k2==n-1) legdist[i]=fabsf(w-pv[i]);
+        pv[i]=w;
+      }
+    }
+    for(int i=0;i<3;i++)
+      term_dir[i]=(last_big[i]>=0.0f)?1:-1;
+  }
+  /* Iterative lead solve: lead changes axis speeds, which change
+     predicted offsets. Damped update, model input speeds clamped
+     to the fitted range, lead clamped; phase extended so H/T
+     reference speeds stay within caps and T axis speed stays
+     <=50 counts/s soft cap (T planning cap remains 80, never
+     scaled by speed%). */
+  float lead[3]={0.0f,0.0f,0.0f};
+  float extend=0.0f;
+  for(int it=0;it<12;it++){
+    extend=out->path[2]/50.0f*1000.0f-t_raw;
+    if(extend<0.0f)extend=0.0f;
+    for(int i=1;i<3;i++){
+      float slack=t_raw-need[i]/caps[i]*1000.0f;
+      float e=lead[i]-slack;
+      if(e>extend)extend=e;
+    }
+    float t_phase=t_raw+extend;
+    float off[3];
+    for(int i=0;i<3;i++){
+      float axis_ms=t_phase-lead[i];
+      if(axis_ms<100.0f)axis_ms=100.0f;
+      float v=out->path[i]/(axis_ms/1000.0f);
+      float vlo=(i==0)?350.0f:((i==1)?400.0f:15.0f);
+      float vhi=(i==0)?1200.0f:((i==1)?1750.0f:50.0f);
+      if(v<vlo)v=vlo;
+      if(v>vhi)v=vhi;
+      off[i]=ph_approach_offset_ms(i,term_dir[i],out->path[i],
+                                   legdist[i],v,pct);
+    }
+    float new1=b1_clamp(off[1]-off[0],-2000.0f,5200.0f);
+    float new2=b1_clamp(off[2]-off[0],-1700.0f,1700.0f);
+    lead[1]+=0.6f*(new1-lead[1]);
+    lead[2]+=0.6f*(new2-lead[2]);
   }
   out->lead_ms[0]=0.0f;
-  out->lead_ms[1]=off[1]-off[0]+(up?CC_PH_LEAD_H_TRIM_UP_MS:CC_PH_LEAD_H_TRIM_DOWN_MS);
-  out->lead_ms[2]=off[2]-off[0]+(up?CC_PH_LEAD_T_TRIM_UP_MS:CC_PH_LEAD_T_TRIM_DOWN_MS);
-  float extend=0.0f;
-  for(int i=1;i<3;i++){
-    float slack=t_raw-need[i]/caps[i]*1000.0f;
-    float e=out->lead_ms[i]-slack;
-    if(e>extend)extend=e;
-  }
+  out->lead_ms[1]=lead[1];
+  out->lead_ms[2]=lead[2];
   out->extend_ms=extend;
   out->t_phase_ms=t_raw+extend;
   for(int i=0;i<3;i++){
