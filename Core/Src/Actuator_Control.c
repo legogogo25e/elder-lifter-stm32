@@ -330,8 +330,8 @@ static int b1_t_stall_dir=0;
 static float b1_t_boost=0;
 static float b1_speed_pct=50;
 static float b1_clamp(float v,float lo,float hi){return v<lo?lo:(v>hi?hi:v);}
-static float b1_v_cruise(float pct,int up){ if(pct<=30) return up?780:1100; if(pct>=100) return up?2700:2900; return up?1400:1600; }
-static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return 1700; return 900; }
+static float b1_v_cruise(float pct,int up){ if(pct<=30.5f) return up?780:1100; if(pct>=99.5f) return up?2700:2900; return up?1400:1600; } /* 30.5: 0.3f*100>30 */
+static float b1_h_cruise(float pct){ if(pct<=30.5f) return 550; if(pct>=99.5f) return 1700; return 900; }
 /* T speed planning (user correction 2026-12-08 17:57): T is the
    slowest actuator and must chase the others to synchronize, not
    scale down with overall speed%. Planning cap is the calibrated
