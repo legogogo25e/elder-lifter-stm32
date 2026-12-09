@@ -464,6 +464,7 @@ static float b1_t_cap(float dir,float rem_along,float *zone){
 #define GL_GLITCH_VALUE 1671.0f
 static float gl_last_good[3], gl_prev_good[3];
 static uint8_t gl_age[3];
+static uint8_t diag_cut=0; /* TEMP diag cut latch, see b1_plan_ok note */
 static uint8_t gl_init_done[3];
 static float gl_init_samples[3][GL_N_INIT];
 static uint8_t gl_init_n[3];
@@ -514,6 +515,11 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
     gl_accepted[i]=0;
     gl_gated[i]=raw;
     return gl_gated[i];
+  }
+  if(diag_cut && !(i==0 && fabsf(raw-GL_GLITCH_VALUE)<=10.0f)){ /* TEMP diag: coast after cut must not gate-fault (V glitch still rejected below) */
+    gl_prev_good[i]=gl_last_good[i]; gl_last_good[i]=raw; gl_age[i]=0;
+    gl_cand_valid[i]=0; gl_cand_run[i]=0; gl_accepted[i]=1; gl_gated[i]=raw;
+    return raw;
   }
   if(gl_gate_fault[i]){ gl_accepted[i]=0; gl_gated[i]=gl_last_good[i]; return gl_gated[i]; }
   uint8_t reason=0;
@@ -1054,7 +1060,6 @@ static uint8_t b1_plan_ok=0;
    measured; cleared by the next successful plan. stop:1 does not
    cut a running seg (duty loop keeps driving, probe TF1715).
    Remove by reverting the TEMP commit; formal firmware 20bcb4ac. */
-static uint8_t diag_cut=0;
 static float gl_dt_ms=100.0f;
 static float gl_seg_end_gated[3];
 static uint8_t gl_seg_end_valid=0, gl_seg_ended=0;
