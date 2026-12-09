@@ -19,6 +19,7 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n);
 void ActuatorSystem_ToggleTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt);
 void Show_Actuator_Speed(void);
 void ActuatorSystem_Stop(void);
+void ActuatorSystem_DiagCut(void); /* TEMP diag, stop-coast measurement */
 uint8_t Actuator_Set_Look_Ahead_Distance(uint16_t v_ahead, uint16_t h_ahead, uint16_t t_ahead);
 uint8_t Actuator_Reach_Look_Ahead_Distance(void);
 

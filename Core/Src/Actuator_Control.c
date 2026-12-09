@@ -1049,6 +1049,12 @@ static float ph_ref_pos(const float start[3], const float wp[][3], int n,
 /* END PHASE BLOCK */
 #define GL_REDRIVE_BUDGET 2
 static uint8_t b1_plan_ok=0;
+/* TEMP diag (stop-coast measurement 2026-12-09, Refs #4): cut:1
+   latches all duty outputs to 0 mid-segment so coast/inertia can be
+   measured; cleared by the next successful plan. stop:1 does not
+   cut a running seg (duty loop keeps driving, probe TF1715).
+   Remove by reverting the TEMP commit; formal firmware 20bcb4ac. */
+static uint8_t diag_cut=0;
 static float gl_dt_ms=100.0f;
 static float gl_seg_end_gated[3];
 static uint8_t gl_seg_end_valid=0, gl_seg_ended=0;
@@ -1419,7 +1425,7 @@ static uint8_t b1_plan(void){
   { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
   float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+vt*CC_T_FF_K,CC_T_DUTY_FLOOR,95);
-  gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset(); sc_open();
+  gl_seg_ended=0; b1_plan_ok=1; diag_cut=0; cc_v_est_reset(); cc_h_est_reset(); sc_open();
   return 1;
 }
 
@@ -1513,7 +1519,7 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0;
   b1_cruise_duty[1]=b1_clamp(15+plan.speed[1]*0.045f,18,95);
   b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+plan.speed[2]*CC_T_FF_K,0,95);
-  gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset();
+  gl_seg_ended=0; b1_plan_ok=1; diag_cut=0; cc_v_est_reset(); cc_h_est_reset();
   ph_active=1;
   current_state=SYSTEM_MOVING;
   for(int i=0;i<3;i++) a[i]->state=SYSTEM_MOVING;
@@ -1567,6 +1573,7 @@ static uint8_t ph_terminal_eligible(int i, float dir, float rem_along){
 static float b1_axis_duty(int i, float progress){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   Actuator* x=a[i];
+  if(diag_cut) return 0; /* TEMP diag cut latch */
   if(b1_fault[i]) return 0;
   if(b1_degraded[i]) return 0;
   if(b1_done[i]){
@@ -1731,6 +1738,17 @@ static float b1_axis_duty(int i, float progress){
       ph_prev_signed[i]=signed_duty;
     }
     return signed_duty; }
+}
+/* TEMP diag cut (stop-coast measurement 2026-12-09, Refs #4):
+   zero all outputs now and latch duty loop to 0 until next plan.
+   No fault, no reverse drive, no plan resume. Revert to remove. */
+void ActuatorSystem_DiagCut(void)
+{
+    diag_cut=1;
+    SetActuatorSpeed(&vertical_actuator, 0);
+    SetActuatorSpeed(&horizontal_actuator, 0);
+    SetActuatorSpeed(&tilt_actuator, 0);
+    printf("DIAG CUT tick=%lu\n", (unsigned long)HAL_GetTick());
 }
 void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt)
 {

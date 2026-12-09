@@ -180,6 +180,12 @@ float temp_float;
 			Motor_Set_Position_Limiter((uint8_t)temp_float);
 			return len;	//throw all buffer when match
 		}
+		if(Extract_Keyword("cut:",&temp_float, rx_data))
+		{
+			printf("uart cut \n");
+			ActuatorSystem_DiagCut(); /* TEMP diag, stop-coast measurement */
+			return len;
+		}
 		if(Extract_Keyword("actuator_debug:",&temp_float, rx_data))
 		{
 			printf("set actuator_debug %d \n",(uint8_t)temp_float);
