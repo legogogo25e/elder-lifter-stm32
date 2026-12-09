@@ -46,6 +46,7 @@ static int8_t Task_Try_Phase(uint8_t up){
 		}
 	}
 	if(n==0) return 0;
+	Actuator_Set_Total_Speed((float)(up?task.up_speed:task.down_speed)/100);
 	return ActuatorSystem_SetPhase(vht,n);
 }
 
