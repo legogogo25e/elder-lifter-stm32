@@ -25,6 +25,8 @@ Functions:
   settle_sample_ages(records, {axis: settle_tick_ms}) -> {axis: age_ms}
       age of the newest sample of each axis at its settle tick
   parse_bms(text) -> [{vol, cur, pct}, ...]
+  parse_rxraw(text) -> [RXRAW record, ...] (2026-12-10 RX framing)
+  rxraw_stats(records) -> per-axis rej/bad counts, hex patterns, drops
 """
 import re
 import statistics
@@ -142,3 +144,58 @@ def parse_bms(text):
         out.append({"vol": float(m.group(1)), "cur": float(m.group(2)),
                     "pct": int(m.group(3))})
     return out
+
+
+# RX framing capture lines (TEMP diag 2026-12-10, Refs #4):
+#   RXRAW,rej,<expect_ax>,<first_ax>,<len>,<count>,<hex>,<dropped>
+#     a plausible frame start (first byte 1..3) that failed
+#     CRC/length/byte-count; hex = first min(len,16) snapshot bytes
+#   RXRAW,accbad,<ax>,<raw>,<count>,<hex>,<dropped>
+#     an accepted frame whose raw value is implausible (raw > 65535);
+#     hex = the full accepted frame
+# Malformed lines are skipped.
+RXRAW_REJ_RE = re.compile(
+    r"RXRAW,rej,(\d+),(\d+),(\d+),(\d+),([0-9A-Fa-f]+),(\d+)")
+RXRAW_BAD_RE = re.compile(
+    r"RXRAW,accbad,(\d+),(\d+),(\d+),([0-9A-Fa-f]+),(\d+)")
+
+
+def parse_rxraw(text):
+    out = []
+    for line in text.splitlines():
+        m = RXRAW_REJ_RE.search(line)
+        if m:
+            expect_ax, ax, ln, count, hx, dropped = m.groups()
+            out.append({"kind": "rej", "expect_ax": int(expect_ax),
+                        "ax": int(ax), "len": int(ln),
+                        "count": int(count), "hex": hx.upper(),
+                        "dropped": int(dropped)})
+            continue
+        m = RXRAW_BAD_RE.search(line)
+        if not m:
+            continue
+        ax, raw, count, hx, dropped = m.groups()
+        out.append({"kind": "accbad", "ax": int(ax),
+                    "raw": int(raw), "count": int(count),
+                    "hex": hx.upper(), "dropped": int(dropped)})
+    return out
+
+
+def rxraw_stats(records):
+    """Per-axis reject / implausible-accept counts, distinct frame-byte
+    patterns (hex prefix groups), and the rate-limit dropped total."""
+    rej_by_ax = {}
+    bad_by_ax = {}
+    patterns = {}
+    dropped_total = 0
+    for r in records:
+        if r["kind"] == "rej":
+            rej_by_ax[r["ax"]] = rej_by_ax.get(r["ax"], 0) + 1
+        else:
+            bad_by_ax[r["ax"]] = bad_by_ax.get(r["ax"], 0) + 1
+        patterns[r["hex"]] = patterns.get(r["hex"], 0) + 1
+        dropped_total += r["dropped"]
+    return {"rej_by_ax": rej_by_ax, "bad_by_ax": bad_by_ax,
+            "patterns": patterns, "dropped_total": dropped_total,
+            "n_rej": sum(rej_by_ax.values()),
+            "n_bad": sum(bad_by_ax.values())}

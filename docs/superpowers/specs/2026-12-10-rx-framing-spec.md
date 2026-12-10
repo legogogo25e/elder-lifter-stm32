@@ -108,10 +108,10 @@ relay＋TF 同录；POLL 行格式不动）：
 
 - **拒绝捕获**：`CheckPacket` 返回 0 且 `rx_data[0] ∈ {1,2,3}`
   （像帧开头、但 CRC／长度／byte-count 不过）时打印
-  `RXRAW,rej,<期望轴>,<len>,<拒收计数>,<前 min(len,16) 字节 hex>`。
+  `RXRAW,rej,<期望轴 Last_Addr>,<首字节轴 rx_data[0]>,<len>,<拒收计数>,<前 min(len,16) 字节 hex>,<限流丢弃计数>`。
 - **可疑接受捕获**：接受的帧原始值超合理范围（任一轴 `raw > 65535`；
   合法原始值 V/H < ~20000、T < 4096）时打印
-  `RXRAW,accbad,<轴>,<raw>,<接受计数>,<整帧 hex>`。
+  `RXRAW,accbad,<轴>,<raw>,<接受计数>,<整帧 hex>,<限流丢弃计数>`。
 - **限流**：两类共用 100 ms 最小打印间隔（`HAL_GetTick`），超限的打印
   计入 `rxraw_dropped` 计数并随下一条 RXRAW 行带出；
   计数器按轴分别累计（拒收／可疑接受各 3 轴）。

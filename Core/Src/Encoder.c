@@ -41,6 +41,26 @@ static uint32_t Encoder_Poll_NowUs(void)
 {
 	return DWT->CYCCNT / 72; /* 72 MHz SYSCLK; wraps ~59.6 s, unsigned diffs */
 }
+/* TEMP diag 2026-12-10 RX framing (Refs #4): raw-RX-byte capture for
+ * rejected plausible frames and implausible accepted values, so the
+ * byte-level mechanism of the 0x109A1036 garbage can be located.
+ * Counters per axis; prints rate-limited to 1 per 100 ms so a garbage
+ * storm cannot flood UART1. */
+static uint32_t Encoder_RxRaw_Rej[3];
+static uint32_t Encoder_RxRaw_Bad[3];
+static uint32_t Encoder_RxRaw_Dropped;
+static uint32_t Encoder_RxRaw_LastTick;
+static uint8_t Encoder_RxRaw_TryPrint(void)
+{
+	uint32_t now = HAL_GetTick();
+	if((int32_t)(now - Encoder_RxRaw_LastTick) < 100)
+	{
+		Encoder_RxRaw_Dropped++;
+		return 0;
+	}
+	Encoder_RxRaw_LastTick = now;
+	return 1;
+}
 void Encoder_Set_Poll_Reverse(uint8_t reverse)
 {
 	Encoder_Poll_Reverse = (reverse != 0) ? 1 : 0;
@@ -141,8 +161,32 @@ uint16_t Encoder_Serial_Handler(uint8_t* rx_data, uint16_t len)
 uint32_t value=0;
 uint32_t raw_value=0; /* TEMP diag 2026-12-10 */
 uint8_t i;
+uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 
-	len = Encoder_Serial_CheckPacket(rx_data, len, encoder.Last_Addr);
+	pkt_len = Encoder_Serial_CheckPacket(rx_data, len, encoder.Last_Addr);
+	if(pkt_len==0)
+	{
+		/* TEMP diag 2026-12-10 RX framing (Refs #4): capture raw bytes
+		 * of a plausible frame start that failed CRC/length/byte-count,
+		 * so the byte-level mechanism of the 0x109A1036 garbage can be
+		 * located. First byte 1..3 = claimed encoder address. */
+		if((rx_data[0] >= 1) && (rx_data[0] <= MAX_ENCODER))
+		{
+			uint8_t first_ax = rx_data[0];
+			uint16_t n = (len > 16) ? 16 : len;
+			uint16_t j;
+			Encoder_RxRaw_Rej[first_ax-1]++;
+			if(Encoder_RxRaw_TryPrint())
+			{
+				printf("RXRAW,rej,%d,%d,%d,%lu,", (int)encoder.Last_Addr, (int)first_ax, (int)len, (unsigned long)Encoder_RxRaw_Rej[first_ax-1]);
+				for(j=0;j<n;j++)
+					printf("%02X", rx_data[j]);
+				printf(",%lu\n", (unsigned long)Encoder_RxRaw_Dropped);
+			}
+		}
+		return 0;
+	}
+	len = pkt_len;
 	if(len!=0)
 	{
 		for(i=0;i<rx_data[2];i++)
@@ -151,6 +195,22 @@ uint8_t i;
 			value|= rx_data[i+3];
 		}
 		raw_value = value; /* TEMP diag 2026-12-10: raw before invert/zero */
+		if(raw_value > 65535)
+		{
+			/* TEMP diag 2026-12-10 RX framing (Refs #4): an accepted
+			 * frame whose raw value is implausible (legit raw < ~20000
+			 * V/H, < 4096 T). Capture the full frame bytes; the
+			 * byte-count gate cannot catch a bc=4 slice with valid CRC. */
+			uint16_t j;
+			Encoder_RxRaw_Bad[encoder.Last_Addr-1]++;
+			if(Encoder_RxRaw_TryPrint())
+			{
+				printf("RXRAW,accbad,%d,%lu,%lu,", (int)encoder.Last_Addr, (unsigned long)raw_value, (unsigned long)Encoder_RxRaw_Bad[encoder.Last_Addr-1]);
+				for(j=0;j<len;j++)
+					printf("%02X", rx_data[j]);
+				printf(",%lu\n", (unsigned long)Encoder_RxRaw_Dropped);
+			}
+		}
 		if(Encoder_Serial_debug!=0)
 			printf("Received encoder%d value= %d\n", encoder.Last_Addr, (uint16_t)value);
 #ifdef INVERT_TILT_ENCODER
@@ -187,9 +247,23 @@ uint8_t i;
 uint8_t Encoder_Serial_CheckPacket(uint8_t *rx_data, uint8_t len, uint8_t addr)  //return total packet length
 {
 uint8_t packet_len=0;
+uint8_t expect_bc;
+	/* RX framing fix 2026-12-10 (Refs #4): validate length and per-axis
+	 * byte-count before CRC. V/H read 2 registers (byte-count 4), T reads
+	 * 1 register (byte-count 2). Previously only address, function 0x03
+	 * and CRC were checked, so a misaligned slice with a lucky CRC -- or
+	 * a truncated frame CRC-read past the IDLE snapshot into stale
+	 * RX_Data bytes -- could be accepted as a valid response. */
+	if(len < 3)
+		return 0;	//not even a byte-count byte: do not read rx_data[2]
 	if((rx_data[0]==addr) && (rx_data[1]==0x03))	//match address and read command
 	{
-		packet_len=(rx_data[2]+3);
+		expect_bc = (addr == 3) ? 2 : 4;
+		if(rx_data[2] != expect_bc)
+			return 0;	//byte-count does not match this axis
+		packet_len=(rx_data[2]+3);	//7 (T) or 9 (V/H)
+		if(len < packet_len + 2)
+			return 0;	//truncated frame: do not CRC stale bytes past len
 		if(Modbus_CheckCRC(rx_data,packet_len))
 			return packet_len+2;
 	}
