@@ -134,6 +134,30 @@ class PollAnalyzeTest(unittest.TestCase):
                                    + "\nBM,123,1,2,3\n")
         self.assertEqual(len(recs), 2)
 
+    def test_wrap_straddle_interval(self):
+        # DWT us wraps at 59652324, not 2**32: two V samples straddling
+        # the wrap, 150000 us apart, must give a 150000 us interval.
+        lines = [
+            "POLL,1,0,1,59650000,59651000,1000,0,858,1000",
+            "POLL,2,0,2,59655000,59656000,1000,0,19,1050",
+            "POLL,3,0,3,59660000,59661000,1000,0,331,1100",
+            "POLL,4,0,1,148000,148676,676,150000,900,1150",
+        ]
+        recs = self.pa.parse_poll("\n".join(lines))
+        st = self.pa.poll_stats(recs)
+        self.assertAlmostEqual(st["per_axis_interval_us"][1], 150000,
+                               delta=2000)
+
+    def test_wrap_outlier_lat_excluded(self):
+        lines = FWD_LINES + [
+            "POLL,7,0,1,1000,2000,4235392057,4235815571,900,3000",
+        ]
+        recs = self.pa.parse_poll("\n".join(lines))
+        st = self.pa.poll_stats(recs)
+        self.assertEqual(st["wrap_outlier_lat"], 1)
+        self.assertEqual(st["wrap_outlier_age"], 1)
+        self.assertAlmostEqual(st["median_lat_us"], 800, delta=1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

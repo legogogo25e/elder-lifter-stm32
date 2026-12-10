@@ -33,11 +33,18 @@ POLL_RE = re.compile(
     r"POLL,(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)")
 BMS_RE = re.compile(
     r"BMS Data: vol:([\d.]+)V, current:([\d.]+)A, percent:(\d+)")
-U32 = 2 ** 32
+# DWT CYCCNT wraps at 2**32 cycles; the us value is CYCCNT//72, so it
+# wraps at floor(2**32/72)+1 = 59652324 us (~59.65 s), NOT at 2**32 us.
+# Unsigned 32-bit subtraction on the device is only wrap-safe when no
+# CYCCNT wrap falls between the two samples; a request straddling the
+# wrap prints lat/age ~4.2e9. The analyzer therefore diffs resp_us
+# with this modulus and drops printed lat/age > 1 s as wrap outliers.
+US_MOD = 59652324
+OUTLIER_US = 1000000
 
 
 def _udiff(b, a):
-    return (b - a) % U32
+    return (b - a) % US_MOD
 
 
 def parse_poll(text):
@@ -90,7 +97,10 @@ def poll_stats(recs):
     sweep = statistics.median(
         [v for v in per_axis.values() if v is not None]) if any(
         v is not None for v in per_axis.values()) else None
-    lats = [r["lat_us"] for r in recs]
+    lats = [r["lat_us"] for r in recs if r["lat_us"] < OUTLIER_US]
+    ages = [r["age_us"] for r in recs if r["age_us"] < OUTLIER_US]
+    seqs = [r["seq"] for r in recs]
+    missing = (seqs[-1] - seqs[0] + 1 - len(seqs)) if seqs else 0
     runs = _run_orders(recs)
     orders = {run["order"] for run in runs} - {"AMBIG"}
     order = orders.pop() if len(orders) == 1 else "MIXED"
@@ -100,6 +110,12 @@ def poll_stats(recs):
     return {"counts": counts, "per_axis_interval_us": per_axis,
             "sweep_us": sweep,
             "median_lat_us": statistics.median(lats) if lats else None,
+            "median_age_us": statistics.median(ages) if ages else None,
+            "wrap_outlier_lat": sum(1 for r in recs
+                                    if r["lat_us"] >= OUTLIER_US),
+            "wrap_outlier_age": sum(1 for r in recs
+                                    if r["age_us"] >= OUTLIER_US),
+            "seq_missing": missing,
             "order": order, "runs": runs, "switches": switches}
 
 
