@@ -158,6 +158,11 @@ RXRAW_REJ_RE = re.compile(
     r"RXRAW,rej,(\d+),(\d+),(\d+),(\d+),([0-9A-Fa-f]+),(\d+)")
 RXRAW_BAD_RE = re.compile(
     r"RXRAW,accbad,(\d+),(\d+),(\d+),([0-9A-Fa-f]+),(\d+)")
+# SWOPT 2026-12-10 M3 slew gate (Refs #4): same fields as accbad,
+# kind "slew" -- a frame that passed framing and the range gate but
+# jumped too far from the last accepted sample of its axis.
+RXRAW_SLEW_RE = re.compile(
+    r"RXRAW,slew,(\d+),(\d+),(\d+),([0-9A-Fa-f]+),(\d+)")
 
 
 def parse_rxraw(text):
@@ -171,6 +176,13 @@ def parse_rxraw(text):
                         "count": int(count), "hex": hx.upper(),
                         "dropped": int(dropped)})
             continue
+        m = RXRAW_SLEW_RE.search(line)
+        if m:
+            ax, raw, count, hx, dropped = m.groups()
+            out.append({"kind": "slew", "ax": int(ax),
+                        "raw": int(raw), "count": int(count),
+                        "hex": hx.upper(), "dropped": int(dropped)})
+            continue
         m = RXRAW_BAD_RE.search(line)
         if not m:
             continue
@@ -182,15 +194,19 @@ def parse_rxraw(text):
 
 
 def rxraw_stats(records):
-    """Per-axis reject / implausible-accept counts, distinct frame-byte
-    patterns (hex prefix groups), and the rate-limit dropped total."""
+    """Per-axis reject / implausible-accept / slew-reject counts,
+    distinct frame-byte patterns (hex prefix groups), and the
+    rate-limit dropped total."""
     rej_by_ax = {}
     bad_by_ax = {}
+    slew_by_ax = {}
     patterns = {}
     dropped_max = 0
     for r in records:
         if r["kind"] == "rej":
             rej_by_ax[r["ax"]] = rej_by_ax.get(r["ax"], 0) + 1
+        elif r["kind"] == "slew":
+            slew_by_ax[r["ax"]] = slew_by_ax.get(r["ax"], 0) + 1
         else:
             bad_by_ax[r["ax"]] = bad_by_ax.get(r["ax"], 0) + 1
         patterns[r["hex"]] = patterns.get(r["hex"], 0) + 1
@@ -198,9 +214,11 @@ def rxraw_stats(records):
         # the total is its max, not the sum over lines.
         dropped_max = max(dropped_max, r["dropped"])
     return {"rej_by_ax": rej_by_ax, "bad_by_ax": bad_by_ax,
+            "slew_by_ax": slew_by_ax,
             "patterns": patterns, "dropped_total": dropped_max,
             "n_rej": sum(rej_by_ax.values()),
-            "n_bad": sum(bad_by_ax.values())}
+            "n_bad": sum(bad_by_ax.values()),
+            "n_slew": sum(slew_by_ax.values())}
 
 
 # Single-axis polling boundary snapshots (TEMP diag 2026-12-10, Refs #4):

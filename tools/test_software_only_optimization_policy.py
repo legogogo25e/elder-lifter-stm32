@@ -125,9 +125,11 @@ class GateSourceTest(unittest.TestCase):
 
     def test_range_gate_rejects_before_write(self):
         # The rejection must sit between the raw computation and the
-        # Raw_Value write; assert the Bad-counter increment appears in
-        # the handler and the accept path still writes Raw_Value.
-        self.assertIn("Encoder_RxRaw_Bad[encoder.Last_Addr-1]++", ENC_C)
+        # Raw_Value write; the axis is captured before chaining (the
+        # chain advances Last_Addr) and the whole frame is consumed.
+        self.assertIn("uint8_t ax = encoder.Last_Addr;", ENC_C)
+        self.assertIn("Encoder_RxRaw_Bad[ax-1]++", ENC_C)
+        self.assertIn("return pkt_len;", ENC_C)
         self.assertIn("encoder.Raw_Value[encoder.Last_Addr-1]=value;",
                       ENC_C)
 

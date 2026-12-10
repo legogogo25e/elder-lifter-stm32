@@ -53,6 +53,15 @@ static uint32_t Encoder_RxRaw_Rej[3];
 static uint32_t Encoder_RxRaw_Bad[3];
 static uint32_t Encoder_RxRaw_Dropped;
 static uint32_t Encoder_RxRaw_LastTick;
+/* SWOPT 2026-12-10 M3 slew gate (Refs #4): last accepted raw per axis
+ * (uint16 truncated value, pre invert/zero-offset) + DWT us timestamp
+ * of that accept, for the |raw-last| > 400 + age_us/400 rule.
+ * Rejected slew samples are counted separately in Encoder_RxRaw_Slew.
+ * Restore by reverting this commit; formal firmware is 20bcb4ac. */
+static uint16_t Encoder_Sample_LastRaw[3];
+static uint32_t Encoder_Sample_LastUs[3];
+static uint8_t Encoder_Sample_HasLast[3];
+static uint32_t Encoder_RxRaw_Slew[3];
 static uint8_t Encoder_RxRaw_TryPrint(void)
 {
 	uint32_t now = HAL_GetTick();
@@ -222,33 +231,87 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 				printf(",%lu\n", (unsigned long)Encoder_RxRaw_Dropped);
 			}
 		}
+		/* SWOPT 2026-12-10 M2 advance-on-reject (Refs #4): the expected
+		 * response failed framing. Do not burn the 30 ms deadline on
+		 * this axis; chain the next request immediately -- but only
+		 * when nothing follows the rejected bytes in this snapshot
+		 * (len <= 9, the longest encoder frame): a later frame in the
+		 * same snapshot may still be this request's genuine response,
+		 * and abandoning the axis first would lose it. GetValue's own
+		 * Pending guard stops repeat issue within one snapshot. */
+		if(len <= 9)
+		{
+			Encoder_Poll_Pending = 0;
+			Encoder_GetValue();
+		}
 		return 0;
 	}
 	len = pkt_len;
 	if(len!=0)
 	{
+		uint8_t ax = encoder.Last_Addr; /* capture before any chaining: GetValue() advances Last_Addr */
+		uint32_t gate_us = Encoder_Poll_NowUs(); /* M3 slew-gate timestamp */
 		for(i=0;i<rx_data[2];i++)
 		{
 			value = value << 8;
 			value|= rx_data[i+3];
 		}
 		raw_value = value; /* TEMP diag 2026-12-10: raw before invert/zero */
+		/* SWOPT 2026-12-10 M1 range gate (Refs #4): genuine V/H read
+		 * 2 registers but the encoder count never exceeds ~20000, so the
+		 * high word is always 0; T reads 1 register and can never exceed
+		 * 65535. A raw > 65535 is the 0x109A1036 garbage frame (or its
+		 * kin): reject it here so 1671 never reaches Raw_Value/Value or
+		 * the BM position rows. Count + capture the frame bytes
+		 * (existing accbad line), chain the next request, and consume
+		 * the whole frame instead of byte-by-byte resync. */
 		if(raw_value > 65535)
 		{
-			/* TEMP diag 2026-12-10 RX framing (Refs #4): an accepted
-			 * frame whose raw value is implausible (legit raw < ~20000
-			 * V/H, < 4096 T). Capture the full frame bytes; the
-			 * byte-count gate cannot catch a bc=4 slice with valid CRC. */
 			uint16_t j;
-			Encoder_RxRaw_Bad[encoder.Last_Addr-1]++;
+			Encoder_RxRaw_Bad[ax-1]++;
+			Encoder_Poll_Pending = 0;
+			Encoder_GetValue(); /* chain next request immediately */
 			if(Encoder_RxRaw_TryPrint())
 			{
-				printf("RXRAW,accbad,%d,%lu,%lu,", (int)encoder.Last_Addr, (unsigned long)raw_value, (unsigned long)Encoder_RxRaw_Bad[encoder.Last_Addr-1]);
+				printf("RXRAW,accbad,%d,%lu,%lu,", (int)ax, (unsigned long)raw_value, (unsigned long)Encoder_RxRaw_Bad[ax-1]);
 				for(j=0;j<len;j++)
 					printf("%02X", rx_data[j]);
 				printf(",%lu\n", (unsigned long)Encoder_RxRaw_Dropped);
 			}
+			return pkt_len;
 		}
+		/* SWOPT 2026-12-10 M3 slew gate (Refs #4): defence in depth for
+		 * an in-range garbage class that M1 cannot see. Reject a sample
+		 * that jumps more than 400 + 2500 counts/s * age from the last
+		 * accepted sample of the same axis; age >= 2 s re-acquires
+		 * unconditionally (2000000 us window). A rejected sample does
+		 * not move the reference. Offline: 0 false rejects on 18144
+		 * genuine samples, 74.77% recall alone. */
+		if(Encoder_Sample_HasLast[ax-1])
+		{
+			uint32_t raw16 = raw_value & 0xFFFF;
+			uint32_t last16 = Encoder_Sample_LastRaw[ax-1];
+			uint32_t jump = (raw16 > last16) ? (raw16 - last16) : (last16 - raw16);
+			uint32_t age_us = gate_us - Encoder_Sample_LastUs[ax-1];
+			if((age_us < 2000000) && (jump > 400 + age_us/400))
+			{
+				uint16_t j;
+				Encoder_RxRaw_Slew[ax-1]++;
+				Encoder_Poll_Pending = 0;
+				Encoder_GetValue(); /* chain next request immediately */
+				if(Encoder_RxRaw_TryPrint())
+				{
+					printf("RXRAW,slew,%d,%lu,%lu,", (int)ax, (unsigned long)raw_value, (unsigned long)Encoder_RxRaw_Slew[ax-1]);
+					for(j=0;j<len;j++)
+						printf("%02X", rx_data[j]);
+					printf(",%lu\n", (unsigned long)Encoder_RxRaw_Dropped);
+				}
+				return pkt_len;
+			}
+		}
+		Encoder_Sample_LastRaw[ax-1] = (uint16_t)(raw_value & 0xFFFF);
+		Encoder_Sample_LastUs[ax-1] = gate_us;
+		Encoder_Sample_HasLast[ax-1] = 1;
 		if(Encoder_Serial_debug!=0)
 			printf("Received encoder%d value= %d\n", encoder.Last_Addr, (uint16_t)value);
 #ifdef INVERT_TILT_ENCODER
