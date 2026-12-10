@@ -201,3 +201,80 @@ def rxraw_stats(records):
             "patterns": patterns, "dropped_total": dropped_max,
             "n_rej": sum(rej_by_ax.values()),
             "n_bad": sum(bad_by_ax.values())}
+
+
+# Single-axis polling boundary snapshots (TEMP diag 2026-12-10, Refs #4):
+#   POLLONLY mode=<mode> rej1=<n> rej2=<n> rej3=<n>
+#            bad1=<n> bad2=<n> bad3=<n> dropped=<n>
+# Counters are cumulative since boot (same counters as the RXRAW lines
+# carry); per-window garbage evidence is the END minus START snapshot,
+# never the count of rate-limited printed RXRAW lines.
+POLLONLY_RE = re.compile(
+    r"POLLONLY mode=(\d+) rej1=(\d+) rej2=(\d+) rej3=(\d+)"
+    r" bad1=(\d+) bad2=(\d+) bad3=(\d+) dropped=(\d+)")
+
+
+def parse_pollonly(text):
+    out = []
+    for line in text.splitlines():
+        m = POLLONLY_RE.search(line)
+        if not m:
+            continue
+        mode, r1, r2, r3, b1, b2, b3, dr = (int(x) for x in m.groups())
+        out.append({"mode": mode, "rej": [r1, r2, r3],
+                    "bad": [b1, b2, b3], "dropped": dr})
+    return out
+
+
+GARBAGE_RAWS = {0x109A1036, 0xF000121B}
+
+
+def _is_garbage(raw):
+    return raw in GARBAGE_RAWS or raw > 65535
+
+
+def window_garbage_stats(poll_recs, rxraw_recs, start_snap, end_snap,
+                         duration_s):
+    """Per-window garbage statistics for one single-axis polling window.
+
+    poll_recs / rxraw_recs: parse_poll / parse_rxraw output for the
+    window. start_snap / end_snap: parse_pollonly snapshots bracketing
+    the window (end is the next window's start snapshot). duration_s:
+    window length in seconds (host-measured).
+    Returns per-axis POLL counts and garbage rates (garbage = raw in
+    {0x109A1036, 0xF000121B} or raw > 65535), rej/bad counter deltas by
+    axis, the rej1 event rate per second, the dropped-counter delta,
+    the distinct RXRAW hex patterns seen (printed lines only: mode
+    evidence, not quantity evidence), and the POLL seq gap count.
+    """
+    polls_by_ax = {1: 0, 2: 0, 3: 0}
+    garb_by_ax = {1: 0, 2: 0, 3: 0}
+    for r in poll_recs:
+        polls_by_ax[r["ax"]] += 1
+        if _is_garbage(r["raw"]):
+            garb_by_ax[r["ax"]] += 1
+    rej_delta = [end_snap["rej"][i] - start_snap["rej"][i]
+                 for i in range(3)]
+    bad_delta = [end_snap["bad"][i] - start_snap["bad"][i]
+                 for i in range(3)]
+    patterns = {}
+    for r in rxraw_recs:
+        patterns[r["hex"]] = patterns.get(r["hex"], 0) + 1
+    seqs = [r["seq"] for r in poll_recs]
+    seq_missing = (seqs[-1] - seqs[0] + 1 - len(seqs)) if seqs else 0
+    dur = duration_s if duration_s and duration_s > 0 else 1.0
+    return {
+        "polls_by_ax": polls_by_ax,
+        "garb_by_ax": garb_by_ax,
+        "garb_rate_by_ax": {
+            ax: 100.0 * garb_by_ax[ax] / max(polls_by_ax[ax], 1)
+            for ax in (1, 2, 3)},
+        "rej_delta_by_first_ax": {1: rej_delta[0], 2: rej_delta[1],
+                                  3: rej_delta[2]},
+        "bad_delta_by_ax": {1: bad_delta[0], 2: bad_delta[1],
+                            3: bad_delta[2]},
+        "rej1_rate_per_s": rej_delta[0] / dur,
+        "dropped_delta": end_snap["dropped"] - start_snap["dropped"],
+        "patterns": patterns,
+        "seq_missing": seq_missing,
+    }

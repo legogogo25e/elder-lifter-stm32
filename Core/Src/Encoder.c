@@ -33,6 +33,9 @@ static uint32_t Encoder_Poll_Deadline;
  * POLL print happens AFTER chaining the next request so the ~5 ms
  * blocking printf does not delay the poll chain. */
 static uint8_t Encoder_Poll_Reverse; /* 0=V->H->T, 1=T->H->V */
+/* TEMP diag 2026-12-10 single-axis polling (Refs #4): 0=normal cycle,
+ * 1..3=poll only that axis, 9=silent (no encoder requests at all). */
+static uint8_t Encoder_Poll_Only;
 static uint32_t Encoder_Poll_Seq;
 static uint32_t Encoder_Poll_ReqUs[3];
 static uint32_t Encoder_Poll_PrevRespUs[3];
@@ -65,6 +68,37 @@ void Encoder_Set_Poll_Reverse(uint8_t reverse)
 {
 	Encoder_Poll_Reverse = (reverse != 0) ? 1 : 0;
 	printf("POLLORD ord=%d\n", (int)Encoder_Poll_Reverse);
+}
+
+/* TEMP diag 2026-12-10 single-axis polling (Refs #4): runtime poll-mode
+ * switch. 0=normal cycle, 1..3=poll only that axis, 9=silent. Prints a
+ * boundary snapshot of the cumulative RXRAW counters so the host can
+ * compute exact per-window garbage deltas. Restore by reverting. */
+void Encoder_Set_Poll_Only(uint8_t mode)
+{
+	if((mode != 0) && (mode != 9) && ((mode < 1) || (mode > 3)))
+	{
+		printf("POLLONLY ignored mode=%d\n", (int)mode);
+		return;
+	}
+	Encoder_Poll_Only = mode;
+	if(mode == 9)
+	{
+		/* Silent: no address can match, so every encoder-addressed
+		 * frame falls into the rej capture instead of being accepted. */
+		encoder.Last_Addr = 0;
+		Encoder_Poll_Pending = 0;
+	}
+	else if((mode >= 1) && (mode <= 3))
+	{
+		encoder.Last_Addr = mode;
+		Encoder_Poll_Pending = 0;
+	}
+	else
+	{
+		Encoder_Poll_Pending = 0;
+	}
+	printf("POLLONLY mode=%d rej1=%lu rej2=%lu rej3=%lu bad1=%lu bad2=%lu bad3=%lu dropped=%lu\n", (int)Encoder_Poll_Only, (unsigned long)Encoder_RxRaw_Rej[0], (unsigned long)Encoder_RxRaw_Rej[1], (unsigned long)Encoder_RxRaw_Rej[2], (unsigned long)Encoder_RxRaw_Bad[0], (unsigned long)Encoder_RxRaw_Bad[1], (unsigned long)Encoder_RxRaw_Bad[2], (unsigned long)Encoder_RxRaw_Dropped);
 }
 // Subroutine -----------------------------------------------------
 uint8_t Encoder_Serial_CheckPacket(uint8_t *rx_data, uint8_t len, uint8_t addr);
@@ -127,12 +161,16 @@ void Encoder_GetValue(void)
 		Encoder_Poll_Pending = 0;
 		return;
 	}
+	if(Encoder_Poll_Only == 9) /* TEMP diag 2026-12-10 single-axis */
+		return; /* silent: no encoder requests */
 	if(Encoder_Poll_Pending && (int32_t)(HAL_GetTick() - Encoder_Poll_Deadline) < 0)
 		return; /* response still expected */
 	{
 		Encoder_Poll_Pending = 1;
 		Encoder_Poll_Deadline = HAL_GetTick() + 30;
-		if(Encoder_Poll_Reverse) /* TEMP diag 2026-12-10 */
+		if((Encoder_Poll_Only >= 1) && (Encoder_Poll_Only <= 3)) /* TEMP diag 2026-12-10 single-axis */
+			encoder.Last_Addr = Encoder_Poll_Only;
+		else if(Encoder_Poll_Reverse) /* TEMP diag 2026-12-10 */
 		{
 			if(encoder.Last_Addr <= 1)
 				encoder.Last_Addr = MAX_ENCODER;
@@ -248,6 +286,12 @@ uint8_t Encoder_Serial_CheckPacket(uint8_t *rx_data, uint8_t len, uint8_t addr) 
 {
 uint8_t packet_len=0;
 uint8_t expect_bc;
+	/* TEMP diag 2026-12-10 single-axis (Refs #4): silent mode holds
+	 * Last_Addr == 0, which is never a valid expected address; reject
+	 * before any indexing on addr so a [00 03 04 ...] slice can never
+	 * be accepted and index Raw_Value[addr-1] out of bounds. */
+	if((addr < 1) || (addr > MAX_ENCODER))
+		return 0;
 	/* RX framing fix 2026-12-10 (Refs #4): validate length and per-axis
 	 * byte-count before CRC. V/H read 2 registers (byte-count 4), T reads
 	 * 1 register (byte-count 2). Previously only address, function 0x03

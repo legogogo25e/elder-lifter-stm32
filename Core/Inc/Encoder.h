@@ -22,6 +22,7 @@ void Encoder_Set_Pause(uint16_t time);
 void Encoder_Write_Calibrate(void);
 void Encoder_Show_Offset(void);
 void Encoder_Set_Poll_Reverse(uint8_t reverse); /* TEMP diag 2026-12-10, revert after measurement */
+void Encoder_Set_Poll_Only(uint8_t mode); /* TEMP diag 2026-12-10, revert after measurement */
 
 extern Encoder_TypeDef encoder;
 
