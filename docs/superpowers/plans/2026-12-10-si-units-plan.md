@@ -8,6 +8,64 @@
   任一阶段 kill 即停步回滚，不进入下一阶段；带载、L4、final test 一律不跑；
   不改冻结 oracle、不改 trim 值（除非另批）。
 
+## 0. 2026-12-10 修订：顺序重排——轮询诊断第一（Refs #4）
+
+本次修订取代下文原阶段顺序。新顺序与原阶段的映射：
+
+| 新阶段 | 内容 | 对应原阶段 | 状态 |
+|---|---|---|---|
+| 新阶段 1：轮询诊断（§0.1） | Step 0 离线 → Step 1 仪表化 → Step 2 A/B/A 反转 | 原阶段 4（轮询诊断）提为第一 | **本任务实施中** |
+| 新阶段 2：T 读 2 寄存器＋字节数检查 | 须先有新阶段 1 的带时间戳基线；实验期间不改 | 原阶段 3 | 暂缓，待新阶段 1 完成 |
+| 新阶段 3：SI 单位换算 | 控制层内部改用 mm／度 | 原阶段 1 | **暂缓** |
+| 新阶段 4：角速度寄存器验证 | 只记 log-only 候选，不立验证实验 | 原阶段 2 | **暂缓** |
+
+下文原阶段 0–5 正文保留作参考（原阶段 0 基线冻结已完成；原阶段 5 A/B 对照方法
+并入新阶段 1 的 Step 2）；与本节冲突处以本节为准。Spec 修订见
+`docs/superpowers/specs/2026-12-10-si-units-spec.md` §0
+（Perplexity 线程 https://www.perplexity.ai/session/5493fff8-881a-4ef3-b894-7ffb4518cb1a，
+第 1 轮后有配额横幅，第 2／3 轮模型无法核实，结论须实测验证）。
+
+### 0.1 新阶段 1：轮询诊断（Step 0 → Step 1 → Step 2）
+
+- **Step 0 离线（已完成）**：脚本 `tools/poll_order_step0_recalc.py`，输出
+  `docs/superpowers/measurements/2026-12-10-poll-order-step0.json`。
+  trim 腿扣偏移后残差 std 42.1 ms（n=4，含中断补充腿）、46.6 ms（n=3），
+  不近离线 142 ms；正式复核腿残差 std 仅 1.9 ms。结论见 spec §0.2。
+- **Step 1 仪表化（TEMP 诊断，测后可 revert）**：
+  DWT CYCCNT µs 时间戳；每响应一条 POLL 行
+  （`POLL,seq,ord,ax,req_us,resp_us,lat_us,age_us,raw,tick`）；
+  `pollrev:1/0` 切换轮询顺序（默认正向 V→H→T）；
+  T 仍读 1 个寄存器，BM 格式、控制决策、`Actuator_Control.c` 全部不动。
+  TDD：先写 RED 测试 `tools/test_poll_diag_policy.py`（源码断言＋
+  POLL/BM 合并分析器 fixture 测试），实施前须失败；再改代码；
+  构建零新增警告，烧录后核 SHA，冒烟通过并注明 SHA。
+  详细设计与负载见 spec §0.3。
+- **Step 2 A/B/A 反转**：Chi50 上行，A1 正向 5 腿 → B 反向 5 腿 → A2 正向 5 腿，
+  单一仪表化固件、运行中切换；relay 全查，TF 每轮 rotate 备份、不拉 TF；
+  每腿记 BMS 电压，目标 51.6–52.5V。判据见 spec §0.4（预注册、实验前冻结）：
+  预测变化量 Δ_pred ≈ −1400 ms；Pass 须 |Δ| ≥ 700 ms 且两 A 块一致 ≤100 ms；
+  Fail |Δ| < 100 ms；Partial 100–300 ms；300–700 ms 记 partial-high，
+  不判 pass，以 Step 1 时间戳辅助裁决。
+- **输出**：中文报告
+  `docs/superpowers/measurements/2026-12-10-poll-order-reversal.md`；
+  commit＋push，远端下载 diff 核对，issue #4 留言。
+- **Kill／停步**：通用护栏见 spec §0.4；任一成立即停步汇报，不继续下一块。
+  板末态：实验结束板上留仪表化固件或回滚固件须经用户拍板，
+  默认留仪表化固件并冒烟通过，报告中注明 SHA 与静止位置。
+
+### 0.2 新阶段 2：T 读 2 寄存器（暂缓）
+
+- **前置条件**：新阶段 1 完成且有带时间戳基线（Step 1/2 的 POLL＋BM 数据）；
+  实验期间不改 T 读法（Step 2 的对照基线依赖读法不变）。
+- 其余按原阶段 3（RED、实施、验证、Kill、报告 `2026-12-10-t-read-2regs.md`）。
+  批准门不变：开始前须用户另行批准（Encoder.c 属 AGENTS.md §1 范围外）。
+
+### 0.3 新阶段 3／4：SI 换算与角速度验证（暂缓）
+
+- SI 单位换算（原阶段 1）：暂缓，不实施、不跑实验；RED 测试不写。
+- 角速度寄存器验证（原阶段 2）：暂缓；只记为 log-only 候选——
+  若将来仪表化固件要顺带记角速度寄存器，只作日志字段候选，接入控制另立 spec、另批。
+
 ## 阶段 0：基线冻结（本任务，已完成）
 
 - **输入**：HEAD `0c54a5c`，`git status` 干净（2026-12-10 14:27 HKT 确认），

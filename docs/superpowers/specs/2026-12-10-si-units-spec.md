@@ -11,6 +11,111 @@
   TF 每轮 rotate 备份、不拉 TF（全量拉取前先问用户）。Preliminary 不作验收 PASS；
   冻结 oracle 零改动。
 
+## 0. 2026-12-10 修订：顺序重排——轮询诊断第一（Refs #4）
+
+本次修订取代原 §1.3 的实施顺序（原顺序：SI 换算 → 角速度验证 → T 读 2 寄存器 →
+轮询诊断）。新顺序：
+
+| 新顺序 | 内容 | 状态 |
+|---|---|---|
+| (1) 轮询诊断（§0.1–§0.4） | Step 0 离线重算 → Step 1 µs 时间戳仪表化 → Step 2 A/B/A 轮询顺序反转 | **本任务实施中** |
+| (2) T 读 2 寄存器＋帧校验补字节数（原 §4） | 须先有 Step 1/2 的带时间戳基线；实验期间不改 | 暂缓，待 (1) 完成 |
+| (3) SI 单位换算（原 §2） | 控制层改用 mm／度 | **暂缓** |
+| (4) 角速度寄存器验证（原 §3） | 只记 log-only 候选，不立验证实验 | **暂缓** |
+
+原 §2–§4 正文保留作参考，不删除；与本节冲突处以本节为准。
+
+### 0.1 Perplexity 线索与可信度（引用，非定论）
+
+- 线程：https://www.perplexity.ai/session/5493fff8-881a-4ef3-b894-7ffb4518cb1a
+- 假说：轴间固定偏移 V −416／H −68／T +484 ms 可能为轮询顺序假象——
+  轮询顺序 V→H→T，步长约 348 ms；每轴约 250 ms 更新，三轴扫轮约 750 ms。
+  即先轮询的轴先被看到／先被切断，后轮询的轴系统性晚到，V–T 差约一扫轮。
+- **可信度明示**：第 1 轮后出现配额横幅，第 2／3 轮模型无法核实；
+  本任务未独立读到该线程原文（会话页需登录，文本抓取无可提取内容），
+  上述数字以任务转述为准。结论须以 Step 2 实测验证，不作定论引用。
+- 本修订只采纳该假说作为待验证的实验假说，不采纳其余未转述的结论。
+
+### 0.2 Step 0 离线重算（已完成，约 1 h）
+
+脚本 `tools/poll_order_step0_recalc.py`，输出
+`docs/superpowers/measurements/2026-12-10-poll-order-step0.json`。
+输入：已有 trim 腿（复核 run-log.json）与离线正式组 JSON，不跑新腿、不拉 TF。
+
+| 组 | n | 逐轴均值 V／H／T (ms) | 扣偏移后残差 std | V–T 差均值 |
+|---|---|---|---|---|
+| trim 腿（计入 n=3） | 3 | −192／+418／−226 | **46.6 ms** | −33 ms |
+| trim 腿（含中断补充腿 n=4） | 4 | −186／+423／−236 | **42.1 ms** | −50 ms |
+| trim 腿（含 gap202 腿 n=5，敏感性） | 5 | −222／+445／−222 | 65.1 ms | 0 ms |
+| 正式复核腿 | 3 | −535／+370／+165 | **1.9 ms** | **+701 ms** |
+| 离线正式组（142 ms 来源） | 5 | −416／−68／+484 | **142.4 ms** | **+900 ms** |
+
+结论：**扣逐轴偏移后 Chi50 残差 std 不近 142 ms**——trim 腿仅 42–47 ms，
+正式复核腿仅 1.9 ms。142 ms 是跨会话 pooled 值（5 腿跨 2 会话／日期），
+会内腿间散布远小于它。偏移是会话级系统性的，不是逐腿随机噪声；
+Step 0 本身不能区分测量假象与真实机器特性，须由 Step 2 反转实验裁决。
+Step 2 的正向基线取 trim 腿 T−V ≈ −50 ms（n=4）；假象分量 A 取正式复核腿
+T−V = +701 ms（同会话、残差 std 仅 1.9 ms，最紧）；离线 A = +900 ms 作敏感性。
+
+### 0.3 Step 1 仪表化（TEMP 诊断，测后可 revert）
+
+- µs 硬件时间戳：DWT CYCCNT（72 MHz，约 13.9 ns／tick，32-bit 约 59.6 s 回绕，
+  区间运算用无符号差分）；使能 DEMCR TRCENA＋CYCCNTENA。HAL_GetTick 仍作 ms tick 序号。
+- 每响应一条 POLL 行（UART1，relay＋TF 同录）：
+  `POLL,seq,ord,ax,req_us,resp_us,lat_us,age_us,raw,tick`——
+  seq 全局轮询序号；ord 0 正向 V→H→T／1 反向 T→H→V；
+  ax 轴 1/2/3；req_us 请求发出 µs；resp_us 响应解析完成 µs；
+  lat_us = resp−req；age_us = 本轴上次响应至今间隔；
+  raw 原始 count（T 为反向／零位前的值，与现行语义一致）；
+  tick 响应时 HAL_GetTick() ms。切换顺序时另打 `POLLORD ord=%d` 行。
+- 轮询顺序反转：`pollrev:1/0` UART 命令（Debug_Serial.c，沿用 encdiag TEMP 模式）；
+  反向时 Last_Addr 递减（3→2→1→3），正向递增不变；默认正向。
+- **不改**：T 仍读 1 个寄存器（命令字节不变）；Modbus 帧校验不变；
+  BM 行格式不变；控制决策（duty／cut／done／lead／trim）不读时间戳，
+  不因仪表化改变时序；`Actuator_Control.c` 不动。
+- 每腿电压：BMS Data 行（约 60 s 轮询，relay 捕获）逐腿记录，不进 POLL 行
+  （BMS_Read_Voltage 只给整伏，精度不足；驱动侧以 %.2fV 行为准）。
+- 逐轴到达时间：主机 panel_score.py settles（BM 口径）为主；离线再以 POLL 行
+  合并算 settle 时刻各轴样本龄（settle BM tick − 最近一次该轴 resp_us）。
+- 范围说明：仪表化改 `Core/Src/Encoder.c`／`Core/Inc/Encoder.h`／
+  `Core/Src/Debug_Serial.c`，属 AGENTS.md §1 范围外文件，本次任务明确授权
+  作 TEMP 诊断改动；代码以 `TEMP diag 2026-12-10` 标注，还原方式为 revert
+  本 commit 并重烧基线固件。TDD：先写 RED 测试（`tools/test_poll_diag_policy.py`：
+  源码断言＋POLL/BM 合并分析器的 fixture 测试），实施前须失败。
+- 打印负载：POLL 行约 55 字符／响应，约 12 响应／s，约 660 B/s，
+  占 UART1 115200 约 6%；`__io_putchar` 为逐字节阻塞发送，
+  单行约 4.8 ms 阻塞（与 BM 行同量级），实验报告须复核有无新增停顿／BM 缺口。
+
+### 0.4 Step 2 A/B/A 轮询顺序反转（预注册判据，实验前冻结）
+
+- 固件：Step 1 仪表化固件（单固件，运行中 `pollrev:` 切换顺序，不重烧）。
+  对照基线：板上 trim 固件 c65b1046 的正向 trim 腿（Step 0，T−V ≈ −50 ms）。
+- 矩阵：Chi50 上行，A1 正向 V→H→T 5 腿 → B 反向 T→H→V 5 腿 → A2 正向 V→H→T 5 腿，
+  共 15 腿；relay 全查，TF 每轮 rotate 备份、不拉 TF；每腿记 BMS 电压，
+  目标电压 51.6–52.5V（充电态，复核会话 51.62–52.48V 的延续；实际值逐腿记录，
+  出范围不重跑、只标注）。
+- 预测值（冻结）：假象分量 A = +701 ms（正式复核腿 T−V，§0.2）。
+  若偏移纯为轮询假象，反转后 T−V 应由 +A 变 −A（trim 贡献不变），
+  故预测变化量 Δ_pred = −2A ≈ **−1400 ms**。敏感性：离线 A = +900 ms 时
+  Δ_pred ≈ −1800 ms，pass 门相应为 900 ms（报告中并列，不改主判据）。
+- 判据（V–T 偏移差变化 Δ = mean(T−V)_B − mean(T−V)_A，A 取 A1＋A2 合并均值）：
+  - **Pass**：|Δ| ≥ 700 ms（= 50% × 1400，且 ≥300 ms）**且**
+    两 A 块均值一致 |mean(T−V)_A1 − mean(T−V)_A2| ≤ 100 ms。
+    → 偏移主要为轮询测量假象（trim 的物理意义须重审）。
+  - **Fail**：|Δ| < 100 ms → 偏移与轮询顺序无关，为真实机器特性（或他因）。
+  - **Partial**：100 ms ≤ |Δ| < 300 ms → 部分假象，须 Step 1 时间戳辅助判断。
+  - **中间区（300–700 ms，未达 pass）**：记 partial-high，不判 pass；
+    以 Step 1 的每轴轮询间隔／扫轮周期／settle 样本龄实测值辅助裁决，
+    不自行升格为 pass。
+  - A1/A2 不一致 >100 ms：判 INCONCLUSIVE（会话漂移未控），不据此下结论。
+- 通用护栏（任一成立即停步汇报，不继续 B/A2）：安全事件（超调／限位／
+  STOP 后输出不消／段 >40 s／日志中断／过冲 >300 counts）；任一腿落点出容差；
+  V 平滑门恶化（新固件出现基线同场没有的停顿，或整轨 CV／jerk 超门）；
+  捕获内 BM 缺口 >200 ms 或缺 BM 超 1% 或缺 SCORE 行即重跑该腿（AGENTS.md §10）。
+- 输出：中文报告 `docs/superpowers/measurements/2026-12-10-poll-order-reversal.md`
+  （逐轮数字、逐轴到达偏差、判据结论）；commit＋push，远端下载 diff 核对，
+  issue #4 留言。带载／L4／final test 不跑。
+
 ## 1. 背景与问题陈述
 
 ### 1.1 现在全仓是 counts，增益没有物理意义

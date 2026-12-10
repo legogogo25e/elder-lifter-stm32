@@ -1,0 +1,189 @@
+{
+ "groups": {
+  "trim_n3": {
+   "n_legs": 3,
+   "mean_dev_ms": {
+    "V": -192.3,
+    "H": 417.7,
+    "T": -225.7
+   },
+   "residual_std_ms": 46.6,
+   "residuals_ms": [
+    -46.7,
+    -41.7,
+    87.7,
+    23.3,
+    22.3,
+    -44.3,
+    23.3,
+    19.3,
+    -43.3
+   ],
+   "vt_diff_ms_per_leg": [
+    101,
+    -101,
+    -100
+   ],
+   "vt_diff_mean_ms": -33.3,
+   "spread_ms_per_leg": [
+    615,
+    710,
+    706
+   ],
+   "spread_mean_ms": 677.0
+  },
+  "trim_n4_incl_aborted": {
+   "n_legs": 4,
+   "mean_dev_ms": {
+    "V": -186.2,
+    "H": 422.5,
+    "T": -236.2
+   },
+   "residual_std_ms": 42.1,
+   "residuals_ms": [
+    -52.8,
+    -46.5,
+    98.2,
+    17.2,
+    17.5,
+    -33.8,
+    17.2,
+    14.5,
+    -32.8,
+    18.2,
+    14.5,
+    -31.8
+   ],
+   "vt_diff_ms_per_leg": [
+    101,
+    -101,
+    -100,
+    -100
+   ],
+   "vt_diff_mean_ms": -50.0,
+   "spread_ms_per_leg": [
+    615,
+    705,
+    710,
+    706
+   ],
+   "spread_mean_ms": 684.0
+  },
+  "trim_n5_incl_gap202": {
+   "n_legs": 5,
+   "mean_dev_ms": {
+    "V": -222.4,
+    "H": 444.8,
+    "T": -222.4
+   },
+   "residual_std_ms": 65.1,
+   "residuals_ms": [
+    -16.6,
+    -68.8,
+    84.4,
+    53.4,
+    -4.8,
+    -47.6,
+    53.4,
+    -7.8,
+    -46.6,
+    54.4,
+    -7.8,
+    -45.6,
+    -144.6,
+    89.2,
+    55.4
+   ],
+   "vt_diff_ms_per_leg": [
+    101,
+    -101,
+    -100,
+    -100,
+    200
+   ],
+   "vt_diff_mean_ms": 0.0,
+   "spread_ms_per_leg": null
+  },
+  "formal_recheck_n3": {
+   "n_legs": 3,
+   "mean_dev_ms": {
+    "V": -535.3,
+    "H": 370.3,
+    "T": 165.3
+   },
+   "residual_std_ms": 1.9,
+   "residuals_ms": [
+    -1.7,
+    2.7,
+    -1.3,
+    1.3,
+    -3.3,
+    1.7,
+    0.3,
+    0.7,
+    -0.3
+   ],
+   "vt_diff_ms_per_leg": [
+    701,
+    701,
+    700
+   ],
+   "vt_diff_mean_ms": 700.7,
+   "spread_ms_per_leg": [
+    910,
+    901,
+    906
+   ],
+   "spread_mean_ms": 905.7
+  },
+  "formal_offline_n5": {
+   "n_legs": 5,
+   "mean_dev_ms": {
+    "V": -415.7,
+    "H": -68.3,
+    "T": 484.1
+   },
+   "residual_std_ms": 142.4,
+   "residuals_ms": [
+    -120.9,
+    40.7,
+    80.3,
+    -87.6,
+    -126.0,
+    213.6,
+    78.1,
+    39.7,
+    -117.7,
+    151.7,
+    -195.7,
+    43.9,
+    -21.3,
+    241.3,
+    -220.1
+   ],
+   "vt_diff_ms_per_leg": [
+    1101.0,
+    1201.0,
+    704.0,
+    792.0,
+    701.0
+   ],
+   "vt_diff_mean_ms": 899.8,
+   "spread_ms_per_leg": [
+    1101,
+    1201,
+    704,
+    792,
+    701
+   ],
+   "spread_mean_ms": 899.8
+  }
+ },
+ "notes": {
+  "q": "trim legs, per-axis offsets deducted: residual std vs 142 ms?",
+  "answer": "No: trim n=3 residual std 46.6 ms, n=4 (incl aborted) 42.1 ms - about 3x smaller than the offline 142.4 ms. The 142 ms was a cross-session pooled value (5 legs over 2 sessions/days); within one session the legs are far more self-consistent (formal recheck n=3 residual std 1.9 ms). Offsets are session-level systematic, not per-leg noise; Step 0 alone cannot tell measurement artifact from real machine offset - that is what the Step 2 A/B/A reversal discriminates.",
+  "vt_forward_baseline_trim_ms": -50.0,
+  "vt_forward_formal_recheck_ms": 700.7,
+  "vt_forward_formal_offline_ms": 899.8
+ }
+}
