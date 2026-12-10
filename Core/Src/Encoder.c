@@ -25,6 +25,27 @@ uint16_t Encoder_Pause_Timer;
  * handler remains as timeout fallback (30 ms deadline). */
 static uint8_t Encoder_Poll_Pending;
 static uint32_t Encoder_Poll_Deadline;
+/* TEMP diag 2026-12-10 (poll-order diagnostic, Refs #4): us hardware
+ * timestamp (DWT CYCCNT, 72 MHz) + per-response POLL line + runtime
+ * poll-order reversal. Restore by reverting this commit; formal
+ * firmware is 20bcb4ac. Control path untouched: timestamps are
+ * log-only, T still reads 1 register, BM format unchanged, and the
+ * POLL print happens AFTER chaining the next request so the ~5 ms
+ * blocking printf does not delay the poll chain. */
+static uint8_t Encoder_Poll_Reverse; /* 0=V->H->T, 1=T->H->V */
+static uint32_t Encoder_Poll_Seq;
+static uint32_t Encoder_Poll_ReqUs[3];
+static uint32_t Encoder_Poll_PrevRespUs[3];
+static uint8_t Encoder_Poll_HasPrev[3];
+static uint32_t Encoder_Poll_NowUs(void)
+{
+	return DWT->CYCCNT / 72; /* 72 MHz SYSCLK; wraps ~59.6 s, unsigned diffs */
+}
+void Encoder_Set_Poll_Reverse(uint8_t reverse)
+{
+	Encoder_Poll_Reverse = (reverse != 0) ? 1 : 0;
+	printf("POLLORD ord=%d\n", (int)Encoder_Poll_Reverse);
+}
 // Subroutine -----------------------------------------------------
 uint8_t Encoder_Serial_CheckPacket(uint8_t *rx_data, uint8_t len, uint8_t addr);
 
@@ -36,6 +57,10 @@ void Encoder_Init(void)
 	printf("Encoder_Serial_Init\n");
 	encoder.Last_Addr = 0;
 	Encoder_Pause_Timer=0;
+	/* TEMP diag 2026-12-10: enable DWT CYCCNT us timestamp */
+	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+	DWT->CYCCNT = 0;
+	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
 }
 
@@ -87,11 +112,20 @@ void Encoder_GetValue(void)
 	{
 		Encoder_Poll_Pending = 1;
 		Encoder_Poll_Deadline = HAL_GetTick() + 30;
-		if(++encoder.Last_Addr > MAX_ENCODER)
+		if(Encoder_Poll_Reverse) /* TEMP diag 2026-12-10 */
+		{
+			if(encoder.Last_Addr <= 1)
+				encoder.Last_Addr = MAX_ENCODER;
+			else
+				encoder.Last_Addr--;
+		}
+		else if(++encoder.Last_Addr > MAX_ENCODER)
 			encoder.Last_Addr = 1;
 	//	HAL_UART_Transmit_IT(&Encoder_RS485_Tx, Encoder_GetValue_CMD[encoder.Last_Addr-1], 8);
 		while (__HAL_UART_GET_FLAG (&Encoder_RS485_Tx, UART_FLAG_TXE) == RESET){}
 		while (__HAL_UART_GET_FLAG(&Encoder_RS485_Tx, UART_FLAG_TC) == RESET){}
+		Encoder_Poll_Seq++; /* TEMP diag 2026-12-10 */
+		Encoder_Poll_ReqUs[encoder.Last_Addr-1] = Encoder_Poll_NowUs();
 		HAL_UART_Transmit_DMA(&Encoder_RS485_Tx, Encoder_GetValue_CMD[encoder.Last_Addr-1], 8);
 	}
 }
@@ -105,6 +139,7 @@ void Encoder_GetValue(void)
 uint16_t Encoder_Serial_Handler(uint8_t* rx_data, uint16_t len)
 {
 uint32_t value=0;
+uint32_t raw_value=0; /* TEMP diag 2026-12-10 */
 uint8_t i;
 
 	len = Encoder_Serial_CheckPacket(rx_data, len, encoder.Last_Addr);
@@ -115,6 +150,7 @@ uint8_t i;
 			value = value << 8;
 			value|= rx_data[i+3];
 		}
+		raw_value = value; /* TEMP diag 2026-12-10: raw before invert/zero */
 		if(Encoder_Serial_debug!=0)
 			printf("Received encoder%d value= %d\n", encoder.Last_Addr, (uint16_t)value);
 #ifdef INVERT_TILT_ENCODER
@@ -130,8 +166,19 @@ uint8_t i;
 
 		encoder.Value[encoder.Last_Addr-1]=value;
 
-		Encoder_Poll_Pending = 0;
-		Encoder_GetValue(); /* chain next request immediately */
+		{ /* TEMP diag 2026-12-10: POLL line, printed AFTER chaining */
+			uint32_t resp_us = Encoder_Poll_NowUs();
+			uint32_t seq = Encoder_Poll_Seq;
+			uint8_t ax = encoder.Last_Addr;
+			uint32_t req_us = Encoder_Poll_ReqUs[ax-1];
+			uint32_t lat_us = resp_us - req_us;
+			uint32_t age_us = Encoder_Poll_HasPrev[ax-1] ? (resp_us - Encoder_Poll_PrevRespUs[ax-1]) : 0;
+			Encoder_Poll_PrevRespUs[ax-1] = resp_us;
+			Encoder_Poll_HasPrev[ax-1] = 1;
+			Encoder_Poll_Pending = 0;
+			Encoder_GetValue(); /* chain next request immediately */
+			printf("POLL,%lu,%d,%d,%lu,%lu,%lu,%lu,%lu,%lu\n", (unsigned long)seq, (int)Encoder_Poll_Reverse, (int)ax, (unsigned long)req_us, (unsigned long)resp_us, (unsigned long)lat_us, (unsigned long)age_us, (unsigned long)raw_value, (unsigned long)HAL_GetTick());
+		}
 		return len;
 	}
 	return 0;

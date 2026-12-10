@@ -111,6 +111,12 @@ float temp_float;
 
 	if(Debug_Enable!=0)
 	{
+		if(Extract_Keyword("pollrev:",&temp_float, rx_data)) /* TEMP diag 2026-12-10 */
+		{
+			Encoder_Set_Poll_Reverse((uint8_t)temp_float);
+			return len;
+		}
+
 		if(Extract_Keyword("encoder:",&temp_float, rx_data))
 		{
 			printf("get encoder \n");

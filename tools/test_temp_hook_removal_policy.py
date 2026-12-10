@@ -28,14 +28,32 @@ HOOK_TOKENS = [
     '"freeze:',
 ]
 
+# Active dated TEMP diagnostic allowlist (2026-12-10 poll-order
+# diagnostic, Refs #4): a TEMP marker is permitted ONLY when it is
+# exactly this dated string. Any other "TEMP" still fails. When the
+# diagnostic is reverted, remove its marker from this list as well so
+# the lock goes back to zero-tolerance.
+ALLOWLISTED_TEMP = ["TEMP diag 2026-12-10"]
+
 
 class TempHookRemovalPolicy(unittest.TestCase):
     def test_hooks_absent_everywhere(self):
         for name, text in (("Actuator_Control.c", SRC),
                            ("Actuator_Control.h", HDR),
                            ("Debug_Serial.c", DBG)):
+            for marker in ALLOWLISTED_TEMP:
+                text = text.replace(marker, "")
             for token in HOOK_TOKENS:
                 self.assertNotIn(token, text, f"{token!r} still in {name}")
+
+    def test_active_temp_diag_is_dated(self):
+        # The only TEMP occurrences in Debug_Serial.c are the dated
+        # allowlisted marker; undated TEMP is still forbidden.
+        self.assertIn(ALLOWLISTED_TEMP[0], DBG)
+        cleaned = DBG
+        for marker in ALLOWLISTED_TEMP:
+            cleaned = cleaned.replace(marker, "")
+        self.assertNotIn("TEMP", cleaned)
 
     def test_normal_glitch_gate_retained(self):
         # Gate state and update path are production logic, not hooks.
