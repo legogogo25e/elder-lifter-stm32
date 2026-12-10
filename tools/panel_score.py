@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Whole-trajectory repeat scoring (frozen oracle 2026-12-04) + SCORE cross-check.
+"""Whole-trajectory repeat scoring (frozen oracle 2026-12-04, V start-delay
+gate 500 ms since 2026-12-10) + SCORE cross-check.
 
 Merges the former acceptance-rerun score.py (settle landing, advance errors,
 validity) with tools/analyze_bm.py smoothness, and cross-checks on-device
@@ -14,6 +15,28 @@ import json, re, subprocess, sys, os
 TOL = [100, 30, 20]
 LO = [0, 0, 75]
 HI = [14733, 6023, 369]
+
+# Frozen oracle, AGENTS.md section 3 (gate changed 300 -> 500 ms on
+# 2026-12-10, user-approved, Refs #4): V start delay <=500 ms per leg.
+# Measurand UNCHANGED: position-change delay -- despiked V first moves
+# >=3 counts from the segment start (BM 100 ms tick quantum). The 300 ms
+# gate was set on OUTPUT delay (calibration firmware's "0"), while the
+# same firmware's position-change delay was 397/497 ms; 500 ms is the
+# smallest round value (5 BM ticks) containing 497 ms and still fails
+# the >=584 ms tail. See
+# docs/superpowers/measurements/2026-12-10-v-delay-gate-reevaluation.md.
+V_START_DELAY_GATE_MS = 500
+
+
+def v_start_delay_pass(delay_ms):
+    """Per-leg verdict under the frozen gate: True if delay_ms <= gate,
+    False if over, None if no measurement (segment not traveled / no
+    first move observed). A 0 ms reading is a glitch artifact, not
+    evidence; it is reported as measured and left to the analysis
+    rules, not special-cased here."""
+    if delay_ms is None:
+        return None
+    return delay_ms <= V_START_DELAY_GATE_MS
 BM_RE = re.compile(r"BM,(\d+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)")
 SET_RE = re.compile(r"set target ver:(-?\d+), hor:(-?\d+), tilt:(-?\d+)")
 FIN_RE = re.compile(r"FinishMotion Encoder Data: ver:(-?\d+), hor:(-?\d+), tilt:(-?\d+)")
@@ -257,7 +280,8 @@ def main():
     as_json = "--json" in sys.argv
     rows, events, scores, bad, build = load(path)
     out = {"run": name, "bm_rows": len(rows), "bad_json_lines": bad,
-           "build_line": build, "score_lines": len(scores)}
+           "build_line": build, "score_lines": len(scores),
+           "v_start_delay_gate_ms": V_START_DELAY_GATE_MS}
     mono = all(rows[i]["tick"] >= rows[i-1]["tick"] for i in range(1, len(rows)))
     out["tick_monotonic"] = mono
 
@@ -436,6 +460,11 @@ def main():
             rep["fin_err_eff"] = [s["fin"]["pos"][a] - s["eff"][a] for a in range(3)]
             rep["coast_after_fin"] = [(settles[a]["settle_pos"] - s["fin"]["pos"][a]) if settles[a]["settle_pos"] is not None else None for a in range(3)]
         if planned[0] >= TOL[0]:
+            # Position-change delay (frozen measurand, AGENTS.md section 3):
+            # despiked V first moves >=3 counts from the segment start.
+            # NOT output delay (first non-zero OUT); the two differ by
+            # ~400-500 ms on the calibration firmware (see
+            # V_START_DELAY_GATE_MS comment above).
             vdelay = None
             v_clean = despiked(rows, i0, i1, 0)
             for i in range(i0, i1 + 1):
@@ -443,6 +472,7 @@ def main():
                     vdelay = rows[i]["tick"] - rows[i0]["tick"]
                     break
             rep["v_start_delay_ms"] = vdelay
+            rep["v_start_delay_pass"] = v_start_delay_pass(vdelay)
         if s["fin"]:
             nz = 0; rev = [0, 0, 0]
             direction = [1 if s["eff"][a] >= start_pos[a] else -1 for a in range(3)]
@@ -664,6 +694,7 @@ def main():
     print(f"# panel_score {name}: valid={out['valid']} BM={out['bm_rows']} SCORE={out['score_lines']} mismatch={len(mismatches)}")
     vs = out["v_smoothness"]
     print(f"V whole: CV={vs['cv_normalized']} jerk={vs['jerk_rms']} pauses={vs['pause_count']} ({vs['pause_total_ms']}ms, longest {vs['pause_longest_ms']}ms)")
+    print(f"V start-delay gate: <={V_START_DELAY_GATE_MS} ms/leg (position-change delay)")
     print("| seg | eff target | settle err V/H/T | spread | v_delay |")
     print("|---|---|---|---|---|")
     for rep in seg_reports:
