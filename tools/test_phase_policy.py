@@ -56,9 +56,9 @@ static float b1_h_cruise(float pct){ if(pct<=30) return 550; if(pct>=100) return
 __BLOCK__
 static void show(const char*name,const float start[3],const float wp[][3],int n,float pct){
   PhPlan p; uint8_t ok=ph_plan_compute(start,wp,n,pct,&p);
-  printf("%s ok=%d degen=%d t_raw=%.0f extend=%.0f t_phase=%.0f leadH=%.0f leadT=%.0f vV=%.0f vH=%.0f vT=%.1f axisH=%.0f\n",
-    name,ok,p.degenerate,p.t_raw_ms,p.extend_ms,p.t_phase_ms,p.lead_ms[1],p.lead_ms[2],
-    p.speed[0],p.speed[1],p.speed[2],p.axis_ms[1]);
+  printf("%s ok=%d degen=%d t_raw=%.0f extend=%.0f t_phase=%.0f leadV=%.0f leadH=%.0f leadT=%.0f vV=%.0f vH=%.0f vT=%.1f axisV=%.0f axisH=%.0f axisT=%.0f\n",
+    name,ok,p.degenerate,p.t_raw_ms,p.extend_ms,p.t_phase_ms,p.lead_ms[0],p.lead_ms[1],p.lead_ms[2],
+    p.speed[0],p.speed[1],p.speed[2],p.axis_ms[0],p.axis_ms[1],p.axis_ms[2]);
   if(name[0]=='p'&&name[5]=='U'&&pct==50){
     printf("panelUp tauHwp2=%.0f tauVwp2=%.0f refH_at_tau=%.0f\n",
       ph_anchor_tau_ms(start,wp,n,1,0,&p), ph_anchor_tau_ms(start,wp,n,0,0,&p),
@@ -133,11 +133,14 @@ class PhasePolicyTest(unittest.TestCase):
         self.near("panelDn50", "leadH", 3494, 80)
         self.near("chiUp50", "t_raw", 5079, 30)
         # Chi up H terminal leg 0: no cap delay, H is delayed
-        # (negative lead), phase not extended. Start/stop comp
-        # (2026-12-09) adds ~+202 ms: -1216 -> ~-1005.
-        self.near("chiUp50", "leadH", -1005, 100)
+        # (negative lead), phase not extended. Axis-offset trim
+        # (2026-12-10, supersedes the v3 start/stop comp):
+        # no-comp solve ~-1216, minus trim 68 -> ~-1284.
+        self.near("chiUp50", "leadH", -1284, 100)
         self.near("chiUp50", "t_phase", 5079, 60)
-        self.near("chiUp50", "vV", 772, 20)
+        # Axis-offset trim lengthens the V reference by 416 ms:
+        # vV 772 -> ~714 (constant-speed slowdown, spec section 4.2).
+        self.near("chiUp50", "vV", 714, 25)
         self.near("chiDn50", "leadH", 3455, 80)  # terminal leg 4568
 
     def test_degenerate_d4(self):

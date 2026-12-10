@@ -826,30 +826,6 @@ static float cc_h_cap(float dir,float rem_along,float *zone){
 #ifndef CC_PH_T_LEG_FLOOR
 #define CC_PH_T_LEG_FLOOR 60.0f
 #endif
-/* T breakaway escalation (2026-12-09 start/stop comp batch):
-   T start delay is bimodal -- leg floor 60 (phase) / seg duty
-   ~68 often only creeps 1-3 counts until the 1 s stall window
-   boosts duty, so observable start lands at 1.9-2.5 s and a
-   lead shift cannot help a duty-saturated axis (Chi50 comp
-   run TF1738: leadT -724->+328, T still stuck at duty 60 to
-   2.5 s, spread 995). Escalate the duty floor at leg/segment
-   start while displacement <20 counts (creep of 3-5 counts
-   at duty 80 re-stuck at floor 60, TF1740) and rem>90 (outside the
-   terminal cap zone): 80 at 400 ms, 95 at 800 ms. Fast
-   breakers exit on displacement and never see the steps;
-   ahead-wait (duty=0) is not overridden. */
-#ifndef CC_T_BREAK1_MS
-#define CC_T_BREAK1_MS 400
-#endif
-#ifndef CC_T_BREAK1_DUTY
-#define CC_T_BREAK1_DUTY 80.0f
-#endif
-#ifndef CC_T_BREAK2_MS
-#define CC_T_BREAK2_MS 800
-#endif
-#ifndef CC_T_BREAK2_DUTY
-#define CC_T_BREAK2_DUTY 95.0f
-#endif
 /* Generic lead coefficients (2026-12-09 Chi spread batch,
    tools/replay_lead.py): lead_i = off_i - off_V where off_i is
    the predicted settle offset vs reference completion, a
@@ -936,45 +912,6 @@ static float ph_approach_offset_ms(int axis, int dir, float path,
   }
   return err/v_ref*1000.0f+(dur-ze/v_ref)*1000.0f+konst+cpath*path;
 }
-/* ---- Start/stop compensation (2026-12-09, user-approved 15:32;
-   RED tools/test_start_stop_policy.py): measured per-axis/
-   direction/tier start delay (output nonzero -> encoder move
-   >2 counts, report e5d2bdc) and coast time-equivalent
-   (coast counts / cruise speed, report 807d487), ms, tiers
-   30/50/100. The fitted offset model above already absorbs the
-   average start/stop delay where the axis has catch-up slack
-   (panel/Chi-down needed-lead error ~0 in L4), so the tables
-   are fed back ONLY as a residual correction where the model
-   degenerates: zero terminal leg (zone_eff=0, no cap-approach
-   term) AND saturated reference speed (>=65% of soft cap, no
-   slack to absorb the delay). L4 evidence: Chi up T settle
-   offset underpredicted by ~700-900 ms at 50/100% (T duty
-   saturated, start delay propagates 1:1), H by 0-500 ms.
-   comp = (start_i-start_V)+(coast_i-coast_V), clamped
-   [0,800] (cap absorbs the lead->vT->offset feedback gain
-   ~1.36 at Chi-up-50 geometry and bimodal median spread): compensation only advances H/T, never delays an
-   axis and never touches V (V smooth first, a4 floor remains
-   the V start mechanism; V delay is encoder-plateau bound).
-   T start delay is bimodal (stall-boost wait, seg duty differs
-   from phase): its median enters only this gated branch, not
-   a general phase shift; bimodal variance remains and is
-   reported, not hidden. */
-static float ph_start_stop_comp_ms(int axis, int dir, int v_dir,
-                                   float pct){
-  /* [axis][dir>0][tier] */
-  static const float start_ms[3][2][3]={
-    {{301,393,301},{346,350,300}},   /* V- / V+ */
-    {{201,266,250},{248,200,200}},   /* H- / H+ */
-    {{2152,2200,2105},{651,1302,801}}}; /* T- / T+ */
-  static const float coast_ms[3][2][3]={
-    {{165,187,276},{51,69,114}},
-    {{424,355,175},{298,456,224}},
-    {{220,233,210},{265,210,275}}};
-  int tier=(pct<=30.5f)?0:((pct>=99.5f)?2:1);
-  float comp=(start_ms[axis][dir>0][tier]-start_ms[0][v_dir>0][tier])
-            +(coast_ms[axis][dir>0][tier]-coast_ms[0][v_dir>0][tier]);
-  return b1_clamp(comp,0.0f,800.0f);
-}
 /* Compute a phase plan. start = gated position, wp[0..n-1] =
    anchors W1..Wn (clamped inside). Returns 1 if the phase path
    applies, 0 if degenerate (fall back to sub-segments). */
@@ -1053,23 +990,50 @@ static uint8_t ph_plan_compute(const float start[3], const float wp[][3],
       if(v>vhi)v=vhi;
       off[i]=ph_approach_offset_ms(i,term_dir[i],out->path[i],
                                    legdist[i],v,pct);
-      if(i>0){
-        static const float tol[3]={100.0f,30.0f,20.0f};
-        float soft_cap=(i==1)?b1_h_cruise(pct):50.0f;
-        if(legdist[i]<=tol[i] && v>=0.65f*soft_cap)
-          off[i]+=ph_start_stop_comp_ms(i,term_dir[i],term_dir[0],pct);
-      }
     }
     float new1=b1_clamp(off[1]-off[0],-2000.0f,5200.0f);
     float new2=b1_clamp(off[2]-off[0],-1700.0f,1700.0f);
     lead[1]+=0.6f*(new1-lead[1]);
     lead[2]+=0.6f*(new2-lead[2]);
   }
-  out->lead_ms[0]=0.0f;
-  out->lead_ms[1]=lead[1];
-  out->lead_ms[2]=lead[2];
-  out->extend_ms=extend;
-  out->t_phase_ms=t_raw+extend;
+  /* ---- Axis-offset alignment (2026-12-10, user-approved; spec
+     2026-12-10-axis-offset-alignment-spec.md; RED
+     tools/test_axis_offset_policy.py): fixed per-axis arrival-offset
+     trim, applied AFTER the iterative lead solve as a pure shift.
+     trim = formal-group Chi50-up mean arrival deviations
+     (offline recalc a077642: V -415.7 / H -68.3 / T +484.1 ms,
+     rounded). Gate: V up AND zero terminal legs on H (<=30) and T
+     (<=20) -- the degenerate geometry the offsets were measured in.
+     A global trim is proven wrong offline (formal panel-up spread
+     399 -> 1090 ms predicted), so the gate is load-bearing.
+     off[] is NOT recomputed after the trim: the lead->speed->offset
+     feedback gain (~1.36 at Chi-up-50) would amplify the trim.
+     extend is recomputed from the effective leads with the unchanged
+     D3 rule so a positive T trim still extends the phase instead of
+     pushing T past its cap. This supersedes the v3 start/stop
+     compensation (commit 204e4c8, removed with its tables). */
+  {
+    static const float trim_ms[3]={-416.0f,-68.0f,484.0f};
+    static const float tol[3]={100.0f,30.0f,20.0f};
+    uint8_t gated=(term_dir[0]>0 && legdist[1]<=tol[1] &&
+                   legdist[2]<=tol[2])?1:0;
+    float eff[3];
+    eff[0]=gated?trim_ms[0]:0.0f;
+    eff[1]=b1_clamp(lead[1]+(gated?trim_ms[1]:0.0f),-2000.0f,5200.0f);
+    eff[2]=b1_clamp(lead[2]+(gated?trim_ms[2]:0.0f),-1700.0f,1700.0f);
+    extend=out->path[2]/50.0f*1000.0f-t_raw;
+    if(extend<0.0f)extend=0.0f;
+    for(int i=1;i<3;i++){
+      float slack=t_raw-need[i]/caps[i]*1000.0f;
+      float e=eff[i]-slack;
+      if(e>extend)extend=e;
+    }
+    out->lead_ms[0]=eff[0];
+    out->lead_ms[1]=eff[1];
+    out->lead_ms[2]=eff[2];
+    out->extend_ms=extend;
+    out->t_phase_ms=t_raw+extend;
+  }
   for(int i=0;i<3;i++){
     out->axis_ms[i]=out->t_phase_ms-out->lead_ms[i];
     if(out->axis_ms[i]<100.0f)out->axis_ms[i]=100.0f;
@@ -1587,9 +1551,9 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   current_state=SYSTEM_MOVING;
   for(int i=0;i<3;i++) a[i]->state=SYSTEM_MOVING;
   sc_open();
-  printf("PHASE plan n=%d t_raw=%.0f extend=%.0f t_phase=%.0f leadH=%.0f leadT=%.0f vV=%.0f vH=%.0f vT=%.1f speed=%.0f\n",
+  printf("PHASE plan n=%d t_raw=%.0f extend=%.0f t_phase=%.0f leadV=%.0f leadH=%.0f leadT=%.0f vV=%.0f vH=%.0f vT=%.1f speed=%.0f\n",
          n, plan.t_raw_ms, plan.extend_ms, plan.t_phase_ms,
-         plan.lead_ms[1], plan.lead_ms[2], plan.speed[0],
+         plan.lead_ms[0], plan.lead_ms[1], plan.lead_ms[2], plan.speed[0],
          plan.speed[1], plan.speed[2], b1_speed_pct);
   printf("set target ver:%d, hor:%d, tilt:%d, speed:%.1f\n",
          (int)a[0]->target_position,(int)a[1]->target_position,
@@ -1757,17 +1721,7 @@ static float b1_axis_duty(int i, float progress){
       }
     }
   }else if(i==1 && ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=cc_h_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
-  else if(i==2){ if(ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0) duty+=b1_t_boost;
-    if(duty>0 && rem_along>90.0f){
-      float leg_pos=ph_active?ph_leg_start_pos[2]:b1_start[2];
-      uint32_t leg_tick=ph_active?ph_leg_start_tick[2]:b1_seg_start;
-      float disp_along=(gl_gated[2]-leg_pos)*dir;
-      uint32_t el=HAL_GetTick()-leg_tick;
-      if(disp_along<20.0f && el>=(uint32_t)CC_T_BREAK1_MS){
-        float floor_duty=(el>=(uint32_t)CC_T_BREAK2_MS)?CC_T_BREAK2_DUTY:CC_T_BREAK1_DUTY;
-        if(duty<floor_duty)duty=floor_duty;
-      }
-    } }
+  else if(i==2){ if(ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0) duty+=b1_t_boost; }
   if(ph_active && i==2){ if(duty<0)duty=0; }
   else { float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; }
   if(duty>95)duty=95;
