@@ -231,19 +231,12 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 				printf(",%lu\n", (unsigned long)Encoder_RxRaw_Dropped);
 			}
 		}
-		/* SWOPT 2026-12-10 M2 advance-on-reject (Refs #4): the expected
-		 * response failed framing. Do not burn the 30 ms deadline on
-		 * this axis; chain the next request immediately -- but only
-		 * when nothing follows the rejected bytes in this snapshot
-		 * (len <= 9, the longest encoder frame): a later frame in the
-		 * same snapshot may still be this request's genuine response,
-		 * and abandoning the axis first would lose it. GetValue's own
-		 * Pending guard stops repeat issue within one snapshot. */
-		if(len <= 9)
-		{
-			Encoder_Poll_Pending = 0;
-			Encoder_GetValue();
-		}
+		/* SWOPT 2026-12-10: M2 advance-on-reject was reverted here
+		 * (first smoke run): chaining a new request on a framing
+		 * rejection doubled the request rate (19 -> 37 req/s V-only)
+		 * while genuine V fell 3.64 -> 2.31/s and garbage per request
+		 * rose 37% -> 57%. The 30 ms deadline + 20 Hz handler advances
+		 * the cycle instead; do not re-add chaining here. */
 		return 0;
 	}
 	len = pkt_len;

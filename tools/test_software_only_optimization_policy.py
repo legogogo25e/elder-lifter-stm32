@@ -9,9 +9,11 @@ RED-first for the software-only route
      whole frame is consumed (return pkt_len) instead of byte-by-byte
      resync. The garbage frame [01 03 04 10 9A 10 36 53 0A]
      (raw 0x109A1036) must be rejected; genuine V/H/T frames accepted.
-  M2 advance-on-reject: a CheckPacket==0 rejection with a plausible
-     first byte (1..3) clears Encoder_Poll_Pending and chains the next
-     request immediately instead of waiting out the 30 ms deadline.
+  M2 advance-on-reject: REVERTED after the first smoke run (see the
+     measurement report). It doubled the request rate while the genuine
+     V rate fell and the per-request garbage rate rose, so the rej
+     branch must NOT chain a new request; the 30 ms deadline + 20 Hz
+     handler advances the cycle instead.
   M3 slew gate: per-axis last-accepted raw + us timestamp; reject when
      age < 2 s and |raw16 - last| > 400 + age_us/400 (== 400 + 2500/s);
      age >= 2 s re-acquires unconditionally; first sample always
@@ -133,11 +135,15 @@ class GateSourceTest(unittest.TestCase):
         self.assertIn("encoder.Raw_Value[encoder.Last_Addr-1]=value;",
                       ENC_C)
 
-    def test_advance_on_reject(self):
-        # M2: the rej branch clears Pending and chains the next request.
-        # The tag is distinctive: the accept path already chains, the
-        # rej branch did not before this change.
-        self.assertIn("SWOPT 2026-12-10 M2", ENC_C)
+    def test_no_advance_on_reject(self):
+        # M2 REVERTED after the first smoke run (2026-12-10):
+        # advance-on-reject doubled the request rate (19 -> 37 req/s
+        # V-only) while the genuine V rate fell 3.64 -> 2.31/s and the
+        # garbage rate rose 37% -> 57% per request -- faster V
+        # re-requests elicit more garbage, net fewer genuine samples.
+        # The rej branch must NOT chain a new request; the 30 ms
+        # deadline + 20 Hz handler advances the cycle instead.
+        self.assertNotIn("SWOPT 2026-12-10 M2", ENC_C)
 
     def test_slew_gate_present(self):
         self.assertIn("SWOPT 2026-12-10 M3", ENC_C)
