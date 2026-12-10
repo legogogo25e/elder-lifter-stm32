@@ -180,8 +180,8 @@ class RxRawAnalyzeTest(unittest.TestCase):
         garb_hex = GARBAGE_SLICE.hex().upper()
         cls.lines = [
             "RXRAW,rej,1,1,9,1,010304109A1036FFFF,0",
-            "RXRAW,rej,3,1,9,2,0103000008C1AABB,1",
-            "RXRAW,rej,1,2,5,3,0203040000,0",
+            "RXRAW,rej,3,1,9,2,0103000008C1AABB,3",
+            "RXRAW,rej,1,2,5,3,0203040000,1",
             f"RXRAW,accbad,1,278532150,1,{garb_hex},0",
             "RXRAW,garbage,1,2,3",
             "POLL,1,0,1,1000000,1000800,800,750000,278532150,1000",
@@ -205,7 +205,9 @@ class RxRawAnalyzeTest(unittest.TestCase):
         st = self.pa.rxraw_stats(recs)
         self.assertEqual(st["rej_by_ax"], {1: 2, 2: 1})
         self.assertEqual(st["bad_by_ax"], {1: 1})
-        self.assertEqual(st["dropped_total"], 1)
+        # `dropped` is cumulative per line: total is the max (3), not
+        # the sum over lines (4).
+        self.assertEqual(st["dropped_total"], 3)
         self.assertEqual(st["patterns"]["010304109A1036FFFF"], 1)
         self.assertEqual(st["patterns"][GARBAGE_SLICE.hex().upper()], 1)
 

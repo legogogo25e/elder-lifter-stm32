@@ -187,15 +187,17 @@ def rxraw_stats(records):
     rej_by_ax = {}
     bad_by_ax = {}
     patterns = {}
-    dropped_total = 0
+    dropped_max = 0
     for r in records:
         if r["kind"] == "rej":
             rej_by_ax[r["ax"]] = rej_by_ax.get(r["ax"], 0) + 1
         else:
             bad_by_ax[r["ax"]] = bad_by_ax.get(r["ax"], 0) + 1
         patterns[r["hex"]] = patterns.get(r["hex"], 0) + 1
-        dropped_total += r["dropped"]
+        # `dropped` is a cumulative counter carried on every line:
+        # the total is its max, not the sum over lines.
+        dropped_max = max(dropped_max, r["dropped"])
     return {"rej_by_ax": rej_by_ax, "bad_by_ax": bad_by_ax,
-            "patterns": patterns, "dropped_total": dropped_total,
+            "patterns": patterns, "dropped_total": dropped_max,
             "n_rej": sum(rej_by_ax.values()),
             "n_bad": sum(bad_by_ax.values())}
