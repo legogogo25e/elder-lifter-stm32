@@ -50,6 +50,7 @@
 
 ## 5. 收尾与未测项
 
-- 板置中性回读：hadv=htrim=ttrim=tgate=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.000、piform 0；静止 0/4584/122、输出 0、无 FAULT/WARN（captures/final-state.log）；最后实测 BMS 48.41 V（tg2-b6，收尾探測窗内无 BMS 行）；TF 当前段 2288；固件 `6c7bbda2…`（tgate 默认 0＝现行行为）；未关机。
+- 板置中性回读：hadv=htrim=ttrim=tgate=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.000、piform 0；静止 0/4584/122、输出 0、无 FAULT/WARN（captures/final-state.log、pre-shutdown.log）；最后实测 BMS 48.41 V（tg2-b6，收尾/关机前探測窗内无 BMS 行）；固件 `6c7bbda2…`（tgate 默认 0＝现行行为）。
+- **关机已执行**（用户 2026-12-11 23:25 HKT 追加安排，取代原「未关机」收尾；AGENTS §11）：TF rotate 备份至段 2289（不拉全量）后，静止 0/4584/122、输出 0 前提下经 debug 串口发 `pwr:`，固件打印 `trigger power switch`／`Lifter power off` 后 BM 停止（captures/shutdown.log），关机后 relay 探測无 BM，与断电预期一致。恢复需用户手动开机；TF 段 2289 尾部关机打印待开机后补核。
 - 未测：TF log 逐段解析（中继主链）；tg2-b4/a5/a6 批 BMS（批内无 BMS 行，逐腿标未测）；Chi50 上行今晚劣化原因；V 终端晚停稳（b3/b5/b6）机制；L4/final test/带载未跑。
 - 待裁决：(1) hadv 剂量回退/重标定（800 判过头，450 基线亦漂移，是否以 H−V 中位归零为目标重扫剂量）；(2) tgate 修订是否保留为默认开（本轮机制成立、无副作用，但伪影消除未单独归因）；(3) Chi50 上行 T 早到（T−V 约 −600 ms）是否另立项；(4) V 晚停稳变异是否诊断。
