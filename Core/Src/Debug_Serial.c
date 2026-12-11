@@ -465,6 +465,19 @@ float temp_float;
 			printf("set h_advance %.0f \n", Actuator_Get_H_Advance());
 			return len;
 		}
+		if((len>=6)&&(strncmp((char*)rx_data,"tgate?",6)==0))
+		{
+			printf("t_done_gate %.0f \n", Actuator_Get_T_Done_Gate());
+			return len;
+		}
+		if(Extract_Keyword("tgate:",&temp_float, rx_data))
+		{
+			/* t_done_gate (spec 2026-12-11 Sec.19): T stall-done only
+			   in terminal leg when 1; default 0, setter clamps 0..1. */
+			Actuator_Set_T_Done_Gate(temp_float);
+			printf("set t_done_gate %.0f \n", Actuator_Get_T_Done_Gate());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);

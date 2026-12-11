@@ -68,6 +68,10 @@ void Actuator_Set_Lead_Trim_T(float value);
    behaviour; setter clamps 0..800. */
 float Actuator_Get_H_Advance(void);
 void Actuator_Set_H_Advance(float value);
+/* t_done_gate (spec 2026-12-11 Sec.19): default 0 = current
+   behaviour; setter clamps 0..1. */
+float Actuator_Get_T_Done_Gate(void);
+void Actuator_Set_T_Done_Gate(float value);
 uint8_t Actuator_Get_State(void);
 void Actuator_Set_Output(uint8_t motor, int8_t output);
 void Actuator_Manual_Output(uint8_t motor, int8_t output);

@@ -1043,6 +1043,25 @@ float Actuator_Get_H_Advance(void){ return cc_h_advance_ms; }
 void Actuator_Set_H_Advance(float v){
   cc_h_advance_ms=b1_clamp(v,0.0f,CC_H_ADVANCE_MAX);
 }
+/* Runtime T done gate (2026-12-11, spec Sec.19, Refs #4): panel-up
+   T creeping through the final-target tolerance band (261+-20)
+   before the terminal leg triggered the 1 s stall window and
+   latched b1_done at Tmax 255-280, never reaching the 375
+   intermediate anchor (6/10 artifact legs, spread 9.5-11.4 s).
+   tgate=1: the T stall/still path may latch done only when
+   terminal-eligible (ph_terminal_eligible, same predicate as
+   terminal cut); otherwise it falls through to REDRIVE and keeps
+   following the reference. Default 0 = current behaviour exactly;
+   setter clamp 0..1 is a typo guard. Runtime: debug `tgate:`
+   (+ `?` read, `pid:1`). */
+static float cc_t_done_gate = 0.0f;
+float Actuator_Get_T_Done_Gate(void){ return cc_t_done_gate; }
+void Actuator_Set_T_Done_Gate(float v){
+  cc_t_done_gate=b1_clamp(v,0.0f,1.0f);
+}
+static uint8_t cc_t_done_allowed(uint8_t terminal_eligible){
+  return (cc_t_done_gate<0.5f || terminal_eligible)?1:0;
+}
 /* Predicted settle offset vs reference completion, ms.
    V/H: P-lag (feedforward vs fitted duty->speed affine
    speed=alpha*(duty-duty0), saturated at the P clamp,
@@ -2052,7 +2071,7 @@ static float b1_axis_duty(int i, float progress){
         b1_t_stall_start=now; b1_t_stall_ref=gl_gated[i];
         if(progress>CC_T_STALL_MIN_PROGRESS) b1_t_boost=0;
         if(progress<=CC_T_STALL_MIN_PROGRESS){
-          if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
+          if(fabsf(rem)<=x->target_tolerance && cc_t_done_allowed(ph_terminal_eligible(i,dir,rem_along))){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
           else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; b1_t_stall_start=0; b1_t_boost+=20.0f; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
           else { b1_terminal_warn(i, "retry-exhausted", rem, "stall"); return 0; }
         }
@@ -2470,5 +2489,5 @@ void Show_PID(void)
 	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.speed_pid.kp, vertical_actuator.speed_pid.ki, vertical_actuator.speed_pid.kd);
 	printf("voltage_scale=%.3f\n", Actuator_Get_Voltage_Scale());
 	printf("Kp_v=%.3f, Ki_v=%.3f\n", Actuator_Get_Kp_V(), Actuator_Get_Ki_V());
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate());
 }
