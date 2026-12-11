@@ -169,14 +169,21 @@ def seg_start(rows, i0, i1, ax):
     vals = sorted(vals)
     return vals[len(vals) // 2]
 
-def settle(rows, i0, i1, ax, anchor=None):
-    # Frozen definition (analyze_bm): first time position stays within
-    # +-2 counts of the segment-final position for >= 500 ms.
+def _settle_vals(rows, i0, i1, ax, anchor):
     # Trailing glitch anchor: see anchor_clean (shared with the
     # device); the device emits before post-emit idle glitches enter
     # its history, so without this the host final is polluted and
     # settle comes back null.
-    vals = anchor_clean(despiked(rows, i0, i1, ax), ax, anchor)
+    return anchor_clean(despiked(rows, i0, i1, ax), ax, anchor)
+
+def settle_first_dwell(rows, i0, i1, ax, anchor=None):
+    # OLD definition (pre-2026-12-11 22:44 HKT): first entry into
+    # final +-2 counts sustained >= 500 ms. Kept for the dual-calibre
+    # historical report and the on-device SCORE cross-check (device
+    # SCORE still emits first-dwell). X-type legs (slow pass-through
+    # of the final band en route to an intermediate anchor) are
+    # captured ~10 s early by this definition; see spec Sec.19.1/20.
+    vals = _settle_vals(rows, i0, i1, ax, anchor)
     final_pos = vals[-1]
     run_start = None
     for k in range(len(vals)):
@@ -187,6 +194,28 @@ def settle(rows, i0, i1, ax, anchor=None):
                 return i0 + run_start, vals[run_start]
         else:
             run_start = None
+    return None, None
+
+def settle(rows, i0, i1, ax, anchor=None):
+    # Frozen definition since 2026-12-11 22:44 HKT (user-approved
+    # oracle change, spec Sec.20, Refs #4): LAST entry into the
+    # segment-final +-2 counts band, sustained >= 500 ms --
+    # equivalently the first entry after the last exit from the
+    # band. A slow pass-through of the band (X-type) no longer
+    # counts as settled. If the final in-band run is < 500 ms at
+    # window end the axis is unsettled (None), even if an earlier
+    # dwell was sustained.
+    vals = _settle_vals(rows, i0, i1, ax, anchor)
+    final_pos = vals[-1]
+    last_out = -1
+    for k in range(len(vals)):
+        if abs(vals[k] - final_pos) > 2:
+            last_out = k
+    run_start = last_out + 1
+    if run_start >= len(vals):
+        return None, None
+    if rows[i1]["tick"] - rows[i0+run_start]["tick"] >= 500:
+        return i0 + run_start, vals[run_start]
     return None, None
 
 def v_seg_smoothness(rows, i0, i1, eff_v, anchor=None):
@@ -455,6 +484,22 @@ def main():
         rep["settle_spread_traveled_ms"] = (max(ts) - min(ts)) if len(ts) >= 2 else None
         ta = [st["settle_tick"] for st in settles if st["settle_tick"] is not None]
         rep["settle_spread_all_ms"] = (max(ta) - min(ta)) if len(ta) == 3 else None
+        # Dual calibre (spec Sec.20): old first-dwell settles/spread
+        # alongside the frozen last-entry values above. Historical
+        # reports keep their old conclusions; new reports cite both.
+        settles_fd = []
+        for a in range(3):
+            anchor = s["fin"]["pos"][a] if s["fin"] else None
+            si_idx, spos = settle_first_dwell(rows, i0, i1, a, anchor=anchor)
+            settles_fd.append({"axis": a,
+                               "settle_tick": rows[si_idx]["tick"] if si_idx is not None else None,
+                               "settle_pos": spos,
+                               "err_eff": (spos - s["eff"][a]) if spos is not None else None})
+        rep["settles_first_dwell"] = settles_fd
+        ts_fd = [st["settle_tick"] for a, st in enumerate(settles_fd) if traveled[a] and st["settle_tick"] is not None]
+        rep["settle_spread_traveled_first_dwell_ms"] = (max(ts_fd) - min(ts_fd)) if len(ts_fd) >= 2 else None
+        ta_fd = [st["settle_tick"] for st in settles_fd if st["settle_tick"] is not None]
+        rep["settle_spread_all_first_dwell_ms"] = (max(ta_fd) - min(ta_fd)) if len(ta_fd) == 3 else None
         if s["fin"]:
             rep["fin_glitch_axes"] = s["fin"].get("glitch_axes", [])
             rep["fin_err_eff"] = [s["fin"]["pos"][a] - s["eff"][a] for a in range(3)]
@@ -619,7 +664,10 @@ def main():
         ticks = []
         for a in range(3):
             anchor = fin_pos[a] if fin_pos else None
-            si_idx, spos = settle(rows, rep["i0"], ti1, a, anchor=anchor)
+            # Device SCORE still emits first-dwell settle (spec
+            # Sec.20); the cross-check compares like with like. The
+            # authoritative host oracle values are last-entry.
+            si_idx, spos = settle_first_dwell(rows, rep["i0"], ti1, a, anchor=anchor)
             if si_idx is not None:
                 errs[a] = spos - rep["eff"][a]
                 if rep.get("traveled", [False, False, False])[a]:

@@ -601,3 +601,36 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 主判据：panel 上行 spread 中位对 500 ms 门，**含/剔伪影双口径都报**（冻结口径为主）；判读须中位过门且分布支持（超门占比不高于 A、均值同向），单批不宣称。次判据：Chi50 上行不恶化（B 中位 ≤500 ms 且不劣于 A 中位 +100 ms；hadv 几何门控使 Chi plan 不变、tgate 只动 T 非终端 done，预期同分布）；伪影率与 Y 型事件数（Tmax<300 或非终端 DONE-still）逐臂报告。
 - Kill 不变：V 延迟 ≤500 ms、停顿 0、CV ≤0.15、jerk ≤950 任一恶化即停；计分段 WARN/FAULT 即停，home 段 WARN 记录继续；落点超容差（V±100/H±30/T±20）停步；尾事件单独计数仍停步汇报。触发 kill 即变量置中性（hadv/htrim/ttrim/tgate=0）、板置中性、停步汇报，不自行续跑。
 - 收尾：板置中性回读（hadv=htrim=ttrim=tgate=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.000、piform 0），静止、输出 0、无 FAULT/WARN，记录坐标/电压/TF 段/固件 SHA，不关机。L4/final test/带载不跑。trim/hadv/tgate 不烧入默认值，是否改默认待用户裁决。
+
+## 20. 停稳定义改最后入带：oracle 变更落档（2026-12-11 22:44 HKT，用户批准）
+
+**一句话结论：用户 2026-12-11 22:44 HKT 批准停稳定义由「首次入带」改「最后入带」，即日生效为主口径；历史 spread 双口径并列，旧报告结论不静默改写。**
+
+- **新定义（冻结）**：停稳时刻＝位置最后一次进入终值 ±2 counts 带、且其后持续 ≥500 ms 不离带的入带时刻（等价于最后离开终值带后首次进入）；终值取段末位置（去毛刺＋FinishMotion 锚定清理后，与旧口径同源）。若窗口末最后入带持续 <500 ms，该轴判未停稳（None），即使更早曾有 ≥500 ms 入带停留。落点以停稳位置计分、FinishMotion 并列、spread 门 500 ms、判分顺序与 V 平滑门均不变。
+- **依据**：§19.1 X 型 4/10 腿（kp1-b1、vki1-b1、hadv1-a6、vbin48-b6）T 正常升至 352–376 再返回，慢速穿终值 ±2 带 ≥500 ms 被首次入带捕获、早记停稳约 10 s；最后入带重算 spread 1096/296/396/200 ms。Y 型 6/10 为控制侧误锁（§21 修订处理），口径变更不掩盖 Y 型。
+- **生效与历史口径**：2026-12-11 22:44 HKT 起新计分以最后入带为主口径、首次入带（first-dwell）并列报告；此前报告的 spread/结论按当时冻结口径成立，不回溯改写。数据集 `legs.csv`（344 腿）新增列 `settle_v/h/t_last_ms`、`spread_last_ms`、`spread_all_last_ms`、`settle_recalc_source`，旧列逐格不变；重算方法＝各批原始 relay capture 逐批以新计分器重跑（脚本 `tgate-revision-2026-12-11/recalc_legs_last_entry.py`），344/344 腿有原始序列可重算、缺原始序列 0 腿（若有则标「未测-缺原始序列」，不得补造）。完整性核对：重算首次入带 spread 与旧列 `spread_ms` 344/344 一致（≤1 ms）；新口径下仅 4 条 X 型腿 spread 改变（11265→1096、11165→396、10865→296、10864→200），其余 340 腿不变，Y 型与 kill 腿仍 >3000 ms 判失败——已知失败仍失败、已知通过仍通过，oracle 自测成立（AGENTS §3）。
+- **计分器实施（TDD RED 先行）**：`tools/test_settle_last_entry.py` 先失败（旧口径捕获 X 型穿带入带点 index 5）后实施 `tools/panel_score.py` `settle()`＝最后入带、`settle_first_dwell()`＝旧口径，段报告双口径字段（`settles_first_dwell`、`settle_spread_*_first_dwell_ms`）；`tools/analyze_bm.py` `settle_time_ms` 同步改最后入带并新增 `settle_time_first_dwell_ms`。板端 SCORE 固件仍输出首次入带（本轮不改板端计分），host 交叉核对按首次入带同口径比较以免假 mismatch，host 最后入带为权威。
+
+## 21. tgate 修订方案：非终端 stall 不耗 budget、不升 boost（2026-12-11 22:44 HKT，用户批准立项；上板前写死）
+
+**一句话结论：tgate 首版（固件 `8f16ea65…`）阻止 Y 型误锁方向成立，但非终端 stall 走既有 REDRIVE 耗 budget＋boost 升级致 T 楔硬限位 kill（§19 报告）；本节预注册修订——tgate=1 时非终端 stall 只保持驱动，不锁 done、不耗 REDRIVE budget、不升/不施加 boost、不判 retry-exhausted；终端 stall 语义不变。**
+
+### 21.1 实施形式（写死）
+
+- 运行时变量 `tgate` 不变（默认 0＝现行行为、钳制 0..1、重启回 0；命令 `tgate:`/`tgate?`/`pid:1` 不变），不烧入默认值。代码范围 `Actuator_Control.c/.h`（Debug_Serial 不动）；行尾先查、改后核 diff 与 CRLF/LF 计数，不整档翻转。
+- T stall 窗（1 s 进度 ≤2 counts）判定抽为 policy helper `cc_t_stall_action(terminal_eligible, within_tol)`，返回值：`DONE`（锁 done）／`HOLD`（非终端保持驱动）／`REDRIVE`（既有 budget/boost 路径）：
+  - tgate=0：`within_tol→DONE`，否则 `REDRIVE`（与现行逐 tick 等价）。
+  - tgate=1 且终端资格成立：同上（终端 done/REDRIVE/retry-exhausted 语义不变，终端恢复能力保留）。
+  - tgate=1 且非终端：恒 `HOLD`——不锁 `b1_done`、不扣 `b1_redrive_budget`、不升 `b1_t_boost`、不发 TERMINAL WARN、不 return 0；stall 窗照常滚动重置，duty 保持既有巡航＋P 钳制跟随参考（参考进终端腿后恢复终端语义）。
+- boost 施加门控：tgate=1 且非终端时 duty 不叠加 `b1_t_boost`（防终端期升起的 boost 在非终端期施加楔限位）；tgate=0 或终端时与现行相同。`b1_t_boost` 本身不清零（进度 >2 counts 时既有清零规则不变）。
+- V/H 不动；cut-settle-done、done 恢复、overshoot 路径不动；非 phase 模式终端资格恒真、行为不变。T 落点容差 ±20 不变。
+- TDD：扩展 `tools/test_t_done_gate_policy.py` RED 先行（tgate=1 非终端 within_tol 与超容差均 HOLD、终端 DONE/REDRIVE、tgate=0 现行等价、boost 施加门控、setter 钳制），RED 后实施至 GREEN；跑受影响与全量 host 测试（慢速/缺数据既有失败标注），全过才编译。编译 Arm GNU 13.3.1 `Debug/` make all＋手动 objcopy 记 SHA-256；烧录 SHA 核对、rollback 固件（`8f16ea65…`，tgate 默认 0）bin 保留，staging 失败先 `flash_begin` 清 staging。
+
+### 21.2 A/B 跑序、样本、判据（写死）
+
+- 配置两臂同：`piform:0`、`kpv:0`、`kiv:0`、`pien:2`、`vscale:1.0`、`htrim:450`、`ttrim:100`（PI 全关、voltage_scale=1.0 冻结）；A 臂 `hadv:450`＋`tgate:0`（现行对照），B 臂 `hadv:800`＋`tgate:1`（tgate 修订开）。逐命令验回显。hadv800 剂量依据 §19.2（0.67 ms/ms，预计再提前约 235 ms，单样本未判定、本轮判定）。
+- 冒烟：新固件烧录后 A 配置 panel+Chi50 各 1 轮不计分，无 FAULT/WARN、落点入容差才进 A/B；异常停步回滚。
+- 跑序：每批 panel repeat 50/50＋Chi50 repeat 50/50（4 计分腿，home 不计分）；**ABAB 交错共 12 批**（A1 B1 … A6 B6），每臂 panel 上行 6 腿、Chi50 上行 6 腿。逐腿记 BMS 电压（缺失标未测）并入数据集 `legs.csv` 全字段（新口径列同步填、tgate 记入 notes）；每批核中继健康（session、计数器增量、运动段 BM 缺口 >200 ms/缺 BM >1%/缺 SCORE 整批重跑）、TF rotate 备份不拉全量、每批中文进度写证据 `tgate-revision-2026-12-11/progress.md`。电压 ≤42.0 V 即停不深放；连续跑轨迹、电压被动下降为正常场景。
+- 主判据：panel 上行 spread 中位对 500 ms 门，**新口径（最后入带）为主、旧口径（首次入带）并列报告**，含/剔伪影双报；判读须中位过门且分布支持（超门占比不高于 A、均值同向），单批不宣称。次判据：Chi50 上行不恶化（B 中位 ≤500 ms 且不劣于 A 中位 +100 ms，新口径为主）。T 伪影判定：Y 型事件（Tmax<300 或非终端 DONE-still）与 X 型（双口径 spread 差 >1000 ms）逐臂计数；「伪影消除」指 B 臂 Y 型 0 且新口径 spread 无 >3000 ms 腿。
+- Kill 不变：V 延迟 ≤500 ms、停顿 0、CV ≤0.15、jerk ≤950 任一恶化即停；计分段 WARN/FAULT 即停，home 段 WARN 记录继续；落点超容差（V±100/H±30/T±20）停步；尾事件单独计数仍停步汇报。触发 kill 即变量置中性（hadv/htrim/ttrim/tgate=0）、板置中性、停步汇报，不自行续跑。
+- 收尾：板置中性回读（hadv=htrim=ttrim=tgate=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.000、piform 0），静止、输出 0、无 FAULT/WARN，记录坐标/电压/TF 段/固件 SHA，不关机（kill 后安全需要除外，关机只用 debug 串口 `pwr:`）。L4/final test/带载不跑，TF 不拉全量。trim/hadv/tgate 不烧入默认值，是否改默认待用户裁决。

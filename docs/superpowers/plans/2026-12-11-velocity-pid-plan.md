@@ -216,3 +216,13 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 5. **冒烟**：A 配置（htrim450/ttrim100/hadv450/tgate0）panel+Chi50 各 1 轮不计分，同级才进 A/B；异常回滚停步。
 6. **A/B**：ABAB 12 批（A hadv450/tgate0，B hadv800/tgate1；两臂 trim 450/100、PI 关、vscale=1.0），每批 panel+Chi50 4 计分腿，逐腿记电压入 `legs.csv`、每批中继健康与 TF rotate、中文进度写证据 `progress.md`；主判据 panel 上行 spread 中位对 500 ms 门（双口径），次判据 Chi50 上行不恶化；kill 照 spec §19.4，触发即变量置中性停步。电压 ≤42.0 V 即停。
 7. **交付**：中文报告（诊断分型＋残余分解＋逐批逐腿数据列表、log/TF 段/固件 SHA、抽查/全查声明、未测项），证据存 `t-artifact-panel-residual-2026-12-11/`，commit+push+远端逐字节 diff 核对＋issue #4 留言（Refs #4）；收尾板置中性回读、不关机，停步汇报。
+
+## 17. 停稳最后入带 oracle 变更＋tgate 修订实施与 A/B 执行（2026-12-11 22:44 HKT，用户批准两项；预注册见 spec §20/§21）
+
+1. **oracle 变更先行落档**：AGENTS §3＋spec §20 写明用户 2026-12-11 22:44 HKT 批准、生效日期与历史双口径规则；计分器 TDD RED 先行（`tools/test_settle_last_entry.py`：旧口径捕获 X 型穿带、新口径取最后入带、终窗 <500 ms 未停稳、正常腿双口径一致），实施 `panel_score.py`/`analyze_bm.py` 双口径输出，SCORE 交叉核对按旧口径同口径比较。
+2. **数据集重算**：344 腿逐批原始 capture 以新计分器重算，新口径列入 `legs.csv`、旧列逐格不变；首次入带重算与旧列一致性核对、改变腿清单、不可重算腿标未测（脚本与摘要存证据 `tgate-revision-2026-12-11/`）。
+3. **预注册先行**：spec §21＋本节 commit+push＋远端下载逐字节 diff 核对一致后才改固件。开工前重新核实板状态（Geek/relay/TF 段/坐标/输出/变量/BMS），不假设上一轮收尾状态。
+4. **TDD RED（tgate 修订）**：扩展 `tools/test_t_done_gate_policy.py`（`cc_t_stall_action`：tgate=1 非终端恒 HOLD 不耗 budget 不升 boost、终端 DONE/REDRIVE 不变、tgate=0 现行等价、boost 施加门控），先跑确认 RED，再实施至 GREEN；跑受影响与全量 host 测试（既有失败标注），全过才编译。改后核 diff 行数与 CRLF/LF 计数。
+5. **编译烧录**：`Debug/` make all 后手动 objcopy，记 SHA256/大小；保留 rollback bin `8f16ea65…`（tgate 默认 0）核 SHA；Geek `swd.connect`→`stm32.flash_file`（workspace 相对路径带 sha256，staging 失败先 `flash_begin`）→轮询 `flash_status` done→`swd.disconnect`；烧后重发 `debug:1`/`actuator_debug:1`，核 tgate 回显与 pid 打印。
+6. **冒烟＋A/B**：冒烟 A 配置 panel+Chi50 各 1 轮不计分；ABAB 12 批（A hadv450/tgate0，B hadv800/tgate1 修订；两臂 htrim450/ttrim100、PI 关、vscale=1.0），每批 panel+Chi50 4 计分腿，逐腿记 BMS 入 `legs.csv` 全字段（含新口径列）、每批中继健康与 TF rotate、中文进度写证据 `progress.md`；主判据 panel 上行 spread 中位对 500 ms 门（新口径为主、旧口径并列），次判据 Chi50 上行不恶化，T 伪影逐臂分型计数；kill 照 spec §21.2，触发即变量置中性停步。电压 ≤42.0 V 即停。
+7. **交付**：中文报告入 `docs/superpowers/measurements/`（逐批逐腿数据列表、log/TF 段/固件 SHA、抽查或全查声明及理由、未测项），证据存 `tgate-revision-2026-12-11/`，commit+push＋远端逐字节 diff 核对＋issue #4 留言（Refs #4）；收尾板置中性回读、不关机，停步汇报。L4/final test/带载不跑，TF 全量不拉。

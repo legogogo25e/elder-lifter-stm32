@@ -144,8 +144,12 @@ def _segment_smoothness(seg_rows, ax, seg_idx):
             dur = (run_last - run_first) + dt_med
             if dur >= 300:
                 pauses.append(dur)
-    # settle time: first time position stays within +-2 counts of final position for >=500 ms
+    # settle time: LAST entry into final +-2 counts sustained
+    # >=500 ms (frozen oracle since 2026-12-11 22:44 HKT, spec
+    # Sec.20; X-type pass-through no longer counts). First-dwell
+    # (old definition) kept alongside for dual-calibre reporting.
     settle_ms = None
+    settle_first_dwell_ms = None
     if seg_rows:
         final_pos = seg_rows[-1]["pos"][ax]
         t0 = seg_rows[0]["t"]
@@ -155,10 +159,18 @@ def _segment_smoothness(seg_rows, ax, seg_idx):
                 if run_start is None:
                     run_start = r["t"]
                 if r["t"] - run_start >= 500:
-                    settle_ms = run_start - t0
+                    settle_first_dwell_ms = run_start - t0
                     break
             else:
                 run_start = None
+        last_out = -1
+        for k, r in enumerate(seg_rows):
+            if abs(r["pos"][ax] - final_pos) > 2:
+                last_out = k
+        if last_out + 1 < len(seg_rows):
+            run_t = seg_rows[last_out + 1]["t"]
+            if seg_rows[-1]["t"] - run_t >= 500:
+                settle_ms = run_t - t0
     duties = [r["out"][ax] for r in seg_rows]
     jumps = [duties[k] - duties[k - 1] for k in range(1, len(duties))]
     out.update({
@@ -174,6 +186,7 @@ def _segment_smoothness(seg_rows, ax, seg_idx):
         "duty_zero_transitions": sum(1 for k in range(1, len(duties)) if duties[k - 1] != 0 and duties[k] == 0),
         "duty_zero_samples": sum(1 for d in duties if d == 0),
         "settle_time_ms": settle_ms,
+        "settle_time_first_dwell_ms": settle_first_dwell_ms,
         "cv_confidence": "low" if len(cruise_vels) < 20 else "ok",
     })
     norm_vels = [v / med for v in cruise_vels] if med and med > 0 else []
