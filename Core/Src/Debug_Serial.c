@@ -452,6 +452,19 @@ float temp_float;
 			printf("set lead_trim_t %.0f \n", Actuator_Get_Lead_Trim_T());
 			return len;
 		}
+		if((len>=5)&&(strncmp((char*)rx_data,"hadv?",5)==0))
+		{
+			printf("h_advance %.0f \n", Actuator_Get_H_Advance());
+			return len;
+		}
+		if(Extract_Keyword("hadv:",&temp_float, rx_data))
+		{
+			/* h_advance (spec 2026-12-11 Sec.17): H reference advance
+			   ms after extend, gated; default 0, setter clamps 0..800. */
+			Actuator_Set_H_Advance(temp_float);
+			printf("set h_advance %.0f \n", Actuator_Get_H_Advance());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);

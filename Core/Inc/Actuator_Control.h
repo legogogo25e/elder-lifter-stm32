@@ -62,6 +62,12 @@ float Actuator_Get_Lead_Trim_H(void);
 void Actuator_Set_Lead_Trim_H(float value);
 float Actuator_Get_Lead_Trim_T(void);
 void Actuator_Set_Lead_Trim_T(float value);
+/* Runtime H reference advance (spec 2026-12-11 Sec.17): extra H
+   lead ms applied after extend (not into extend), gated to V-up
+   with H terminal leg >=1400 counts; default 0 = current
+   behaviour; setter clamps 0..800. */
+float Actuator_Get_H_Advance(void);
+void Actuator_Set_H_Advance(float value);
 uint8_t Actuator_Get_State(void);
 void Actuator_Set_Output(uint8_t motor, int8_t output);
 void Actuator_Manual_Output(uint8_t motor, int8_t output);

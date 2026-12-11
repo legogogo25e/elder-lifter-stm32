@@ -1021,6 +1021,28 @@ float Actuator_Get_Lead_Trim_T(void){ return cc_lead_trim_t_ms; }
 void Actuator_Set_Lead_Trim_T(float v){
   cc_lead_trim_t_ms=b1_clamp(v,CC_LEAD_TRIM_T_MIN,CC_LEAD_TRIM_T_MAX);
 }
+/* Runtime H reference advance (2026-12-11, spec Sec.17, Refs #4):
+   panel-up H settle is bound by the terminal cap-zone traversal
+   (4.36-4.66 s, cap-bound on every BM sample; zone entry identical
+   with/without lead trim because extend absorbs the trim and axisH
+   stays = t_raw at the 900 counts/s planning cap). hadv is added to
+   eff_lead[1] AFTER extend is computed -- it does NOT enter extend,
+   so t_phase and the V/T references are unchanged, axisH shrinks
+   and vH rises: the H reference itself advances. Geometry-gated to
+   V-up AND H terminal leg >= 1400 counts (full cap-zone traversal);
+   ungated it would make H earliest in Chi-up/panel-down/Chi-down,
+   which already pass. Default 0 = current behaviour exactly;
+   setter clamp 0..800 is a typo guard. Runtime: debug `hadv:`
+   (+ `?` read, `pid:1`). Dose 450 ms: vH 900->~933, zone entry
+   ~390 ms earlier, terminal traversal cap-bound unchanged. */
+#ifndef CC_H_ADVANCE_MAX
+#define CC_H_ADVANCE_MAX 800.0f
+#endif
+static float cc_h_advance_ms = 0.0f;
+float Actuator_Get_H_Advance(void){ return cc_h_advance_ms; }
+void Actuator_Set_H_Advance(float v){
+  cc_h_advance_ms=b1_clamp(v,0.0f,CC_H_ADVANCE_MAX);
+}
 /* Predicted settle offset vs reference completion, ms.
    V/H: P-lag (feedforward vs fitted duty->speed affine
    speed=alpha*(duty-duty0), saturated at the P clamp,
@@ -1201,6 +1223,9 @@ static uint8_t ph_plan_compute(const float start[3], const float wp[][3],
       float e=eff[i]-slack;
       if(e>extend)extend=e;
     }
+    /* H reference advance (spec Sec.17): after extend, gated. */
+    if(term_dir[0]>0 && legdist[1]>=1400.0f)
+      eff[1]=b1_clamp(eff[1]+cc_h_advance_ms,-2000.0f,5200.0f);
     out->lead_ms[0]=eff[0];
     out->lead_ms[1]=eff[1];
     out->lead_ms[2]=eff[2];
@@ -2445,5 +2470,5 @@ void Show_PID(void)
 	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.speed_pid.kp, vertical_actuator.speed_pid.ki, vertical_actuator.speed_pid.kd);
 	printf("voltage_scale=%.3f\n", Actuator_Get_Voltage_Scale());
 	printf("Kp_v=%.3f, Ki_v=%.3f\n", Actuator_Get_Kp_V(), Actuator_Get_Ki_V());
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance());
 }
