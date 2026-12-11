@@ -465,3 +465,30 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 
 - 路线裁决：**固定偏移主导**（预算 (b) 294 ms ≫ 缺口；预算 (a) 88 ms < 缺口且完美假设不可达）。按任务分支走轴间偏移对齐，方案与预注册见 §16；T 估计器不落地（无预算支持，不扩大范围）。
 - 限制写明：(i) trim 数值源于 49.15–49.75 V 单 bin 残余偏移，bin 外（尤其低压 44–48 V）未测、不得外推宣称；(ii) 离线平移假设停稳时刻随 lead 平移 1:1，实际 lead 改变会改参考速度与终端 cap 遍历，须上板 A/B 验证（§16）；(iii) panel 上行 T 假早停稳伪影（2/42）是冻结停稳定义在非单调 T 路径上的已知伪影，本诊断只标注不改口径；(iv) 本诊断合并了不同 PI 增益的腿，V/H PI 本身已判无 spread 收益，合并对偏移格局的影响以分轮一致性背书，A/B 时 PI 全关隔离 trim 效应。
+
+## 16. 轴间固定偏移对齐方案：预注册（2026-12-11，诊断 §15 后；上板前写死）
+
+**依据**：§15 诊断裁决固定偏移主导。本节为实施与 A/B 的预注册，判据与 kill 先于固件改动与板上数据写死。V/H PI 全关（增益 0）、`voltage_scale=1.0` 冻结，隔离 trim 效应；权限帽 V±6/H,T±10 duty、积分器钳制 ±5、slew 1 duty/tick、起步窗冻结不变（PI 关时均空转，保留不改）。
+
+### 16.1 实施形式：运行时可调 lead trim 变量（默认 0 = 现行行为）
+
+- 新增变量 `lead_trim_h_ms`／`lead_trim_t_ms`，默认 **0/0**（与现行固件 `35fedca2…` 逐 plan 等价，重启回 0）；setter 钳制 H −200..800 ms、T −200..400 ms（防误输护栏）；命令 `htrim:<ms>`／`ttrim:<ms>` 写、`htrim?`／`ttrim?` 读、`pid:1` 打印。调参只改变量值、不改公式（§2.6 变量表纪律）。
+- 生效位置：`ph_plan_compute` 迭代 lead 求解之后、既有几何门控 trim（V−416/H−68/T+484，仅 Chi 上行类几何）之后，纯加性叠加：`eff_lead[1] = clamp(lead[1] + gated_trim_H + lead_trim_h_ms, -2000, 5200)`，T 同理（钳制 −1700..1700）；`off[]` 不重算（防 lead→速度→offset 反馈放大，同 2026-12-10 axis-offset spec）；extend 按 eff_lead 以现行 D3 规则重算。既有门控 trim 不动、不复用其数值作新修正——新变量修正的是 trim 生效后的残余偏移（§15.2）。
+- 符号：正值 = lead 增大 = 该轴参考完成提前。几何间绝对效果不同、相对效果一致：Chi 上行 extend=0，H 参考时长缩短、H 提前、V/T 不动；panel 上/下与 Chi 下行 extend 由 leadH 决定，H trim +450 使 phase 延长 450 ms，V/T 参考时长同步延长（V 巡航恒速变慢约 3–5%，如 panel 上行 vV 约 815→790、Chi 下行约 458→435 counts/s），H 绝对时刻不变、相对 V/T 提前 450 ms。V 起步时刻与起步窗不变，不以 V 延迟启动/停顿换 spread；V 恒速变慢属 G1 已拍板取舍，V 平滑门照常考核、任一恶化即 kill。
+- 代码范围：`Core/Src/Actuator_Control.c`／`.h`（变量、getter/setter、plan 叠加、pid 打印）＋ `Core/Src/Debug_Serial.c` 仅新增 `htrim:`/`ttrim:` 命令解析（已授权 UART 动作触发扩展同类）。不改规划器其余部分、终端 cap/cut/coast/redrive、门限、oracle。
+- TDD：先写 host RED 测试 `tools/test_lead_trim_policy.py`（抽 phase block 编译：trim=0 时四几何 plan 与现行数值一致；htrim=450/ttrim=100 时 leadH/leadT 各 +450/+100、Chi 上行 t_phase 不变、panel 上行 extend/t_phase +450、axisH 不变而 axisV +450；setter 钳制），RED 失败后实施至 GREEN；再跑受影响 host 测试（phase/axis-offset/velocity-pi 系列）与全量 host 测试（除慢速 avatar 项如适用），全过才编译烧录。
+
+### 16.2 Trim 数值来源与电压限制（写死）
+
+- B 臂数值 **htrim=450 ms、ttrim=100 ms**：源于 §15 合并 168 腿残余偏移（H−V 中位四组 +302..+601、T−V 中位 −98..+101）与统一平移离线预测（H 提前 450/T 提前 100：四组中位 328/152/428/251 ms，超门 8/42、7/42、16/40、4/42）。450 取四组 H 偏移中段偏保守值（panel 上行需更多、Chi 下行需更少），100 对应 T−V 中位量级；不取样本内最优（H−505/T−100 一类过拟合台阶簇）。
+- **电压限制**：数值只由 49.15–49.75 V 单 bin 数据支撑（逐批 BMS 记录，约 2/3 批次有记录）；bin 外未测，低压下偏移格局可能不同（§15.3 漂移与电压混杂未分离）。本轮结论只对同场电压负责；逐腿记电压，电压漂移出该 bin 即在报告中标注并降级结论。永久默认值（烧入固件）不在本轮决定——变量默认保持 0，A/B 证明后再由用户裁决是否改默认或做电压相关修正。
+- 条件步进（预注册）：首档（450/100）无 kill、落点全入容差、Chi50 上行 B 中位优于 A 中位 ≥100 ms 且 panel 两组中位均不劣于 A +100 ms，才步进第二档 **htrim=600、ttrim=100**（A 臂=450/100 对照）同跑序 8 批（每臂 4 批）；否则不步进、停步汇报。600 的离线预测 panel 上行中位 306 ms 但 Chi 上/下行超门腿数回升（16/42、10/42），只作剂量反应探针，不预设更优。
+
+### 16.3 A/B 跑序、样本、判据（写死）
+
+- 配置：`piform:0`、`kpv:0`、`kiv:0`、`pien:2`、`vscale:1.0` 两臂相同；A 臂 `htrim:0`/`ttrim:0`，B 臂 `htrim:450`/`ttrim:100`。逐命令验回显。
+- 冒烟：新固件烧录后先 trim=0 跑 panel+Chi50 各 1 轮（不计分），与基线同级（无 FAULT/WARN、落点入容差、spread 量级与 §15 中位同级）才进 A/B；冒烟异常即停、回滚旧固件 `35fedca2…`（bin 保留核 SHA）。
+- 跑序：每批 panel repeat 50/50＋Chi50 repeat 50/50（4 计分腿，home 不计分，轨迹与钳制口径同 §13.2）；**ABAB 交错共 12 批**（A1 B1 … A6 B6），每臂 Chi50 上行 6 腿（主判据）、panel 上/下与 Chi 下行次判据。逐腿记电压（BMS 缺失标未测）、每批核中继健康（session 开、计数器、BM 缺口 >200 ms/缺 BM >1%/缺 SCORE 整批重跑）、TF rotate 备份不拉全量、每批中文进度写入证据目录 `progress.md`。
+- 主判据：Chi50 上行 spread 中位对 500 ms 门＋两臂差；判读须中位过门且分布支持（超门占比不高于 A、均值同向），单批信号不宣称。逐腿三轴停稳齐全核对，缺失标 INCONCLUSIVE 不计入并补跑至每臂 ≥6 有效腿；T 假早停稳伪影腿（spread >3000 ms 量级）单独标注、主判据含/剔双口径报告。
+- Kill 不变：V 延迟 ≤500 ms、停顿 0、CV ≤0.15、jerk ≤950 任一恶化即停；计分段 WARN/FAULT 即停；home 段 WARN 记录并继续；落点超容差停步；V 起步粘滞尾事件单独计数但仍停步汇报。触发 kill 即把 trim 置 0、板置中性、停步汇报，不自行续跑/步进。
+- 收尾：板置中性回读确认（htrim=ttrim=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.0、piform 0），静止、输出 0、无 FAULT/WARN，记录坐标/电压/TF 段，不关机。L4/final test/带载不跑。

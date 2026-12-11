@@ -173,3 +173,12 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 2. 结论（spec §15）：最晚轴为 H（四组 26–39/42），H−V 中位 +302 至 +601 ms；T 完美对齐预算 Chi50 上行仅 −88 ms（600→512，仍超门），固定偏移对齐预算 −294 ms（→306，留一 308）。裁决固定偏移主导，T 估计器路线不启动。
 3. 开工板状态核实（2026-12-11 19:23 HKT 前后）：Geek `homelink-6dec20` online；中继 session 初查 closed（idle），经既有 token 文件 `relay.session` 重开至 open（token 值不入任何文件/报告）；TF 当前段 2221（`20261211-192345-00002221.LOG`，dropped_records=0，queue_overflow_dropped=68 累计）；板静止 0/4590/121、输出全 0、无 FAULT/WARN（证据 `captures/precheck.log`）；piform 0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.000；预检窗 BMS 未出现，电压未测（最后实测 49.15 V，Ki 轮 b6 批）。
 4. 下一步按 spec §16 预注册实施固定偏移对齐；诊断结论先行 commit+push+远端逐字节 diff 核对，预注册再 commit 后才上板。
+
+## 13. 固定偏移对齐实施与 A/B 执行（2026-12-11，预注册见 spec §16）
+
+1. **TDD RED**：写 `tools/test_lead_trim_policy.py`（trim=0 等价现行 plan；450/100 叠加数值与 extend 行为；setter 钳制），先跑确认 RED，再实施变量＋命令＋plan 叠加至 GREEN；跑受影响 host 测试与全量（除慢速项），全过才编译。
+2. **编译烧录**：`Debug/` 下 `make all`（裸 make 是 clean 不用）后手动 objcopy 生成 .bin，记录 SHA256 与大小；保留旧固件 bin（`35fedca2…`）作回滚；经 Geek `swd.connect`→`stm32.flash_file`（workspace 相对路径带 sha256，staging 失败先 `flash_begin` 清 staging）→轮询 `flash_status` stage=done→`swd.disconnect`；烧后重发 `debug:1`/`actuator_debug:1`，核命令集（htrim/ttrim 回显、pid 打印）。
+3. **冒烟**：trim=0 panel+Chi50 各 1 轮不计分，与基线同级才进 A/B；异常停步回滚旧固件汇报。
+4. **A/B**：ABAB 12 批（A htrim/ttrim=0/0，B 450/100；PI 关、vscale=1.0），每批 panel+Chi50 4 计分腿，逐腿记电压、每批中继健康与 TF rotate、中文进度写证据 `progress.md`；kill 规则照 spec §16.3，触发即 trim 置 0 停步。
+5. **条件步进**：首档过判据（spec §16.2）才跑 htrim=600 档 ABAB 8 批（A=450/100）；否则停步汇报等裁决。
+6. **交付**：中文报告（诊断＋实施＋逐批逐腿数据列表、log/TF 段/固件 SHA 引用、抽查/全查声明及理由、未测项），证据存 `settle-decomposition-2026-12-11/`，commit+push+远端逐字节 diff 核对＋issue #4 留言；收尾板置中性回读确认、不关机，停步汇报。
