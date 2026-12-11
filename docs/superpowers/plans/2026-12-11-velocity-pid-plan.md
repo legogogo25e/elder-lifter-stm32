@@ -145,3 +145,12 @@
 ### 9.1 Kp-1 停步后续跑（2026-12-11 17:00 HKT，用户批准）
 
 Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2（Kp_v=0.016，A=0.008）→ Ki-1（最高过门 Kp 上 Ki_v=0.012，A=同 Kp Ki_v=0），判据与跑序照 spec §12，home 段 WARN 口径照 spec §12.1（记录并继续；计分段 WARN／FAULT／V 平滑恶化／落点超容差仍停）。Kp-2 触发 kill 则不引入 Ki、停步汇报。交付中文报告（每批每腿数据、log／TF 段／固件 SHA、抽查或全查声明、未测项），commit＋push＋远端逐字节 diff 核对＋issue #4 留言；完成后板置中性回读确认、停步汇报等裁决，不自行进 Stage 2（T）／Stage 3（V）。
+
+## 10. 转 V 轴 PI 执行（2026-12-11，用户批准；预注册见 spec §13）
+
+1. **V-Kp-1 档**：`piform:0`、`pien:1`（bit0=V，仅 V 使能，H／T 关）；A 臂 Kp_v=0／Ki_v=0，B 臂 Kp_v=0.0014（MO 下限）／Ki_v=0；panel＋Chi50 ABABAB 交错 6 批（每臂 12 计分腿、Chi50 上行每臂 3 腿中位对 500 ms 门）。逐命令验回显、逐腿记电压（BMS 缺失标未测）、每批核中继健康（运动段 BM 缺口 >200 ms 整批重跑）。
+2. **V-Kp-2 档（条件步进）**：V-Kp-1 无 kill／计分段 WARN／FAULT、落点全入容差且 B 臂 Chi50 上行中位不劣于 A 臂 +100 ms，才上调 Kp_v=0.0028（A=0.0014 对照，Ki_v=0），同跑序 6 批；否则不步进、停步汇报或结案说明。
+3. **V-Ki-1 档（条件引入）**：最高一档 Kp 对比完成且无 kill、落点全入容差、V 平滑全过门（Kp 先稳），才引入 Ki_v=0.0074（≈0.25/K_V；A=同 Kp Ki_v=0 对照），同跑序 6 批；Kp 档 kill／V 平滑恶化则不引入 Ki。
+4. **kill／尾事件**：照 spec §13.3——V 平滑任一恶化、计分段 WARN／FAULT、落点超容差即停；home 段 WARN 记录并继续（spec §12.1）；V 起步粘滞尾事件（延迟 >500 ms 起步相）单独计数、不混进 PI 效果判定，但仍停步汇报。逐腿检查三轴停稳时间齐全，缺失腿 spread 标 INCONCLUSIVE 不采信。
+5. **离线 H 分析**：用 ladder／resume 两轮捕获做 H 巡航收敛分析（spec §13.5），不跑板，结论结案 H 线。
+6. **不变项与收尾**：权限帽 V ±6、积分器钳制 ±5、slew 1 duty/tick、起步窗冻结、`voltage_scale=1.0`、T PI 关、不改固件代码（必须改的 bug 先停步汇报）、不跑 L4／final test／带载、不关机。收尾板置中性（增益 0、mask 回安全默认 2 并回读确认）、静止、输出 0、无 FAULT／WARN，记录坐标／电压／TF 段。交付中文报告（每档每腿数据、log／TF 段／固件 SHA、抽查或全查声明、未测项），commit＋push＋远端逐字节 diff 核对＋issue #4 留言；停步汇报等裁决。
