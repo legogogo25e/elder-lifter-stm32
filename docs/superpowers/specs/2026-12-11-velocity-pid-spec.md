@@ -492,3 +492,32 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 主判据：Chi50 上行 spread 中位对 500 ms 门＋两臂差；判读须中位过门且分布支持（超门占比不高于 A、均值同向），单批信号不宣称。逐腿三轴停稳齐全核对，缺失标 INCONCLUSIVE 不计入并补跑至每臂 ≥6 有效腿；T 假早停稳伪影腿（spread >3000 ms 量级）单独标注、主判据含/剔双口径报告。
 - Kill 不变：V 延迟 ≤500 ms、停顿 0、CV ≤0.15、jerk ≤950 任一恶化即停；计分段 WARN/FAULT 即停；home 段 WARN 记录并继续；落点超容差停步；V 起步粘滞尾事件单独计数但仍停步汇报。触发 kill 即把 trim 置 0、板置中性、停步汇报，不自行续跑/步进。
 - 收尾：板置中性回读确认（htrim=ttrim=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.0、piform 0），静止、输出 0、无 FAULT/WARN，记录坐标/电压/TF 段，不关机。L4/final test/带载不跑。
+
+## 17. panel 上行 H 参考提前方案：离线量化与预注册（2026-12-11，§16 A/B 后；上板前写死）
+
+**依据**：§16 A/B（报告 `2026-12-11-settle-decomposition-lead-trim.md`）：htrim=450/ttrim=100 下 Chi50 上行中位 346 ms、Chi 下行 195、panel 下行 298 均过 500 ms 门，panel 上行中位 701 ms 未过门。机制已核：panel 上行 extend 由 leadH 决定，trim 使 phase 延长、V 变慢，但 H axis_ms/参考速度不变，H 终端 cap 遍历时刻基本不变（H−V 650→600 ms）。本节为 H 参考本身提前的预注册，判据与 kill 先于固件改动与板上数据写死。PI 全关、voltage_scale=1.0 冻结不变。
+
+### 17.1 离线量化（168 腿＋lead-trim 48 腿，全查 panel 上行构成）
+
+- 数据：`settle-decomposition-2026-12-11/` 的 `legs_decomposed.csv`（168 腿）与 `legs.csv`（trim A/B 48 腿＋冒烟 4 腿）、`captures/trim1-*.log` BM 行；分析脚本与输出存证据目录 `panel-up-h-advance-2026-12-11/offline_quantify.py`、`offline-quantify.txt`。全查理由：剂量由分布决定，须全样本；T 假早停稳伪影腿（spread >3000 ms）剔除并标注。
+- panel 上行 H 终端时刻构成（12 批 BM 全查）：t_raw 约 12700 ms，extend=leadH（A 2125／B 2574），axisH=t_raw 恒定、vH=900 counts/s（H 规划 cap），实际 H 巡航 895–919 counts/s 跟随参考；H 进入终端 cap 区（rem≤1400 counts）时刻 A/B 同为约 11.186 s（trim 不移动它），cap 区遍历至入 ±30 counts 容差需 4.36–4.66 s（1400 counts 均速约 310 counts/s），区内 duty 与 cap 公式 `13+rem×0.016` 逐样本对照 41–43/43 全绑定——终端遍历由 cap 决定、与参考时刻无关；H 巡航 duty 约 55，有余量跟随更高参考速度。H 落点误差 B 臂 +3..+20 counts（容差 ±30），cap/cut 不动则落点机制不变。
+- 所需提前量：B 臂 panel 上行（剔伪影 n=5）spread 中位 701 ms、H−V 中位 600 ms、T−V 中位 −100 ms，spread 由 H−T 决定；H 停稳时刻平移预测：提前 200 ms→中位 501（仍贴门）、300→401、390→311、450→251。168 腿 panel 上行（剔伪影 n=40，中位 753）提前 390→411、450→400。剂量须使实际 H 提前约 390 ms 才有约 190 ms 中位裕量（100 ms BM 量子下 300 ms 剂量裕量过薄）。
+- 实现剂量换算：新增提前量 hadv 不进 extend 时 axisH=12705−hadv、vH=11426/axisH；hadv=450→vH 932.5 counts/s（+3.6%），cap 区前 11.186 s 按速度比缩放，zone 入口提前约 390 ms，终端遍历 cap 绑定不变，故 H 停稳预计提前约 390 ms，预测 B 口径 spread 中位约 311 ms。hadv=300 预计实际提前约 255 ms、中位约 446 ms，裕量不足，不取。hadv=600 预计提前约 530 ms、H−V 约 +70 ms，剂量过大且巡航速度 +5%，不取。**定 hadv=450 ms 单剂量，不步进。**
+
+### 17.2 实施形式：运行时变量 hadv（默认 0 = 现行行为），几何门控
+
+- 新增变量 `h_advance_ms`，默认 **0**（与现行固件 `b1af9a8b…` plan 等价，重启回 0）；setter 钳制 0..800 ms；命令 `hadv:<ms>` 写、`hadv?` 读、`pid:1` 打印。调参只改变量值、不改公式。
+- 生效位置：`ph_plan_compute` 中 extend 按现行规则（含 htrim/ttrim）算定之后，`eff[1]` 再加 hadv（钳制 −2000..5200 不变），hadv **不进 extend 重算**——这是与 htrim 的唯一区别：t_phase 与 V/T 参考不变，axisH 缩短、vH 提高，H 参考本身提前。off[] 不重算，终端 cap/cut/coast/redrive、门限、oracle 全不动。
+- 几何门控（写死，防误伤已过门几何）：hadv 仅当 V 上行（term_dir[0]>0）且 H 终端腿长 ≥1400 counts（满 cap 区遍历，legdist[1]≥CC_H_POS_ZONE 量级）时生效。理由：Chi50 上行 H 终端腿约 0、H−V B 中位 0 ms，无门控提前 450 ms 会使 H 变最早、spread 预计恶化至约 695 ms；panel 下行 H−V B 中位 −50、Chi 下行 +144，无门控同样恶化。门控后 Chi50 上/下、panel 下行 plan 与现行逐数值一致（host 测试钉死），panel 上行 axisH −450、vH 900→约 933、axisV/axisT/t_phase 不变。
+- 代码范围：`Core/Src/Actuator_Control.c`／`.h`（变量、getter/setter、plan 叠加、pid 打印）＋ `Core/Src/Debug_Serial.c` 仅新增 `hadv:` 命令解析。行尾：源码混合 CRLF/LF，改动不得整档翻转，改后核对 diff 行数与行尾计数。
+- TDD：先写 host RED 测试 `tools/test_h_advance_policy.py`（hadv=0 四几何与现行一致；htrim450/ttrim100/hadv450 时 panel 上行 leadH 再 +450、extend/t_phase/axisV/axisT 不变、axisH −450、vH 约 933，其余三几何与 hadv=0 逐数值一致；setter 钳制 0..800），RED 后实施至 GREEN；跑受影响 host 测试与全量（除慢速/缺数据项并标注），全过才编译烧录。
+
+### 17.3 A/B 跑序、样本、判据（写死）
+
+- 配置：两臂同 `piform:0`、`kpv:0`、`kiv:0`、`pien:2`、`vscale:1.0`、`htrim:450`、`ttrim:100`；A 臂 `hadv:0`，B 臂 `hadv:450`。逐命令验回显。组合口径即 trim＋H 参考方案对 trim 单独，隔离 hadv 效应。
+- 冒烟：新固件烧录后先 hadv=0（trim 450/100）跑 panel+Chi50 各 1 轮不计分，与 §16 B 臂同级（无 FAULT/WARN、落点入容差、spread 量级同级）才进 A/B；异常即停、回滚 `b1af9a8b…`（bin 保留核 SHA，旧回滚 `35fedca2…` 亦保留）。
+- 跑序：每批 panel repeat 50/50＋Chi50 repeat 50/50（4 计分腿，home 不计分）；**ABAB 交错共 12 批**（A1 B1 … A6 B6），每臂 panel 上行 6 腿（主判据）、Chi50 上行 6 腿（次判据）、panel 下行与 Chi 下行记录。逐腿记电压（BMS 缺失标未测）、每批核中继健康（session 开、计数器、运动段 BM 缺口 >200 ms/缺 BM >1%/缺 SCORE 整批重跑）、TF rotate 备份不拉全量、每批中文进度写入证据目录 `panel-up-h-advance-2026-12-11/progress.md`。
+- 主判据：panel 上行 spread 中位对 500 ms 门＋两臂差；判读须中位过门且分布支持（超门占比不高于 A、均值同向，伪影腿含/剔双口径），单批信号不宣称。次判据：Chi50 上行不恶化（B 中位保持 ≤500 ms 过门且不劣于 A 中位 +100 ms；门控使 Chi plan 不变，预期同分布）。逐腿三轴停稳齐全核对，缺失标 INCONCLUSIVE 并补跑至每臂 panel 上行 ≥6 有效腿。
+- 电压限制：trim 数值源于 49.15–49.75 V 单 bin，当日已漂至约 48.98 V；本轮结论只对同场电压附近负责，逐腿记电压，漂移出 bin 在报告标注并降级结论，不得外推。hadv 默认保持 0，是否改烧入默认值待用户裁决。
+- Kill 不变：V 延迟 ≤500 ms、停顿 0、CV ≤0.15、jerk ≤950 任一恶化即停；计分段 WARN/FAULT 即停；home 段 WARN 记录并继续；落点超容差（V±100/H±30/T±20）停步；尾事件单独计数但仍停步汇报。触发 kill 即 hadv/htrim/ttrim 置 0、板置中性、停步汇报，不自行续跑。
+- 收尾：板置中性回读确认（hadv=htrim=ttrim=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.0、piform 0），静止、输出 0、无 FAULT/WARN，记录坐标/电压/TF 段，不关机。L4/final test/带载不跑。

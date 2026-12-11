@@ -182,3 +182,13 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 4. **A/B**：ABAB 12 批（A htrim/ttrim=0/0，B 450/100；PI 关、vscale=1.0），每批 panel+Chi50 4 计分腿，逐腿记电压、每批中继健康与 TF rotate、中文进度写证据 `progress.md`；kill 规则照 spec §16.3，触发即 trim 置 0 停步。
 5. **条件步进**：首档过判据（spec §16.2）才跑 htrim=600 档 ABAB 8 批（A=450/100）；否则停步汇报等裁决。
 6. **交付**：中文报告（诊断＋实施＋逐批逐腿数据列表、log/TF 段/固件 SHA 引用、抽查/全查声明及理由、未测项），证据存 `settle-decomposition-2026-12-11/`，commit+push+远端逐字节 diff 核对＋issue #4 留言；收尾板置中性回读确认、不关机，停步汇报。
+
+## 14. panel 上行 H 参考提前实施与 A/B 执行（2026-12-11，预注册见 spec §17）
+
+1. **离线量化**：168 腿＋lead-trim 48 腿 panel 上行 H 终端构成（cap 区遍历 4.36–4.66 s 全绑定、zone 入口 A/B 同刻约 11.186 s），剂量 hadv=450 ms 预计实际提前约 390 ms、spread 中位约 311 ms；脚本与输出存证据目录 `panel-up-h-advance-2026-12-11/`。
+2. **预注册先行**：spec §17＋本节 commit+push+远端下载逐字节 diff 核对一致后才改固件。
+3. **TDD RED**：写 `tools/test_h_advance_policy.py`（hadv=0 等价现行；450 时仅 panel 上行 axisH −450/vH 约 933、其余几何逐数值不变；钳制 0..800），先跑确认 RED，再实施变量＋命令＋plan 叠加（hadv 不进 extend、几何门控 V 上行且 H 终端腿 ≥1400）至 GREEN；跑受影响与全量 host 测试（慢速/缺数据项标注），全过才编译。改后核对 diff 行数与 CRLF/LF 行尾计数，不整档翻转。
+4. **编译烧录**：`Debug/` 下 `make all` 后手动 objcopy 生成 .bin，记录 SHA256 与大小；保留现行 bin（`b1af9a8b…`）与旧回滚（`35fedca2…`）；经 Geek `swd.connect`→`stm32.flash_file`（workspace 相对路径带 sha256，staging 失败先 `flash_begin` 清 staging）→轮询 `flash_status` stage=done→`swd.disconnect`；烧后重发 `debug:1`/`actuator_debug:1`，核 hadv 回显与 pid 打印。
+5. **冒烟**：hadv=0、trim 450/100 panel+Chi50 各 1 轮不计分，与 §16 B 臂同级才进 A/B；异常停步回滚汇报。
+6. **A/B**：ABAB 12 批（A hadv=0，B hadv=450；两臂 trim 450/100、PI 关、vscale=1.0），每批 panel+Chi50 4 计分腿，每臂 panel 上行 ≥6 有效腿；逐腿记电压、每批中继健康与 TF rotate、中文进度写证据 `progress.md`；主判据 panel 上行中位对 500 ms 门，次判据 Chi50 上行保持过门不恶化；kill 照 spec §17.3，触发即变量置 0 停步。
+7. **交付**：中文报告（离线量化＋实施＋逐批逐腿数据列表、log/TF 段/固件 SHA 引用、抽查/全查声明及理由、未测项），证据存 `panel-up-h-advance-2026-12-11/`，commit+push+远端逐字节 diff 核对＋issue #4 留言（Refs #4）；收尾板置中性回读确认、不关机，停步汇报等裁决。
