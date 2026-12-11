@@ -151,21 +151,23 @@ phase 规划器 ──► v_ref ──► [+] ──► v_cmd ──► [+] ─�
 
 ## 4. 整定方法与初始参数范围
 
-### 4.1 整定方法：模型辨识 → 极点配置 → 离线 RED → 上板 A/B
+### 4.1 整定方法：模型辨识 → MO 重算 → 离线 RED → 上板 A/B
 
 1. **Stage 0 辨识（不改控制，先测）**：单轴 `seg:` 恒定 duty 阶跃，记录速度上升曲线，拟合一阶模型 `v = K·(duty − duty0)`、机械时间常数 `τm`；在 44 V 与 52 V 各做一组，得到 `K(V)`。同时测速度估计噪声（静止＋巡航段 `v_est` 标准差）。**`τm` 目前未知，是全部参数的前提缺口。**
-2. **极点配置（解析初值）**：速度环按一阶对象极点对消设计——`Ki_v / Kp_v = 1/τm`，`Kp_v = ωc·τm / K`，`ωc = 2.5 rad/s`（0.4 Hz）。位置环沿用现有等效增益（§1.4）。
+2. **MO 重算（解析初值，2026-12-11 第二次 review 后更正）**：起步值 `Kp_v = 0`、`Ki_v = 0.25/K`（IMC 保守起步）；Stage 0 实测 `τm` 与 `θ` 后按 MO 公式 `Kp_v = τm/(2·K·TΣ)` 重算（来源 Cvejn 2016；旧极点配置公式 `Kp_v = ωc·τm/K`、`ωc = 2.5 rad/s` 对应 TΣ=0.2 s，与本系统实测滞后 0.3–0.5 s 矛盾，已作废）。位置环沿用现有等效增益（§1.4）。
 3. **离线 RED**：用已录 BM 数据重放新控制律（`tools/replay_*.py` 模式），先验抖振与落点，再上板。
 4. **上板 A/B**：同 session 交错跑序（正式→试验→正式→试验），panel＋Chi50 各 n=3，主端点 Chi50 上行 spread 合并中位、逐轴巡航速度、V CV／jerk／停顿、落点。
 
 ### 4.2 初始参数（推导值，待实测整定——不是已验证值）
 
-以下按 `τm = 0.3 s`（**假设值，待 Stage 0 实测**；直流推杆＋负载的典型量级，若实测 `τm` 在 0.15–0.6 s 之间，按公式 `Kp_v = 2.5·τm/K`、`Ki_v = Kp_v/τm` 重新计算）、`ωc = 2.5 rad/s` 推导：
+> 2026-12-11 第二次 Perplexity review 后更正：下表旧值（`Kp_v = 2.5·τm/K` 推导，V 0.023／H 0.034／T 0.52；`Ki_v` V 0.076／H 0.11／T 1.75）作废，改为 IMC 保守起步值；spec §4 已同步更正。
+
+以下为 IMC 保守起步值（`Kp_v = 0`、`Ki_v = 0.25/K`）；待 Stage 0 实测 `τm` 与 `θ` 后，按实际 TΣ 用 MO 公式 `Kp_v = τm/(2·K·TΣ)` 重算（TΣ≈0.4–0.6 s 时 `Kp_v ≈ 0.8–1.25·τm/K`）：
 
 | 参数 | V | H | T | 备注 |
 |---|---|---|---|---|
-| 速度环 `Kp_v`（duty 每 counts/s） | **0.023** | **0.034** | **0.52** | `= ωc·τm/K` |
-| 速度环 `Ki_v`（duty 每 counts/s·s） | **0.076** | **0.11** | **1.75** | `= Kp_v/τm` |
+| 速度环 `Kp_v`（duty 每 counts/s） | **0** | **0** | **0** | IMC 保守起步；MO 重算见上 |
+| 速度环 `Ki_v`（duty 每 counts/s·s） | **0.0076** | **0.011** | **0.18** | `= 0.25/K`，IMC 保守起步 |
 | 速度环 `Kd_v` | 0 | 0 | 0 | 无微分 |
 | 速度环输出钳制（duty） | ±6 | ±10 | ±10 | 沿用现有修正权限 |
 | 速度环积分项钳制（duty） | ±5 | ±5 | ±5 | 小于总权限 |
@@ -174,11 +176,11 @@ phase 规划器 ──► v_ref ──► [+] ──► v_cmd ──► [+] ─�
 | 速度估计 EWMA τ | 0.5 s | 0.5 s | 0.8 s | T 速度低、量化噪声相对大，滤波更重 |
 | 速度环积分冻结死区 \|e_v\| | < 5 counts/s | < 5 counts/s | < 8 counts/s | 速度估计噪声水平 |
 
-**敏感性说明**：`Kp_v` 与 `τm` 成正比——若实测 `τm = 0.15 s`，`Kp_v` 减半；若 `τm = 0.6 s`，`Kp_v` 加倍。`Ki_v` 不依赖 `τm`（`Ki_v = ωc/K`：V 0.076、H 0.11、T 1.75）。**任何人不得把上表数值直接烧进固件当作“已整定参数”；它们只是 RED 的起点。**
+**敏感性说明**：MO 重算值 `Kp_v = τm/(2·K·TΣ)` 与 `τm` 成正比、与 TΣ 成反比——TΣ 取 0.4 s 还是 0.6 s，`Kp_v` 相差约 1.5 倍；θ 是 TΣ 的一部分，须由 Stage 0 与 τm 一并实测，不得沿用旧 TΣ=0.2 s 假设。**任何人不得把上表数值直接烧进固件当作“已整定参数”；它们只是 RED 的起点。**
 
 ### 4.3 一个必须先做的算术：P-only 速度环为什么不够
 
-电压扰动使 V 速度偏差约 +10%。P-only 速度环残差 = 扰动／(1＋`Kp_v·K`)。要把残差压到 1%，需 `Kp_v·K ≈ 9`，即 V 的 `Kp_v ≈ 0.27`、H 的 `≈ 0.41` duty 每 counts/s——是 PI 设计值（§4.2）的约 12 倍。在 250 ms 量测延迟下，这个增益的相位裕度不足，必抖振。**结论：没有积分的速度环治不了电压漂移；积分不是可选项，是必要项。**
+电压扰动使 V 速度偏差约 +10%。P-only 速度环残差 = 扰动／(1＋`Kp_v·K`)。要把残差压到 1%，需 `Kp_v·K ≈ 9`，即 V 的 `Kp_v ≈ 0.27`、H 的 `≈ 0.41` duty 每 counts/s——远高于 MO 重算值（τm=0.3 s、TΣ≈0.4–0.6 s 时 V 约 0.007–0.011，见 §4.2 更正后数值）。在 250 ms 量测延迟下，这个增益的相位裕度不足，必抖振。**结论：没有积分的速度环治不了电压漂移；积分不是可选项，是必要项。**
 
 ---
 
@@ -207,7 +209,7 @@ H 速度在 44→53 V 全程 ±0%，而 V 速度 +7–12%。可能解释（按�
 
 - 当前主端点：Chi50 上行 spread 合并中位 **753 ms**（复跑＋复核 8 腿）；其中 session 均值漂移贡献约 300–400 ms、腿级残差约 150 ms（Phase 0 离线重算残差 std 142 ms）、量测本底约 150–250 ms（编码器 250 ms 更新＋BM 100 ms 量子）。
 - 理想速度环＋积分（假设完全消除系统性欠速，即 session 均值漂移清零）能把 spread 压到**残差＋本底水平，约 300–500 ms**——恰好压在 500 ms 门上下。
-- 现实速度环受 250 ms 编码器更新＋10 Hz 控制节拍限制，速度估计带噪、带宽仅约 0.4 Hz，能兑现理想值的 50–70% 已是不错，即 spread 可能落在 **450–650 ms**。
+- 现实速度环受 250 ms 编码器更新＋10 Hz 控制节拍限制，速度估计带噪、带宽仅约 0.4 Hz，能兑现理想值的 50–70% 已是不错，即 spread 可能落在 **450–650 ms**。（**合理但未证实的估计，非预测**：无机上 A/B 实测支撑，过门概率约 50% 同样是未证实的估计。）
 - **结论：补速度环是“可能把 spread 从 753 ms 拉到门附近”，不是“把 spread 打进 200 ms”。不保证过 500 ms 门。** 原因有三：① 量测本底（150–250 ms）是速度环消除不掉的——真实到达完全同步时，量测仍会报出约 ±150–250 ms 的表观 spread；② 腿级残差（142 ms std）来自起步散布与 T 堵转双峰，速度环只在运动后起作用，修不了起步段；③ H 的电压免疫机制未明，若 H 的速度环无 authority，H 晚到的部分就留下来。
 - 另外：速度环**修不了** 600 ms V 延迟尾部腿（量测本底，与 duty 控制律无关）、**修不了** T 起步双峰（静摩擦＋堵转，环只在运动后起作用）、**修不了** Chi 下行 V 落点 −89 系统性贴边（终端问题）。
 
@@ -223,7 +225,7 @@ H 速度在 44→53 V 全程 ±0%，而 V 速度 +7–12%。可能解释（按�
 - [3] Applied EE《PID for Motor Control》——离散 PID＋积分限幅＋微分滤波、速度环／位置环／级联结构、内环比外环快 1–10 kHz vs 100–1000 Hz、积分 windup。https://applied-ee.github.io/embedded/docs/motor-control/servo-position-control/pid-for-motor-control/
 - [4] Koren 交叉耦合控制（CCC）综述（ScienceDirect／Atlantis Press）——独立 PID（并行模式）遇扰动时无法保证同步，CCC 以同步误差补偿各轴，是 CNC 轮廓控制自 1980 年以来的标准结论；X–Y 平台实测 CCC 优于插补位置模式。https://www.sciencedirect.com/science/article/abs/pii/S1007021409700422 ；https://www.Atlantis-Press.com/journals/jrnal/125935163/view
 - [5] Patsnap 技术预研《Implement brushed dc motor feedback control under supply variation》等——直流电机稳态速度近似正比于端电压，10–30% 电源变化导致相近的空载速度变化；开环 PWM 不可靠；电源电压量测可实现前馈占空比补偿，在速度误差出现前抵消电源影响；级联 PI／PID＋电流／速度环是低成本基线。https://eureka.patsnap.com/report/implement-brushed-dc-motor-feedback-control-under-supply-variation
-- [6] Lund 大学《Lecture 7: Anti-windup and friction compensation》（FRTN05）——条件积分与 back-calculation 抗饱和（`Tt = Ti` 或 `√(Ti·Td)`）、静摩擦极限环（积分爬升→突破→超调→再粘住）、摩擦补偿（积分须谨慎、dither、死区前馈）。http://archive.control.lth.se/media/Education/EngineeringProgram/FRTN05/2014/lec07_2014.pdf
+- [6] Lund 大学《Lecture 7: Anti-windup and friction compensation》（FRTN05）——条件积分与 back-calculation 抗饱和（`Tt = Ti` 或 `√(Ti·Td)`）、静摩擦极限环（积分爬升→突破→超调→再粘住）、摩擦补偿（积分须谨慎、dither、死区前馈）。http://archive.control.lth.se/media/Education/EngineeringProgram/FRTN05/2014/lec07_2014.pdf （2026-12-11 第二次 review 后更正：`Tt = Ti` 只是该讲义引述的常用启发式；Caparroz 等 2026 预印本 arXiv:2606.01959v1 指出该启发式常不能给出满意性能，最优规则为 `Tt<Ti`、小饱和比时瞬时反算；spec §2.2 已按此更正。该预印本未经同行评审。）
 - [7] Robotics Project Hub《Closed-Loop Wheel Velocity Control With Encoders》——不要用单 tick 差分算速度（量化方波 ±100% 纹波）；三法：降速采样、边沿间计时、低通速度估计；前馈先行（`pwm ≈ kS·sign(v) + kV·v`，十分钟标定）。https://www.roboticsprojecthub.com/tutorials/wheel-velocity-pid-closed-loop/
 - [8] ECE 481《Digital Control Systems》（Lund／Sibelius 笔记）——速度型 PID 防 windup、back-calculation 抗饱和、静摩擦补偿（dither／脉冲注入／死区补偿）。https://mdf.sibeliusp.com/1249/ece481/
 
