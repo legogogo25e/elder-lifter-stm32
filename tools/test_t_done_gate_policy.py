@@ -13,6 +13,19 @@ reaching the 375 intermediate anchor (6/10 artifact legs).
   tgate=1: allowed only when terminal-eligible (final leg, same
     predicate as terminal cut); otherwise the stall path must fall
     through to the existing REDRIVE branch.
+
+Revision (2026-12-11 22:44 HKT, user-approved, spec Sec.21): the
+first tgate version fell through to REDRIVE on non-terminal stall,
+burning budget=2 and escalating boost to ~69 duty at T=286, then
+wedging T at the 381 hard limit (landing err +119, kill). Revised
+policy cc_t_stall_action(terminal_eligible, within_tol):
+  DONE=0 latch done; HOLD=1 non-terminal hold (keep driving, no
+  budget, no boost, no retry-exhausted); REDRIVE=2 existing path.
+  tgate=0: within_tol->DONE else REDRIVE (current, any eligibility).
+  tgate=1 terminal: same as tgate=0 (terminal recovery preserved).
+  tgate=1 non-terminal: always HOLD.
+Boost application cc_t_boost_allowed(terminal_eligible):
+  tgate=0 or terminal -> 1; tgate=1 non-terminal -> 0.
 """
 import pathlib, re, subprocess, tempfile, unittest
 
@@ -37,6 +50,17 @@ int main(void){
   printf("gate_lo=%.0f x=0\n", Actuator_Get_T_Done_Gate());
   printf("allow_nonterm_lo=%d allow_term_lo=%d\n",
     cc_t_done_allowed(0), cc_t_done_allowed(1));
+  /* Revision policy: DONE=0 HOLD=1 REDRIVE=2 */
+  Actuator_Set_T_Done_Gate(0);
+  printf("act0_nt_in=%d act0_nt_out=%d act0_t_in=%d act0_t_out=%d boost0_nt=%d boost0_t=%d\n",
+    cc_t_stall_action(0,1), cc_t_stall_action(0,0),
+    cc_t_stall_action(1,1), cc_t_stall_action(1,0),
+    cc_t_boost_allowed(0), cc_t_boost_allowed(1));
+  Actuator_Set_T_Done_Gate(1);
+  printf("act1_nt_in=%d act1_nt_out=%d act1_t_in=%d act1_t_out=%d boost1_nt=%d boost1_t=%d\n",
+    cc_t_stall_action(0,1), cc_t_stall_action(0,0),
+    cc_t_stall_action(1,1), cc_t_stall_action(1,0),
+    cc_t_boost_allowed(0), cc_t_boost_allowed(1));
   return 0;
 }
 '''
@@ -78,6 +102,27 @@ class TDoneGatePolicy(unittest.TestCase):
         self.assertEqual(self.v["gate1"], 1)
         self.assertEqual(self.v["allow_nonterm1"], 0)
         self.assertEqual(self.v["allow_term1"], 1)
+
+    def test_revision_tgate0_current_behaviour(self):
+        # DONE=0, REDRIVE=2 regardless of eligibility; boost allowed.
+        self.assertEqual(self.v["act0_nt_in"], 0)
+        self.assertEqual(self.v["act0_nt_out"], 2)
+        self.assertEqual(self.v["act0_t_in"], 0)
+        self.assertEqual(self.v["act0_t_out"], 2)
+        self.assertEqual(self.v["boost0_nt"], 1)
+        self.assertEqual(self.v["boost0_t"], 1)
+
+    def test_revision_tgate1_nonterminal_hold(self):
+        # HOLD=1 both within and outside tolerance: no done latch,
+        # no budget burn, no boost escalation, no retry-exhausted.
+        self.assertEqual(self.v["act1_nt_in"], 1)
+        self.assertEqual(self.v["act1_nt_out"], 1)
+        self.assertEqual(self.v["boost1_nt"], 0)
+
+    def test_revision_tgate1_terminal_unchanged(self):
+        self.assertEqual(self.v["act1_t_in"], 0)
+        self.assertEqual(self.v["act1_t_out"], 2)
+        self.assertEqual(self.v["boost1_t"], 1)
 
     def test_setter_clamp(self):
         self.assertEqual(self.v["gate_hi"], 1)

@@ -68,8 +68,9 @@ void Actuator_Set_Lead_Trim_T(float value);
    behaviour; setter clamps 0..800. */
 float Actuator_Get_H_Advance(void);
 void Actuator_Set_H_Advance(float value);
-/* t_done_gate (spec 2026-12-11 Sec.19): default 0 = current
-   behaviour; setter clamps 0..1. */
+/* t_done_gate (spec 2026-12-11 Sec.19, revised Sec.21): default 0
+   = current behaviour; setter clamps 0..1. tgate=1 non-terminal
+   T stall holds (no done/budget/boost), terminal unchanged. */
 float Actuator_Get_T_Done_Gate(void);
 void Actuator_Set_T_Done_Gate(float value);
 uint8_t Actuator_Get_State(void);

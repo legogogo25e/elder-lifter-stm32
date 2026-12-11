@@ -1062,6 +1062,27 @@ void Actuator_Set_T_Done_Gate(float v){
 static uint8_t cc_t_done_allowed(uint8_t terminal_eligible){
   return (cc_t_done_gate<0.5f || terminal_eligible)?1:0;
 }
+/* tgate revision (2026-12-11 22:44 HKT, user-approved, spec Sec.21,
+   Refs #4): first tgate fell through to REDRIVE on non-terminal
+   stall, burning budget=2 and escalating boost to ~69 duty at
+   T=286, then wedging T at the 381 hard limit (err +119, kill).
+   Stall-window action: DONE=0 latch done, HOLD=1 non-terminal hold
+   (keep driving at cruise+P duty; no done latch, no budget burn,
+   no boost rise, no retry-exhausted), REDRIVE=2 existing path.
+   tgate=0 or terminal-eligible: within_tol->DONE else REDRIVE
+   (current behaviour exactly, terminal recovery preserved).
+   tgate=1 non-terminal: always HOLD. Boost is likewise not
+   applied while tgate=1 non-terminal. */
+#define CC_T_STALL_DONE 0
+#define CC_T_STALL_HOLD 1
+#define CC_T_STALL_REDRIVE 2
+static uint8_t cc_t_stall_action(uint8_t terminal_eligible, uint8_t within_tol){
+  if(cc_t_done_gate>=0.5f && !terminal_eligible) return CC_T_STALL_HOLD;
+  return within_tol?CC_T_STALL_DONE:CC_T_STALL_REDRIVE;
+}
+static uint8_t cc_t_boost_allowed(uint8_t terminal_eligible){
+  return (cc_t_done_gate<0.5f || terminal_eligible)?1:0;
+}
 /* Predicted settle offset vs reference completion, ms.
    V/H: P-lag (feedforward vs fitted duty->speed affine
    speed=alpha*(duty-duty0), saturated at the P clamp,
@@ -2049,7 +2070,7 @@ static float b1_axis_duty(int i, float progress){
       }
     }
   }else if(i==1 && ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=cc_h_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
-  else if(i==2){ if(ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0) duty+=b1_t_boost; }
+  else if(i==2){ if(ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0 && cc_t_boost_allowed(ph_terminal_eligible(i,dir,rem_along))) duty+=b1_t_boost; }
   if(ph_active && i==2){ if(duty<0)duty=0; }
   else { float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; }
   /* voltage_scale, T axis only (spec §2.5; H stays closed): inside the
@@ -2071,7 +2092,9 @@ static float b1_axis_duty(int i, float progress){
         b1_t_stall_start=now; b1_t_stall_ref=gl_gated[i];
         if(progress>CC_T_STALL_MIN_PROGRESS) b1_t_boost=0;
         if(progress<=CC_T_STALL_MIN_PROGRESS){
-          if(fabsf(rem)<=x->target_tolerance && cc_t_done_allowed(ph_terminal_eligible(i,dir,rem_along))){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
+          uint8_t act=cc_t_stall_action(ph_terminal_eligible(i,dir,rem_along), (fabsf(rem)<=x->target_tolerance)?1:0);
+          if(act==CC_T_STALL_DONE){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
+          else if(act==CC_T_STALL_HOLD){ /* spec Sec.21: non-terminal stall keeps driving; window already rolled above, budget/boost untouched */ printf("GLITCH HOLD %s tick=%lu rem=%.0f stall-nonterm\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
           else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; b1_t_stall_start=0; b1_t_boost+=20.0f; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
           else { b1_terminal_warn(i, "retry-exhausted", rem, "stall"); return 0; }
         }
