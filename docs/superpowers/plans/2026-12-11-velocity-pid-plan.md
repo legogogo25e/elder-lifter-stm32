@@ -131,3 +131,13 @@
 
 - 每阶段保留试验固件 bin 副本与 SHA256；kill 即回滚到 debugpwr `9e339bad…` 并在报告中注明。
 - **本次任务的停步点**：写完 spec＋plan、commit、push、远端 diff 核对、issue #4 留言后即停步汇报；不进 RED、不改固件、不烧录、不跑板上测试。Stage 0 的启动须用户在收到本 plan 后另行拍板（尤其 BMS float 电压取值的单独批准，spec §3）。
+
+## 9. 并联型 H 轴整定 ladder（2026-12-11，用户拍板后新增）
+
+工作形式定案见 spec §12：并联型为工作形式，标准型保留可切换。Stage 1 整定按以下 ladder 执行（预注册，判据与 kill 规则见 spec §12，不重复）：
+
+1. **Kp-1 档**：Kp_v 0.008、Ki_v=0，A 臂 Kp_v=0.004 对照，panel＋Chi50 ABAB 交错（4 批 16 腿）。过门（无 kill、落点全入容差）才进下一档；该档结果先记录再继续。
+2. **Kp-2 档**：Kp_v 0.016、Ki_v=0，A 臂 Kp_v=0.008 对照，同跑序。
+3. **Ki-1 档**：最高过门 Kp 上引入 Ki_v=0.012，A 臂同 Kp、Ki_v=0 对照，同跑序。
+4. 每批核中继健康（session 开、dropped／queue 计数、BM 缺口 ≤200 ms、0 重启／panic）；异常停步汇报，不自行拉 TF 全量。逐腿 CSV 存本轮证据目录，不覆盖 stage0／stage1／两形式对比的 CSV。
+5. 交付中文报告（每档每次运行数据列表、log／TF 段／固件 SHA 引用、抽查或全查声明、未测项），commit＋push＋远端逐字节 diff 核对＋issue #4 留言；完成后停步汇报等裁决，不自行进 Stage 2（T）／Stage 3（V）。
