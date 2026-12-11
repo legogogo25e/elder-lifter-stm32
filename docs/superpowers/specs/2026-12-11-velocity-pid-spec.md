@@ -570,3 +570,34 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 护栏：kill 规则不变（§18.2：V 平滑任一恶化/计分段 WARN/FAULT 即停，home 段 WARN 记录并继续，落点超容差停步，尾事件单独计数）；每批核对板状态、电压与中继健康并写 `progress.md`；**电压降至 42.0 V 即停，不深放**。
 - 单次连续采集上限（写死）：**总批数 ≤30 批（含已跑批次）或连续运行时长 ≤75 分钟（自首批 vbin48-a1 开始计），先到者停步汇报**。依据：实测电压下降约 0.01 V/批（48.77→48.72 V，3 批），30 批约降 0.2–0.3 V、历时约 65 分钟，可得同档密集样本与电压斜率估计；跨整档（1 V）需约 100 批/3.5 小时，超出单次无人值守连续运行的合理边界（电机温升与现场看护未测），到限由用户裁决是否续跑下一段。用户未另行指示前按此上限执行。
 - 收尾：板置中性回读确认（hadv=htrim=ttrim=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.000、piform 0），静止、输出 0、无 FAULT/WARN，未关机。中文报告（计划修订＋连续采集逐腿数据＋数据集覆盖档位）、commit+push、远端逐字节 diff 核对、issue #4 留言（Refs #4）。L4/final test/带载不跑，TF 全量不拉。
+
+## 19. T 假早停稳诊断与 panel 上行残余：离线结论与预注册（2026-12-11，§18 连续采集后；上板前写死）
+
+**一句话结论：T 伪影主因是控制侧误锁 done（6/10 腿），不是计分口径；panel 上行残余需 hadv 再步进至 800。本节预注册组合干预（T done 门控变量 tgate＋hadv 800）A/B，冻结 oracle 不动。**
+
+### 19.1 T 伪影逐腿诊断（全查 83 条 panel 上行腿，332 腿数据集＋原始捕获）
+
+- 全查理由：伪影率与成因决定改控制还是改口径，须全样本。数据：`voltage-bin-collection/legs.csv`（332 腿）＋各轮 captures 原始 BM 行逐腿重算 T 序列（证据 `t-artifact-panel-residual-2026-12-11/diag_all_panel_up.py/.txt`、`diag_t.py/.txt`、`panel_up_all.json`）。伪影（spread>3000 ms）共 10 腿，全部在 panel 上行（10/83），其余三组 0/249。
+- **Y 型早停锁 done（6/10，主因，控制侧）**：trim1-b2-ht450、hadv1-b3/b6、vbin48-a5/b5/b7。T 上行蠕动至 255–280 counts（终值 261±20 容差带内）后输出归零、再未驱动，Tmax 255–280，中间锚点 375 从未到达；捕获事件均为 `GLITCH DONE T rem=-8..-19 still`（约腿始后 7.5 s）。机制（`Actuator_Control.c` T stall 窗，约 2042–2062 行）：1 s 窗内进度 ≤2 counts 且 |rem|≤容差（对**最终**目标）即锁 `b1_done`，不看当前参考是否已进终端腿；done 恢复只在 |rem|>容差时触发，rem 停在容差内故永不重驱。正常腿同窗 rem 约 -36（T 已越过 281）走 REDRIVE 继续至 323–380。竞速条件：T 蠕速慢（电压下降/trim 延长 phase）时在越过容差带上沿前先触发 stall 窗。伪影率：PI 历史轮 2/42（全为 X 型）、lead-trim 1/13、hadv 3/13、voltage-bin 4/15；Y 型按臂 B 4/13、trim-only 1/12、A 1/14、PI 历史 0/42——随电压 49.7→48.6 V 与 trim/hadv 配置上升，与蠕速变慢一致（电压与配置混杂，不单独归因）。编码器平台不是主因：Y 型输出归零后 T 真停（8–15 s 非零输出样本 0/70），是真停后被锁、不是读数骗过。
+- **X 型计分口径伪影（4/10，次因）**：kp1-b1、vki1-b1、hadv1-a6、vbin48-b6。T 正常升至 352–376 再返回，途中慢速穿过终值±2 带持续 ≥500 ms，host 计分器「首次进入终值±2 持续 ≥500 ms」（`tools/panel_score.py` settle()）记为停稳，之后 T 离开终值带约 10 s。按「最后离开终值带后首次进入」重算，此 4 腿 spread 为 1096/296/396/200 ms。**此口径修正属冻结 oracle 变更，须用户裁决，本轮不改计分器、不改 oracle**；报告双口径并列（冻结口径为主、X 型重算为敏感性）。
+- 修法选项：(i) 控制侧门控（本轮采用）：T stall/still-done 仅在终端腿资格成立（`ph_terminal_eligible`，与 cut 门控同源）时才可锁 done，非终端腿走既有 REDRIVE boost 继续跟随参考；运行时变量默认关。(ii) 计分侧改停稳定义为最后入带（oracle 变更，待用户裁决，不在本轮）。(iii) 提高 T 蠕速/boost（治标、改终端手感，不取）。主因是控制侧，故不上报停步等口径裁决，按 (i) 实施；X 型残余率预计约 1/20 腿量级，双口径报告。
+
+### 19.2 panel 上行残余分解（B 臂 hadv450）
+
+- hadv 实际提前量：hadv 轮 trim-only→B，H cap 区入口（rem≤1400，H≥4003）11.086–11.186 s→10.685–10.789 s，提前约 500 ms（剂量 450、vH 900→约 933）；cap 区遍历 4.30–4.76 s 两臂同量级（cap 公式绑定，hadv 不改变）；H 停稳中位 15944→15642 ms，净提前 302 ms（0.67 ms/ms 剂量）。trim 延长 phase 净效应：A（全关）V 停稳约 15141 ms，B（trim+hadv）约 15447 ms，V 变慢约 300 ms 抵消部分 H 提前——H−V 改善小于 H 绝对提前，属 §16 已知取舍。
+- 与 hadv 轮 400.5 ms 对照：voltage-bin B 剔伪影 spread 中位 704 ms（n=4），差异构成——T 停稳中位 15070 vs hadv 轮 15442 ms（T 早约 372 ms，T−V 中位 -460 vs -100），H 停稳中位 15743 vs 15642（晚约 100 ms），V 同量级；电压 48.61–48.70 vs 48.80–48.92 V，样本 n=4 vs 4，伪影剔除口径相同（spread>3000 剔除）。即残余主项是 T 相对早到＋H 仍晚约 295 ms（H−V 剔伪影中位），spread 由 H−T 决定。
+- 再压约 250 ms 的剂量：按实测剂量反应 0.67 ms/ms，需 hadv 再 +373 ms；setter 上限 800，取 **hadv=800**（+350，预计 H 停稳再提前约 235 ms，H−V 中位约 +60、spread 中位预计约 470 ms，裕量薄、如实标注）。vH 约 956 counts/s（+6.2% 对 900），H 巡航 duty 约 55 有余量，cap 遍历与落点机制不变，落点超容差即 kill。备选 ttrim 负步进延后 T 无剂量反应数据支撑，不取。
+
+### 19.3 实施形式：运行时变量 tgate（默认 0 = 现行行为）
+
+- 新增变量 `t_done_gate`，默认 **0**（与现行固件 `3fba199f…` 行为等价，重启回 0）；命令 `tgate:<0|1>` 写（钳制 0..1）、`tgate?` 读、`pid:1` 打印。生效：tgate=1 时 T 轴 stall/still 路径的 done 锁定须 `ph_terminal_eligible(2,dir,rem_along)` 成立，否则走既有 REDRIVE 分支（budget/boost 不变）；cut-settle-done 路径已有 eligible 门控不动；V/H 不动；非 phase 模式 eligible 恒真、行为不变。代码范围 `Actuator_Control.c/.h`＋`Debug_Serial.c` 仅新增 `tgate:` 解析。行尾先查、改后核 diff 与 CRLF/LF 计数，不整档翻转。
+- TDD：先写 host RED `tools/test_t_done_gate_policy.py`（抽 stall-done 判定：tgate=0 时非终端腿容差内 stall 仍锁 done＝现行；tgate=1 时非终端腿不锁、走 redrive；终端腿两档均锁；setter 钳制），RED 后实施至 GREEN；跑受影响与全量 host 测试（慢速/缺数据项标注），全过才编译烧录。
+
+### 19.4 A/B 跑序、样本、判据（写死）
+
+- 配置两臂同：`piform:0`、`kpv:0`、`kiv:0`、`pien:2`、`vscale:1.0`、`htrim:450`、`ttrim:100`；A 臂 `hadv:450`＋`tgate:0`（现行 B 配置对照），B 臂 `hadv:800`＋`tgate:1`（组合干预；归因靠机制指标：H cap 区入口时刻、Tmax、DONE-still 事件、伪影分型，不只靠 spread）。逐命令验回显。
+- 冒烟：新固件烧录后先 A 配置 panel+Chi50 各 1 轮不计分，与现行 B 同级（无 FAULT/WARN、落点入容差）才进 A/B；异常停步回滚 `3fba199f…`（bin 保留核 SHA）。
+- 跑序：每批 panel repeat 50/50＋Chi50 repeat 50/50（4 计分腿，home 不计分）；**ABAB 交错共 12 批**（A1 B1 … A6 B6），每臂 panel 上行 6 腿、Chi50 上行 6 腿。逐腿记 BMS 电压（缺失标未测）并入数据集 `legs.csv`（新来源轮次标注、tgate 记入备注或新字段如实标注）；每批核中继健康（session、计数器、运动段 BM 缺口 >200 ms/缺 BM >1%/缺 SCORE 整批重跑）、TF rotate 备份不拉全量、每批中文进度写证据 `t-artifact-panel-residual-2026-12-11/progress.md`。电压 ≤42.0 V 即停不深放；机器连续跑轨迹、电压被动下降为正常场景。
+- 主判据：panel 上行 spread 中位对 500 ms 门，**含/剔伪影双口径都报**（冻结口径为主）；判读须中位过门且分布支持（超门占比不高于 A、均值同向），单批不宣称。次判据：Chi50 上行不恶化（B 中位 ≤500 ms 且不劣于 A 中位 +100 ms；hadv 几何门控使 Chi plan 不变、tgate 只动 T 非终端 done，预期同分布）；伪影率与 Y 型事件数（Tmax<300 或非终端 DONE-still）逐臂报告。
+- Kill 不变：V 延迟 ≤500 ms、停顿 0、CV ≤0.15、jerk ≤950 任一恶化即停；计分段 WARN/FAULT 即停，home 段 WARN 记录继续；落点超容差（V±100/H±30/T±20）停步；尾事件单独计数仍停步汇报。触发 kill 即变量置中性（hadv/htrim/ttrim/tgate=0）、板置中性、停步汇报，不自行续跑。
+- 收尾：板置中性回读（hadv=htrim=ttrim=tgate=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.000、piform 0），静止、输出 0、无 FAULT/WARN，记录坐标/电压/TF 段/固件 SHA，不关机。L4/final test/带载不跑。trim/hadv/tgate 不烧入默认值，是否改默认待用户裁决。

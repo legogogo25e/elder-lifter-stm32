@@ -206,3 +206,13 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 1. 连续跑 panel＋Chi50、A/B 批次交替，电压随运行自然下降逐腿记 BMS 归档；原被动等待与排程触发机制（§15 第 4 项）作废不建。已跑批次保留，编号连续。
 2. 上限：总批数 ≤30（含已跑）或连续 ≤75 分钟先到者停；电压 ≤42.0 V 即停；kill 照 spec §18.2；每批板状态/电压/中继健康写 `progress.md`。
 3. 到限或 kill 后：重建全字段数据集与覆盖表，中文报告（修订＋逐腿数据＋覆盖档位＋偏移/巡航随电压趋势），commit+push＋远端逐字节 diff＋issue #4 留言；板置中性回读、不关机，停步汇报等裁决是否续跑。
+
+## 16. T done 门控＋hadv 步进实施与 A/B 执行（2026-12-11，预注册见 spec §19）
+
+1. **离线诊断先行**：332 腿数据集全查 panel 上行 83 腿＋伪影 10 腿原始捕获 T 序列分型（Y 型控制侧早停锁 done 6/10、X 型计分口径 4/10）；panel 残余分解（hadv 剂量反应 0.67 ms/ms、cap 遍历不变、T 早到主项）；脚本与输出存证据 `t-artifact-panel-residual-2026-12-11/`。X 型口径修正属 oracle 变更、待用户裁决，本轮不改计分器。
+2. **预注册先行**：spec §19＋本节 commit+push+远端下载逐字节 diff 核对一致后才改固件。
+3. **TDD RED**：写 `tools/test_t_done_gate_policy.py`（tgate=0 现行等价；tgate=1 非终端腿 stall 不锁 done 走 redrive、终端腿仍锁；钳制 0..1），先跑确认 RED，再实施变量＋命令＋门控至 GREEN；跑受影响与全量 host 测试（慢速/缺数据项标注），全过才编译。改后核 diff 行数与 CRLF/LF 计数。
+4. **编译烧录**：`Debug/` 下 `make all` 后手动 objcopy，记 SHA256/大小；保留现行 bin `3fba199f…` 回滚；Geek `swd.connect`→`stm32.flash_file`（workspace 相对路径带 sha256）→轮询 `flash_status` done→`swd.disconnect`；烧后重发 `debug:1`/`actuator_debug:1`，核 tgate 回显与 pid 打印；上板前核 Geek/relay/TF 段/坐标/电压/变量回读。
+5. **冒烟**：A 配置（htrim450/ttrim100/hadv450/tgate0）panel+Chi50 各 1 轮不计分，同级才进 A/B；异常回滚停步。
+6. **A/B**：ABAB 12 批（A hadv450/tgate0，B hadv800/tgate1；两臂 trim 450/100、PI 关、vscale=1.0），每批 panel+Chi50 4 计分腿，逐腿记电压入 `legs.csv`、每批中继健康与 TF rotate、中文进度写证据 `progress.md`；主判据 panel 上行 spread 中位对 500 ms 门（双口径），次判据 Chi50 上行不恶化；kill 照 spec §19.4，触发即变量置中性停步。电压 ≤42.0 V 即停。
+7. **交付**：中文报告（诊断分型＋残余分解＋逐批逐腿数据列表、log/TF 段/固件 SHA、抽查/全查声明、未测项），证据存 `t-artifact-panel-residual-2026-12-11/`，commit+push+远端逐字节 diff 核对＋issue #4 留言（Refs #4）；收尾板置中性回读、不关机，停步汇报。
