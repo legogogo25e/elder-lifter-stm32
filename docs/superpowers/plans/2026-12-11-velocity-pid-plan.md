@@ -192,3 +192,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 5. **冒烟**：hadv=0、trim 450/100 panel+Chi50 各 1 轮不计分，与 §16 B 臂同级才进 A/B；异常停步回滚汇报。
 6. **A/B**：ABAB 12 批（A hadv=0，B hadv=450；两臂 trim 450/100、PI 关、vscale=1.0），每批 panel+Chi50 4 计分腿，每臂 panel 上行 ≥6 有效腿；逐腿记电压、每批中继健康与 TF rotate、中文进度写证据 `progress.md`；主判据 panel 上行中位对 500 ms 门，次判据 Chi50 上行保持过门不恶化；kill 照 spec §17.3，触发即变量置 0 停步。
 7. **交付**：中文报告（离线量化＋实施＋逐批逐腿数据列表、log/TF 段/固件 SHA 引用、抽查/全查声明及理由、未测项），证据存 `panel-up-h-advance-2026-12-11/`，commit+push+远端逐字节 diff 核对＋issue #4 留言（Refs #4）；收尾板置中性回读确认、不关机，停步汇报等裁决。
+
+## 15. 电压分档采集执行（2026-12-11，用户拍板；预注册见 spec §18）
+
+1. **预注册先行**：spec §18＋本节 commit+push＋远端下载逐字节 diff 核对一致后才上板跑运动。电池只被动记录、不调整电压；trim/hadv 运行时变量不烧入默认；不改固件代码。
+2. **数据集构建（离线）**：证据目录 `voltage-bin-collection/`（`~/workspace/goals/elder-lifter-stm32-controller/hidden_files/` 下）；脚本把六轮历史腿（H ladder 16、续跑 32、V 轴 72、Ki 48、lead-trim 52、hadv 52）按 spec §18.3 全字段格式并入 `legs.csv`，标注来源轮次与臂别分类，缺失标未测；生成 `coverage.json` 逐档覆盖表。全查理由：覆盖判定决定是否触发采集，须逐腿核 BMS 入档。
+3. **当前档采集**：开工重新核实板状态与中继健康、TF rotate 备份；当前约 48.8 V（48 档）ABAB 跑 panel＋Chi50（A 全关 vs B htrim450/ttrim100/hadv450，PI 关、vscale=1.0），至两臂主判据（Chi50 上行、panel 上行）48 档实测有效腿均 ≥3 或 8 批上限；逐腿记 BMS（缺失标未测）、每批中文进度写 `progress.md`、kill 照 spec §18.2。
+4. **后续触发机制**：写判定脚本（读 `coverage.json`＋当前电压/板状态 → 触发/不触发），dry-run 验证（已覆盖档不触发、模拟未覆盖电压触发）后，经现有 cron 机制建 goal 排程（约 15 分钟一查、无触发静默、触发后按 spec §18.5 采集并中性恢复、失败/kill 停步汇报不重试）；需批准而未获批时如实汇报未启用。
+5. **交付**：中文报告（计划＋当前档逐腿数据列表＋数据集覆盖＋机制状态、log/TF 段/固件 SHA 引用、抽查/全查声明、未测项），commit+push＋远端逐字节 diff 核对＋issue #4 留言（Refs #4）；收尾板置中性回读确认、不关机；L4/final test/带载不跑，TF 全量不拉。停步汇报等裁决。
