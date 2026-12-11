@@ -166,3 +166,10 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 ### 11.1 Kill 停步后批准续跑补满（2026-12-11 19:01 HKT，用户批准）
 
 首轮跑到第 9 批 A5（Ki_v=0 对照臂）chi50_up jerk=995.3 >950 触发 kill 停步（commit `5edd282`，样本未满：Chi50 上行 A 5 腿、B 4 腿）。**用户于 2026-12-11 19:01 HKT 批准续跑剩余 B5／A6／B6 三批**，补满每臂 Chi50 上行 ≥6 腿；配置、判据、kill 规则照 §11 与 spec §14 不变，证据同目录续写、legs.csv 追加、每批中文进度写入 progress.md。续跑中再触发 kill 立即停步、不自行再续，汇报等裁决。合并全样本判读，交付中文报告（更新或新增续跑报告，注明与上一轮关系），commit＋push＋远端逐字节 diff 核对＋issue #4 留言；收尾板置中性回读确认、不关机，停步汇报等裁决。
+
+## 12. 停稳分解诊断执行记录（2026-12-11，离线，不跑板）
+
+1. 合并四轮 legs.csv 共 168 计分腿逐腿分解三轴停稳时刻（全查：三轴齐全 168/168，spread 复算 167/168 与 host 一致，1 腿 traveled 口径差异标注；2 腿 panel 上行 T 假早停稳伪影标注并做剔除敏感性）。脚本与逐腿表存证据目录 `settle-decomposition-2026-12-11/`。
+2. 结论（spec §15）：最晚轴为 H（四组 26–39/42），H−V 中位 +302 至 +601 ms；T 完美对齐预算 Chi50 上行仅 −88 ms（600→512，仍超门），固定偏移对齐预算 −294 ms（→306，留一 308）。裁决固定偏移主导，T 估计器路线不启动。
+3. 开工板状态核实（2026-12-11 19:23 HKT 前后）：Geek `homelink-6dec20` online；中继 session 初查 closed（idle），经既有 token 文件 `relay.session` 重开至 open（token 值不入任何文件/报告）；TF 当前段 2221（`20261211-192345-00002221.LOG`，dropped_records=0，queue_overflow_dropped=68 累计）；板静止 0/4590/121、输出全 0、无 FAULT/WARN（证据 `captures/precheck.log`）；piform 0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.000；预检窗 BMS 未出现，电压未测（最后实测 49.15 V，Ki 轮 b6 批）。
+4. 下一步按 spec §16 预注册实施固定偏移对齐；诊断结论先行 commit+push+远端逐字节 diff 核对，预注册再 commit 后才上板。
