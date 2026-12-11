@@ -26,6 +26,10 @@ void Set_vkp(float value);
 void Set_vki(float value);
 void Set_vkd(float value);
 void Show_PID(void);
+/* voltage_scale (spec 2026-12-11 Sec. 2.5): startup-window feedforward
+   scale, default 1.0, clamped 0.85-1.20 by the setter. */
+float Actuator_Get_Voltage_Scale(void);
+void Actuator_Set_Voltage_Scale(float value);
 uint8_t Actuator_Get_State(void);
 void Actuator_Set_Output(uint8_t motor, int8_t output);
 void Actuator_Manual_Output(uint8_t motor, int8_t output);

@@ -619,6 +619,31 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
 #ifndef CC_A4_MOVE_COUNTS
 #define CC_A4_MOVE_COUNTS 3.0f
 #endif
+/* voltage_scale (spec 2026-12-11 §2.5, Refs #4): startup-delay
+   compensation variable. Default 1.0; settable via debug `vscale:`
+   (setter clamps 0.85-1.20) and readable via `vscale?` / `pid:`.
+   Formula is FIXED, tuning changes only this value, never the
+   formula: inside the startup window duty_ff x voltage_scale and
+   the a4 floor x the same scale; the instant the window exits the
+   effective scale returns to 1.0 and cruise duty_ff is never scaled.
+   H axis scaling stays closed (spec §6.2). Live BMS sampling is NOT
+   wired here: spec §3 needs separate user approval to touch BMS.c,
+   so until then the variable is set explicitly and Stage 0 passive
+   data collection keeps it at 1.0. */
+#ifndef CC_VOLTAGE_SCALE_MIN
+#define CC_VOLTAGE_SCALE_MIN 0.85f
+#endif
+#ifndef CC_VOLTAGE_SCALE_MAX
+#define CC_VOLTAGE_SCALE_MAX 1.20f
+#endif
+static float cc_voltage_scale = 1.0f;
+float Actuator_Get_Voltage_Scale(void){ return cc_voltage_scale; }
+void Actuator_Set_Voltage_Scale(float v){
+  if(v<CC_VOLTAGE_SCALE_MIN) v=CC_VOLTAGE_SCALE_MIN;
+  if(v>CC_VOLTAGE_SCALE_MAX) v=CC_VOLTAGE_SCALE_MAX;
+  cc_voltage_scale=v;
+}
+static void cc_vel_pi_reset(void); /* defined before b1_axis_duty */
 static float cc_v_hist_pos[4];
 static uint32_t cc_v_hist_tick[4];
 static uint8_t cc_v_hist_n=0;
@@ -1452,7 +1477,7 @@ static uint8_t b1_plan(void){
   { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
   float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+vt*CC_T_FF_K,CC_T_DUTY_FLOOR,95);
-  gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset(); sc_open();
+  gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset(); cc_vel_pi_reset(); sc_open();
   return 1;
 }
 
@@ -1546,7 +1571,7 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0;
   b1_cruise_duty[1]=b1_clamp(15+plan.speed[1]*0.045f,18,95);
   b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+plan.speed[2]*CC_T_FF_K,0,95);
-  gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset();
+  gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset(); cc_vel_pi_reset();
   ph_active=1;
   current_state=SYSTEM_MOVING;
   for(int i=0;i<3;i++) a[i]->state=SYSTEM_MOVING;
@@ -1596,6 +1621,33 @@ static uint8_t ph_terminal_eligible(int i, float dir, float rem_along){
   if((int)dir!=ph_final_dir[i]) return 0;
   if((gl_gated[i]-ph_final_leg_start[i])*(float)ph_final_dir[i]<0) return 0;
   return (rem_along>=-100.0f && rem_along<=2000.0f)?1:0;
+}
+/* Startup-window predicate (spec §2.5, aligned with the a4 window):
+   per leg/phase start until first motion >=3 counts or 600 ms timeout,
+   whichever comes first, gate fresh. V uses the verbatim a4 condition
+   inside b1_axis_duty; this predicate serves T and the PI freeze.
+   H axis scaling is closed (spec §6.2): always 0 here. */
+static uint8_t cc_startup_window_active(int i){
+  if(i==1) return 0;
+  uint32_t start_tick=ph_active?ph_leg_start_tick[i]:b1_seg_start;
+  float start_pos=ph_active?ph_leg_start_pos[i]:b1_start[i];
+  uint32_t el=HAL_GetTick()-start_tick;
+  float disp=fabsf(gl_gated[i]-start_pos);
+  return (el<=(uint32_t)CC_A4_WINDOW_MS && disp<CC_A4_MOVE_COUNTS && gl_age[i]<=2)?1:0;
+}
+/* Velocity-PI freeze point (spec §2.5): the full velocity PI is NOT
+   implemented yet (Stage 1) and no dead-code PID is revived. The
+   integrator array exists only so the window rule is testable: it is
+   reset to 0 at plan start, frozen (never written) inside the startup
+   window, and starts from 0 on window exit with no feedforward
+   compensation preloaded. Until Stage 1 lands, the output is forced
+   to 0 both inside and outside the window. */
+static float cc_vel_pi_int[3]={0.0f,0.0f,0.0f};
+static void cc_vel_pi_reset(void){ for(int k=0;k<3;k++) cc_vel_pi_int[k]=0.0f; }
+static float cc_vel_pi_output(int i){
+  if(cc_startup_window_active(i)) return 0.0f; /* frozen in window */
+  (void)cc_vel_pi_int[i];
+  return 0.0f; /* PI not implemented yet (Stage 1); output forced 0 */
 }
 static float b1_axis_duty(int i, float progress){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
@@ -1697,7 +1749,12 @@ static float b1_axis_duty(int i, float progress){
     { uint32_t el=HAL_GetTick()-b1_seg_start;
       float disp_along=(gl_gated[0]-b1_start[0])*dir;
       if(el<=(uint32_t)CC_A4_WINDOW_MS && disp_along<CC_A4_MOVE_COUNTS && gl_age[0]<=2){
-        float floor_duty=(dir>0)?CC_A4_POS_DUTY:CC_A4_NEG_DUTY;
+        /* voltage_scale (spec §2.5): window duty_ff x scale, a4 floor
+           x the same scale. Default 1.0 leaves this block identical
+           to the pre-scale behaviour. */
+        float s=cc_voltage_scale;
+        duty*=s;
+        float floor_duty=((dir>0)?CC_A4_POS_DUTY:CC_A4_NEG_DUTY)*s;
         if(duty<floor_duty)duty=floor_duty;
       } } }
   else if(ph_active){ float err_along=(ph_ref[i]-gl_gated[i])*dir; duty=b1_cruise_duty[i]+b1_clamp(err_along*0.05f,-10,10);
@@ -1710,6 +1767,10 @@ static float b1_axis_duty(int i, float progress){
     if(fabsf(gl_gated[i]-b1_last_pos[i])>2.0f) ph_boost[i]=0;
     duty+=ph_boost[i];
   }
+  /* Velocity-PI output (spec §2.5): 0 in the startup window (frozen)
+     and 0 until Stage 1 implements the PI. Added here so the terminal
+     cap / slew / min-duty / 95 clamps below stay downstream of it. */
+  duty+=cc_vel_pi_output(i);
   if(i==0 && ph_terminal_eligible(i,dir,rem_along)){
     float zone; float cap=cc_v_cap(dir,rem_along,&zone);
     if(rem_along<zone){
@@ -1724,6 +1785,9 @@ static float b1_axis_duty(int i, float progress){
   else if(i==2){ if(ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0) duty+=b1_t_boost; }
   if(ph_active && i==2){ if(duty<0)duty=0; }
   else { float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; }
+  /* voltage_scale, T axis only (spec §2.5; H stays closed): inside the
+     startup window duty_ff x scale; window exit returns scale to 1.0. */
+  if(i==2 && cc_startup_window_active(2)) duty*=cc_voltage_scale;
   if(duty>95)duty=95;
   if(i==2){
     /* T stall: window net progress toward target. Slow legitimate
@@ -2156,4 +2220,5 @@ void Show_PID(void)
 {
 //	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.position_pid.kp, vertical_actuator.position_pid.ki, vertical_actuator.position_pid.kd);
 	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.speed_pid.kp, vertical_actuator.speed_pid.ki, vertical_actuator.speed_pid.kd);
+	printf("voltage_scale=%.3f\n", Actuator_Get_Voltage_Scale());
 }

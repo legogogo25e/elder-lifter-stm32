@@ -324,6 +324,21 @@ float temp_float;
 			GPIO_Trigger_Power_Switch();
 			return len;	//throw all buffer when match
 		}
+		if((len>=7)&&(strncmp((char*)rx_data,"vscale?",7)==0))
+		{
+			printf("voltage_scale %.3f \n", Actuator_Get_Voltage_Scale());
+			return len;
+		}
+		if(Extract_Keyword("vscale:",&temp_float, rx_data))
+		{
+			/* voltage_scale (spec 2026-12-11 §2.5): startup-window
+			   feedforward scale, default 1.0, setter clamps
+			   0.85-1.20. Tuning changes only this value, never the
+			   formula. Stage 0 passive data collection keeps it 1.0. */
+			Actuator_Set_Voltage_Scale(temp_float);
+			printf("set voltage_scale %.3f \n", Actuator_Get_Voltage_Scale());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);
