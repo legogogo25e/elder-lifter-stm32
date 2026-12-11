@@ -237,6 +237,26 @@ uint16_t pwm;
 
 }
 
+/* Read-only getter for the pwr: safety gate (2026-12-11): returns the
+   last commanded output for one motor id (1 VER / 2 HOR / 3 TILT /
+   4 LATCH); unknown id returns 0. No write path touched. */
+int8_t Motor_Get_Output(uint8_t motor_id)
+{
+	switch(motor_id)
+	{
+	case 1:	//VER_MOTOR -> pwm2
+		return motor.pwm2;
+	case 2:	//HOR_MOTOR -> pwm4
+		return motor.pwm4;
+	case 3:	//TILT_MOTOR -> pwm1
+		return motor.pwm1;
+	case 4:	//LATCH_MOTOR -> pwm3
+		return motor.pwm3;
+	default:
+		return 0;
+	}
+}
+
 void Motor_PWM_output(uint16_t pwm1, uint16_t pwm2, uint16_t pwm3, uint16_t pwm4)
 {
     TIM3->CCR1 = TIM3->ARR*pwm1/100;

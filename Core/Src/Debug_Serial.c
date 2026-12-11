@@ -302,13 +302,28 @@ float temp_float;
 	//		GPIO_Set_Buzzer((uint8_t)temp_float);
 	//		return len;	//throw all buffer when match
 	//	}
-	//	if(Extract_Keyword("pwr:",&temp_float, rx_data))
-	//	{
-	//		printf("trigger power switch %d \n",(int8_t)temp_float);
-	//		GPIO_Trigger_Power_Switch();
-	//		return len;	//throw all buffer when match
-	//	}
-	//
+		if((len>=4)&&(strncmp((char*)rx_data,"pwr:",4)==0))
+		{
+			/* Restored 2026-12-11 (Refs #4): immediate power off.
+			   Bare "pwr:" must work, so prefix-match instead of
+			   Extract_Keyword (which needs a digit after ':').
+			   Safety gate: refuse while moving or while any motor
+			   output is nonzero; print the reason, trigger nothing. */
+			if(ActuatorSystem_GetState()==SYSTEM_MOVING)
+			{
+				printf("pwr refused: moving \n");
+				return len;
+			}
+			if((Motor_Get_Output(VER_MOTOR)!=0)||(Motor_Get_Output(HOR_MOTOR)!=0)||(Motor_Get_Output(TILT_MOTOR)!=0)||(Motor_Get_Output(LATCH_MOTOR)!=0))
+			{
+				printf("pwr refused: output nonzero \n");
+				return len;
+			}
+			printf("trigger power switch \n");
+			printf("Lifter power off\n");
+			GPIO_Trigger_Power_Switch();
+			return len;	//throw all buffer when match
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);
