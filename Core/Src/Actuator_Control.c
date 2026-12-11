@@ -987,6 +987,40 @@ static float ph_clamp_wp(int i, float v){
   static const float hi[3]={14733.0f,6023.0f,369.0f};
   return b1_clamp(v,lo[i],hi[i]);
 }
+/* Runtime lead-trim variables (2026-12-11, spec Sec.16, Refs #4):
+   axis-offset alignment correction for the residual settle offsets
+   measured after the gated trim below (H late +302..+601 ms median
+   across geometries at 49.15-49.75 V; offline decomposition of 168
+   legs, spec Sec.15). Default 0/0 = current behaviour exactly;
+   positive = lead increases = axis reference completes earlier
+   (or phase extends, delaying the other axes -- relative shift is
+   the same). Applied after the iterative solve and the gated trim
+   as a pure additive shift; off[] is NOT recomputed. Setter clamps
+   are typo guards, not tuning endorsements. Runtime: debug
+   `htrim:`/`ttrim:` (+ `?` reads, `pid:1`). Values are only
+   supported inside the measured voltage bin; see spec Sec.16.2. */
+#ifndef CC_LEAD_TRIM_H_MIN
+#define CC_LEAD_TRIM_H_MIN (-200.0f)
+#endif
+#ifndef CC_LEAD_TRIM_H_MAX
+#define CC_LEAD_TRIM_H_MAX 800.0f
+#endif
+#ifndef CC_LEAD_TRIM_T_MIN
+#define CC_LEAD_TRIM_T_MIN (-200.0f)
+#endif
+#ifndef CC_LEAD_TRIM_T_MAX
+#define CC_LEAD_TRIM_T_MAX 400.0f
+#endif
+static float cc_lead_trim_h_ms = 0.0f;
+static float cc_lead_trim_t_ms = 0.0f;
+float Actuator_Get_Lead_Trim_H(void){ return cc_lead_trim_h_ms; }
+void Actuator_Set_Lead_Trim_H(float v){
+  cc_lead_trim_h_ms=b1_clamp(v,CC_LEAD_TRIM_H_MIN,CC_LEAD_TRIM_H_MAX);
+}
+float Actuator_Get_Lead_Trim_T(void){ return cc_lead_trim_t_ms; }
+void Actuator_Set_Lead_Trim_T(float v){
+  cc_lead_trim_t_ms=b1_clamp(v,CC_LEAD_TRIM_T_MIN,CC_LEAD_TRIM_T_MAX);
+}
 /* Predicted settle offset vs reference completion, ms.
    V/H: P-lag (feedforward vs fitted duty->speed affine
    speed=alpha*(duty-duty0), saturated at the P clamp,
@@ -1158,8 +1192,8 @@ static uint8_t ph_plan_compute(const float start[3], const float wp[][3],
                    legdist[2]<=tol[2])?1:0;
     float eff[3];
     eff[0]=gated?trim_ms[0]:0.0f;
-    eff[1]=b1_clamp(lead[1]+(gated?trim_ms[1]:0.0f),-2000.0f,5200.0f);
-    eff[2]=b1_clamp(lead[2]+(gated?trim_ms[2]:0.0f),-1700.0f,1700.0f);
+    eff[1]=b1_clamp(lead[1]+(gated?trim_ms[1]:0.0f)+cc_lead_trim_h_ms,-2000.0f,5200.0f);
+    eff[2]=b1_clamp(lead[2]+(gated?trim_ms[2]:0.0f)+cc_lead_trim_t_ms,-1700.0f,1700.0f);
     extend=out->path[2]/50.0f*1000.0f-t_raw;
     if(extend<0.0f)extend=0.0f;
     for(int i=1;i<3;i++){
@@ -2411,4 +2445,5 @@ void Show_PID(void)
 	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.speed_pid.kp, vertical_actuator.speed_pid.ki, vertical_actuator.speed_pid.kd);
 	printf("voltage_scale=%.3f\n", Actuator_Get_Voltage_Scale());
 	printf("Kp_v=%.3f, Ki_v=%.3f\n", Actuator_Get_Kp_V(), Actuator_Get_Ki_V());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T());
 }

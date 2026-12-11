@@ -55,6 +55,13 @@ float Actuator_Get_Kp_ISA(void);
 void Actuator_Set_Kp_ISA(float value);
 float Actuator_Get_PI_Ti(void);
 void Actuator_Set_PI_Ti(float value);
+/* Runtime lead trim (spec 2026-12-11 Sec.16): additive lead shift
+   ms for H/T after the iterative solve; default 0/0 = current
+   behaviour; setters clamp H -200..800, T -200..400. */
+float Actuator_Get_Lead_Trim_H(void);
+void Actuator_Set_Lead_Trim_H(float value);
+float Actuator_Get_Lead_Trim_T(void);
+void Actuator_Set_Lead_Trim_T(float value);
 uint8_t Actuator_Get_State(void);
 void Actuator_Set_Output(uint8_t motor, int8_t output);
 void Actuator_Manual_Output(uint8_t motor, int8_t output);

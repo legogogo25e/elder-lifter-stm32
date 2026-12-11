@@ -426,6 +426,32 @@ float temp_float;
 			printf("set Ti %.3f \n", Actuator_Get_PI_Ti());
 			return len;
 		}
+		if((len>=6)&&(strncmp((char*)rx_data,"htrim?",6)==0))
+		{
+			printf("lead_trim_h %.0f \n", Actuator_Get_Lead_Trim_H());
+			return len;
+		}
+		if(Extract_Keyword("htrim:",&temp_float, rx_data))
+		{
+			/* lead_trim_h (spec 2026-12-11 Sec.16): additive H lead
+			   shift ms, default 0, setter clamps -200..800. */
+			Actuator_Set_Lead_Trim_H(temp_float);
+			printf("set lead_trim_h %.0f \n", Actuator_Get_Lead_Trim_H());
+			return len;
+		}
+		if((len>=6)&&(strncmp((char*)rx_data,"ttrim?",6)==0))
+		{
+			printf("lead_trim_t %.0f \n", Actuator_Get_Lead_Trim_T());
+			return len;
+		}
+		if(Extract_Keyword("ttrim:",&temp_float, rx_data))
+		{
+			/* lead_trim_t (spec 2026-12-11 Sec.16): additive T lead
+			   shift ms, default 0, setter clamps -200..400. */
+			Actuator_Set_Lead_Trim_T(temp_float);
+			printf("set lead_trim_t %.0f \n", Actuator_Get_Lead_Trim_T());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);
