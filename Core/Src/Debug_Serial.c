@@ -384,6 +384,48 @@ float temp_float;
 			printf("set pi_en V=%d H=%d T=%d (mask=%d) \n", (int)((Actuator_Get_Vel_PI_En_Mask()>>0)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>1)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>2)&1), (int)Actuator_Get_Vel_PI_En_Mask());
 			return len;
 		}
+		if((len>=7)&&(strncmp((char*)rx_data,"piform?",7)==0))
+		{
+			printf("pi_form %d (0=parallel 1=standard) \n", (int)Actuator_Get_Vel_PI_Form());
+			return len;
+		}
+		if(Extract_Keyword("piform:",&temp_float, rx_data))
+		{
+			/* pi_form (spec 2026-12-11 Sec.11): 0 parallel (default),
+			   1 standard ISA candidate B. Switching does not rewrite
+			   the other form's gains nor reset the integrator. */
+			Actuator_Set_Vel_PI_Form((uint8_t)temp_float);
+			printf("set pi_form %d (0=parallel 1=standard) \n", (int)Actuator_Get_Vel_PI_Form());
+			return len;
+		}
+		if((len>=6)&&(strncmp((char*)rx_data,"kpisa?",6)==0))
+		{
+			printf("Kp_ISA %.3f \n", Actuator_Get_Kp_ISA());
+			return len;
+		}
+		if(Extract_Keyword("kpisa:",&temp_float, rx_data))
+		{
+			/* Kp_ISA (spec Sec.11): standard-form gain, dimensionless,
+			   setter clamps 0-2.0 so 1.0 is settable; 1.0 is a real
+			   gain (parallel ~0.048 H), NOT neutral. Neutral is 0. */
+			Actuator_Set_Kp_ISA(temp_float);
+			printf("set Kp_ISA %.3f \n", Actuator_Get_Kp_ISA());
+			return len;
+		}
+		if((len>=5)&&(strncmp((char*)rx_data,"piti?",5)==0))
+		{
+			printf("Ti %.3f \n", Actuator_Get_PI_Ti());
+			return len;
+		}
+		if(Extract_Keyword("piti:",&temp_float, rx_data))
+		{
+			/* Ti (spec Sec.11): standard-form integral time, seconds,
+			   setter clamps 0-60; 0 = integral off. Ki mapping:
+			   Ki_v = Kp_ISA/(K_axis*Ti). */
+			Actuator_Set_PI_Ti(temp_float);
+			printf("set Ti %.3f \n", Actuator_Get_PI_Ti());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);
@@ -405,6 +447,7 @@ float temp_float;
 		{
 			Show_PID();
 			printf("pi_en V=%d H=%d T=%d (mask=%d)\n", (int)((Actuator_Get_Vel_PI_En_Mask()>>0)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>1)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>2)&1), (int)Actuator_Get_Vel_PI_En_Mask());
+			printf("pi_form %d Kp_ISA=%.3f Ti=%.3f\n", (int)Actuator_Get_Vel_PI_Form(), Actuator_Get_Kp_ISA(), Actuator_Get_PI_Ti());
 		}
 	//	if(Extract_Keyword("job:",&temp_float, rx_data))
 	//	{

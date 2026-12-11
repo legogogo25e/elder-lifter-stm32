@@ -712,6 +712,51 @@ void Actuator_Set_Vel_PI_En_Mask(uint8_t mask){
   if(mask>7) mask=7;
   for(int k=0;k<3;k++) cc_vel_pi_en[k]=(mask&(uint8_t)(1<<k))?1:0;
 }
+/* Velocity-PI form switch (spec 2026-12-11 Sec.11, Refs #4): two
+   forms, one shared integrator/clamp/slew path in cc_vel_pi_output.
+   Form 0 (default) parallel: u = Kp_v*e_v + I_v (existing law).
+   Form 1 standard (ISA, candidate B plant-gain normalization):
+   e_n = e_v/K_axis, u = Kp_ISA*[e_n + (1/Ti)*integral(e_n dt)].
+   Exact mapping: Kp_v = Kp_ISA/K_axis, Ki_v = Kp_ISA/(K_axis*Ti);
+   at corresponding gains the two forms are tick-identical.
+   K_axis is the Stage 0 measured plant DC gain (counts/s per duty):
+   V 32-36 -> 34, H 19-23 -> 21; T has no windowed estimate, PI held
+   0, K_T unused. Kp_ISA=1.0 is a real gain (parallel ~0.048 H /
+   ~0.029 V), NOT neutral; neutral is gain 0 in both forms. Setter
+   scales: Kp_ISA 0-2.0 (must admit 1.0), Ti 0-60 s with Ti=0 =
+   integral off; parallel Kp_v/Ki_v scale 0-0.5 unchanged. Gains of
+   the two forms are stored independently; switching form does not
+   rewrite the other form's gains nor reset the integrator. Runtime:
+   debug `piform:0/1`, `kpisa:`, `piti:` (+ `?` reads, `pid:1`). */
+#ifndef CC_VEL_PI_K_V
+#define CC_VEL_PI_K_V 34.0f
+#endif
+#ifndef CC_VEL_PI_K_H
+#define CC_VEL_PI_K_H 21.0f
+#endif
+#ifndef CC_VEL_PI_KP_ISA_MAX
+#define CC_VEL_PI_KP_ISA_MAX 2.0f
+#endif
+#ifndef CC_VEL_PI_TI_MAX
+#define CC_VEL_PI_TI_MAX 60.0f
+#endif
+static uint8_t cc_vel_pi_form = 0;
+static float cc_kp_isa = 0.0f;
+static float cc_pi_ti = 0.0f;
+uint8_t Actuator_Get_Vel_PI_Form(void){ return cc_vel_pi_form; }
+void Actuator_Set_Vel_PI_Form(uint8_t form){ cc_vel_pi_form=form?1:0; }
+float Actuator_Get_Kp_ISA(void){ return cc_kp_isa; }
+void Actuator_Set_Kp_ISA(float v){
+  if(v<0.0f) v=0.0f;
+  if(v>CC_VEL_PI_KP_ISA_MAX) v=CC_VEL_PI_KP_ISA_MAX;
+  cc_kp_isa=v;
+}
+float Actuator_Get_PI_Ti(void){ return cc_pi_ti; }
+void Actuator_Set_PI_Ti(float v){
+  if(v<0.0f) v=0.0f;
+  if(v>CC_VEL_PI_TI_MAX) v=CC_VEL_PI_TI_MAX;
+  cc_pi_ti=v;
+}
 static void cc_vel_pi_reset(void); /* defined before b1_axis_duty */
 static float cc_v_hist_pos[4];
 static uint32_t cc_v_hist_tick[4];
@@ -1753,17 +1798,28 @@ static float cc_vel_pi_output(int i, float e_v, float duty_ff, uint8_t frozen){
   if(cc_vel_pi_prev_window[i]){ cc_vel_pi_int[i]=0.0f; cc_vel_pi_prev_window[i]=0; } /* window exit: integrator starts from 0 */
   if(frozen){ cc_vel_pi_prev[i]=0.0f; return 0.0f; }
   if(e_v*cc_vel_pi_int[i]<0.0f) cc_vel_pi_int[i]=0.0f; /* error reversed: clear integrator */
+  /* Effective gains by form (spec Sec.11): standard form maps
+     Kp_v=Kp_ISA/K_axis, Ki_v=Kp_ISA/(K_axis*Ti) (Ti=0: integral
+     off); parallel form uses Kp_v/Ki_v directly. Everything below
+     (conditional integration, clamps, slew) is shared, so at
+     corresponding gains the forms are tick-identical. */
+  float kp_eff=cc_kp_v, ki_eff=cc_ki_v;
+  if(cc_vel_pi_form){
+    float k_axis=(i==0)?CC_VEL_PI_K_V:CC_VEL_PI_K_H;
+    kp_eff=cc_kp_isa/k_axis;
+    ki_eff=(cc_pi_ti>0.0f)?cc_kp_isa/(k_axis*cc_pi_ti):0.0f;
+  }
   float int_before=cc_vel_pi_int[i];
   float dt_s=gl_dt_ms/1000.0f;
   float dead=(i==2)?8.0f:5.0f;
   if(fabsf(e_v)>=dead){
-    cc_vel_pi_int[i]+=cc_ki_v*e_v*dt_s;
+    cc_vel_pi_int[i]+=ki_eff*e_v*dt_s;
     cc_vel_pi_int[i]=b1_clamp(cc_vel_pi_int[i],-CC_VEL_PI_INT_MAX,CC_VEL_PI_INT_MAX);
   }
-  float u=cc_kp_v*e_v+cc_vel_pi_int[i];
+  float u=kp_eff*e_v+cc_vel_pi_int[i];
   float auth=(i==0)?6.0f:10.0f;
   uint8_t saturated=((fabsf(u)>auth && u*e_v>0.0f) || (duty_ff>=95.0f && e_v>0.0f) || (duty_ff<=0.0f && e_v<0.0f))?1:0;
-  if(saturated){ cc_vel_pi_int[i]=int_before; u=cc_kp_v*e_v+cc_vel_pi_int[i]; } /* revert this tick's integration */
+  if(saturated){ cc_vel_pi_int[i]=int_before; u=kp_eff*e_v+cc_vel_pi_int[i]; } /* revert this tick's integration */
   u=b1_clamp(u,-auth,auth);
   u=cc_vel_pi_prev[i]+b1_clamp(u-cc_vel_pi_prev[i],-CC_VEL_PI_SLEW,CC_VEL_PI_SLEW);
   cc_vel_pi_prev[i]=u;

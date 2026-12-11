@@ -44,6 +44,17 @@ void Actuator_Set_Ki_V(float value);
    windowed velocity estimate until the Stage 2 estimator). */
 uint8_t Actuator_Get_Vel_PI_En_Mask(void);
 void Actuator_Set_Vel_PI_En_Mask(uint8_t mask);
+/* Velocity-PI form switch (spec 2026-12-11 Sec.11): form 0 parallel
+   (default), form 1 standard ISA candidate B (e_n=e_v/K_axis,
+   K_V=34/K_H=21); Kp_ISA setter clamps 0-2.0 (1.0 settable, a real
+   gain, not neutral), Ti 0-60 s (0 = integral off). Mapping:
+   Kp_v=Kp_ISA/K_axis, Ki_v=Kp_ISA/(K_axis*Ti). */
+uint8_t Actuator_Get_Vel_PI_Form(void);
+void Actuator_Set_Vel_PI_Form(uint8_t form);
+float Actuator_Get_Kp_ISA(void);
+void Actuator_Set_Kp_ISA(float value);
+float Actuator_Get_PI_Ti(void);
+void Actuator_Set_PI_Ti(float value);
 uint8_t Actuator_Get_State(void);
 void Actuator_Set_Output(uint8_t motor, int8_t output);
 void Actuator_Manual_Output(uint8_t motor, int8_t output);
