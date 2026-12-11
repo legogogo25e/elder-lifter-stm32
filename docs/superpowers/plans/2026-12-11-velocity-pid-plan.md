@@ -154,3 +154,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 4. **kill／尾事件**：照 spec §13.3——V 平滑任一恶化、计分段 WARN／FAULT、落点超容差即停；home 段 WARN 记录并继续（spec §12.1）；V 起步粘滞尾事件（延迟 >500 ms 起步相）单独计数、不混进 PI 效果判定，但仍停步汇报。逐腿检查三轴停稳时间齐全，缺失腿 spread 标 INCONCLUSIVE 不采信。
 5. **离线 H 分析**：用 ladder／resume 两轮捕获做 H 巡航收敛分析（spec §13.5），不跑板，结论结案 H 线。
 6. **不变项与收尾**：权限帽 V ±6、积分器钳制 ±5、slew 1 duty/tick、起步窗冻结、`voltage_scale=1.0`、T PI 关、不改固件代码（必须改的 bug 先停步汇报）、不跑 L4／final test／带载、不关机。收尾板置中性（增益 0、mask 回安全默认 2 并回读确认）、静止、输出 0、无 FAULT／WARN，记录坐标／电压／TF 段。交付中文报告（每档每腿数据、log／TF 段／固件 SHA、抽查或全查声明、未测项），commit＋push＋远端逐字节 diff 核对＋issue #4 留言；停步汇报等裁决。
+
+## 11. Ki 加样本续测执行（2026-12-11，用户批准；预注册见 spec §14）
+
+1. **配置**：`piform:0`、`pien:1`（仅 V，H／T 关）、`voltage_scale=1.0` 冻结；A 臂 Kp_v=0.0028／Ki_v=0，B 臂 Kp_v=0.0028／Ki_v=0.0074，只差 Ki 隔离效应。固件代码不改（增益／mask 均为 RAM 命令）；发现必须改代码停步汇报。
+2. **跑序**：panel＋Chi50 ABAB 交错共 12 批（A1 B1 … A6 B6），每批 panel 上／下＋Chi50 上／下 4 计分腿，每臂 Chi50 上行 6 腿（主判据）、panel 同步记录为次判据。逐命令验回显、逐腿记电压（BMS 缺失批标未测）、每批核中继健康（运动段 BM 缺口 >200 ms／缺 BM 超 1%／缺 SCORE 行整批重跑），TF rotate 备份、不拉 TF 全量；每批完成后留中文进度记录（运行数据与 log 引用），不静默连跑。
+3. **判据**：主判据 Chi50 上行 spread 中位对 500 ms 门，附每臂全腿分布与巡航速度差；判清须中位过门且分布支持，中位未过门判无；写清证据强度与剩余散布，不宣称单批信号，巡航差与 spread 差分开报告（spec §14.3）。
+4. **kill／尾事件**：照 spec §14.4——V 延迟 ≤500 ms、停顿 0、CV ≤0.15、jerk ≤950 任一恶化即停，计分段 WARN／FAULT 即停，home 段 WARN 记录并继续，落点超容差停步；V 起步粘滞尾事件单独计数但仍停步汇报。逐腿检查三轴停稳时间齐全，缺失腿 spread 标 INCONCLUSIVE 并补跑至主判据每臂 ≥6 有效腿。
+5. **不变项与收尾**：权限帽 V ±6、积分器钳制 ±5、slew 1 duty/tick、起步窗冻结、T/H PI 关、不跑 L4／final test／带载、不关机。收尾板置中性回读确认（Kp_v=Ki_v=0、mask 回 2、voltage_scale=1.0）、静止、输出 0、无 FAULT／WARN，记录坐标／电压／TF 段。交付中文报告（每批每腿数据、log／TF 段／固件 SHA、抽查或全查声明、未测项），逐腿 CSV 与捕获存新建英文名证据目录，commit＋push＋远端逐字节 diff 核对＋issue #4 留言；停步汇报等裁决。
