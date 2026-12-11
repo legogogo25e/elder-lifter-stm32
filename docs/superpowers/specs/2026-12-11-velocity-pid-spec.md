@@ -425,3 +425,7 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 ### 14.5 收尾（写死）
 
 跑完或停步后把板子置中性并回读确认：Kp_v=Ki_v=0、mask 回 2、voltage_scale=1.0、piform 0；静止、输出 0、无 FAULT／WARN；记录坐标／电压／TF 段；不关机（除非用户另行指示；关机一律 debug 串口 `pwr:`，`AGENTS.md` §11）。交付中文报告（每批每腿数据、log／TF 段／固件 SHA-256、抽查或全查声明及理由、未测项），逐腿 CSV 与捕获存证据目录，commit＋push＋远端逐字节 diff 核对＋issue #4 留言；停步汇报等裁决。
+
+### 14.6 Kill 停步后批准续跑补满（2026-12-11 19:01 HKT，用户批准）
+
+首轮续测跑到第 9 批 A5（Ki_v=0 对照臂）chi50_up jerk=995.3 >950 触发 kill 按 §14.4 停步（报告 `docs/superpowers/measurements/2026-12-11-velocity-pi-ki-retest.md`，commit `5edd282`；已跑 Chi50 上行 A 5 腿中位 605 ms、B 4 腿中位 557.5 ms，两臂均未过 500 ms 门，未达每臂 ≥6 腿）。**用户于 2026-12-11 19:01 HKT 批准续跑剩余 B5／A6／B6 三批，补满每臂 Chi50 上行 ≥6 腿**；配置（§14.1）、跑序衔接（ABAB，续跑顺序 B5→A6→B6）、主判据与次判据（§14.3）、kill 与尾事件规则（§14.4）、收尾（§14.5）全部不变，证据同目录续写（legs.csv 追加）。续跑中再触发 kill 即按规则立即停步、不自行再续，汇报等裁决。合并全样本（12 批 48 腿）判读主判据；不改固件代码、不烧录，只改 RAM 增益。
