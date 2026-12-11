@@ -369,6 +369,21 @@ float temp_float;
 			printf("set Ki_v %.3f \n", Actuator_Get_Ki_V());
 			return len;
 		}
+		if((len>=5)&&(strncmp((char*)rx_data,"pien?",5)==0))
+		{
+			printf("pi_en V=%d H=%d T=%d (mask=%d) \n", (int)((Actuator_Get_Vel_PI_En_Mask()>>0)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>1)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>2)&1), (int)Actuator_Get_Vel_PI_En_Mask());
+			return len;
+		}
+		if(Extract_Keyword("pien:",&temp_float, rx_data))
+		{
+			/* pi_en mask (spec 2026-12-11 Sec. 2.6, Stage 1): per-axis
+			   velocity-PI enable, bit0 V, bit1 H, bit2 T; default 2 (H
+			   only), setter clamps 0-7. T stays held at 0 even if its
+			   bit is set (no windowed estimate until Stage 2). */
+			Actuator_Set_Vel_PI_En_Mask((uint8_t)temp_float);
+			printf("set pi_en V=%d H=%d T=%d (mask=%d) \n", (int)((Actuator_Get_Vel_PI_En_Mask()>>0)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>1)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>2)&1), (int)Actuator_Get_Vel_PI_En_Mask());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);
@@ -389,6 +404,7 @@ float temp_float;
 		if(Extract_Keyword("pid:",&temp_float, rx_data))
 		{
 			Show_PID();
+			printf("pi_en V=%d H=%d T=%d (mask=%d)\n", (int)((Actuator_Get_Vel_PI_En_Mask()>>0)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>1)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>2)&1), (int)Actuator_Get_Vel_PI_En_Mask());
 		}
 	//	if(Extract_Keyword("job:",&temp_float, rx_data))
 	//	{

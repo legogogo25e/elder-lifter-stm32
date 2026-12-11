@@ -657,10 +657,10 @@ void Actuator_Set_Voltage_Scale(float v){
    tuning changes only these values, never the formula. The 0-0.5
    setter clamp is a typo guard (~10x the modulus-optimum Kp), not a
    tuning endorsement; Stage 0 MO recomputation stays the authority
-   for any non-zero value. Shared pair (not per-axis): Stage 1 must
-   decide on a per-axis split / per-axis enable before H-first tuning
-   at non-zero gains, because a non-zero shared gain would also
-   activate the V/T PI paths below. Gains stay 0.0 until then. */
+   for any non-zero value. Shared pair (not per-axis gains): Stage 1
+   decided on a per-axis ENABLE (cc_vel_pi_en, default H only -- see
+   below) instead of splitting the gains, because a non-zero shared
+   gain would otherwise also activate the V/T PI paths below. */
 #ifndef CC_VEL_PI_KP_MIN
 #define CC_VEL_PI_KP_MIN 0.0f
 #endif
@@ -692,6 +692,25 @@ void Actuator_Set_Ki_V(float v){
   if(v<CC_VEL_PI_KI_MIN) v=CC_VEL_PI_KI_MIN;
   if(v>CC_VEL_PI_KI_MAX) v=CC_VEL_PI_KI_MAX;
   cc_ki_v=v;
+}
+/* Per-axis velocity-PI enable (spec 2026-12-11 Sec. 2.6, Stage 1,
+   Refs #4): the shared Kp_v/Ki_v pair acts only on enabled axes.
+   Default {0,1,0} (V off, H on, T off), i.e. mask 2 (bit0 V, bit1 H,
+   bit2 T) -- the approved Stage 1 configuration. With Kp_v=Ki_v=0
+   the enable state is behaviourally inert, so the default is safe
+   and survives reboot with no commands. Runtime switch: debug
+   `pien:<mask>` (setter clamps 0-7), readable via `pien?` / `pid:1`.
+   A disabled axis yields PI output 0 with its integrator held (not
+   cleared) and prev_out reset to 0, so re-enabling slews from 0.
+   T stays held at 0 even if its bit is set (no windowed velocity
+   estimate until the Stage 2 estimator lands). */
+static uint8_t cc_vel_pi_en[3]={0,1,0};
+uint8_t Actuator_Get_Vel_PI_En_Mask(void){
+  uint8_t m=0; for(int k=0;k<3;k++) if(cc_vel_pi_en[k]) m|=(uint8_t)(1<<k); return m;
+}
+void Actuator_Set_Vel_PI_En_Mask(uint8_t mask){
+  if(mask>7) mask=7;
+  for(int k=0;k<3;k++) cc_vel_pi_en[k]=(mask&(uint8_t)(1<<k))?1:0;
 }
 static void cc_vel_pi_reset(void); /* defined before b1_axis_duty */
 static float cc_v_hist_pos[4];
@@ -1717,7 +1736,18 @@ static float cc_vel_pi_int[3]={0.0f,0.0f,0.0f};
 static float cc_vel_pi_prev[3]={0.0f,0.0f,0.0f};
 static uint8_t cc_vel_pi_prev_window[3]={0,0,0};
 static void cc_vel_pi_reset(void){ for(int k=0;k<3;k++){ cc_vel_pi_int[k]=0.0f; cc_vel_pi_prev[k]=0.0f; cc_vel_pi_prev_window[k]=0; } }
+/* Terminal-cut / done-redrive PI park (Stage 1, Refs #4): while
+   b1_cut[i] is set, b1_axis_duty returns 0 BEFORE reaching the PI
+   call, so cc_vel_pi_output() is never invoked during a cut and
+   cc_vel_pi_prev[i] would keep its pre-cut value; the first redrive
+   tick would then slew from that stale value. Same for the
+   done-axis redrive fall-through. Reset prev_out to 0 (integrator
+   HELD, mirroring the frozen branch -- cut freezes the integrator,
+   it does not clear it). Called at the top of the cut block and on
+   the done-redrive fall-through. */
+static void cc_vel_pi_cut_reset(int i){ cc_vel_pi_prev[i]=0.0f; }
 static float cc_vel_pi_output(int i, float e_v, float duty_ff, uint8_t frozen){
+  if(!cc_vel_pi_en[i]){ cc_vel_pi_prev[i]=0.0f; return 0.0f; } /* disabled axis: output 0, integrator held, prev reset so re-enable slews from 0 */
   if(i==2) return 0.0f; /* T: no windowed velocity estimate yet (Stage 2) */
   if(cc_startup_window_active(i)){ cc_vel_pi_prev_window[i]=1; cc_vel_pi_prev[i]=0.0f; return 0.0f; } /* frozen in window */
   if(cc_vel_pi_prev_window[i]){ cc_vel_pi_int[i]=0.0f; cc_vel_pi_prev_window[i]=0; } /* window exit: integrator starts from 0 */
@@ -1756,6 +1786,7 @@ static float b1_axis_duty(int i, float progress){
       if(rem_along0>x->target_tolerance && b1_redrive_budget[i]>0){
         b1_redrive_budget[i]--;
         b1_done[i]=0; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; if(i==2)b1_t_stall_start=0;
+        cc_vel_pi_cut_reset(i); /* PI was not called while done: prev would be stale */
         printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d done\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem0, b1_redrive_budget[i]);
         /* fall through to the drive computation below */
       }else if(rem_along0>x->target_tolerance){
@@ -1801,6 +1832,7 @@ static float b1_axis_duty(int i, float progress){
     }
   }
   if(b1_cut[i]){
+    cc_vel_pi_cut_reset(i); /* PI is not called while cut: prev would stay stale into redrive */
     /* Settle freeze in the blind zone (V only): output stays 0 but
        settle timing/judgement waits for a fresh gated sample, so a
        burst during coast (I6) or a blind cut is never judged done/
