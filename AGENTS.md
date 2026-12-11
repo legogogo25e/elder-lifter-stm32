@@ -110,3 +110,14 @@
 - 第一阶段状态（2026-12-08）：1b 已 3/3 通过（seg13／seg6 估计器分歧不计入，2026-12-08 12:40 用户裁决）；1a 已过 5/7 轮，第 4 轮 Chi30、第 5 轮 Chi100 以后补。未补之前，第一阶段不算全部通过。
 - 第二阶段验收暂不做，未经用户再开口不启动。
 - 转录风险（2026-12-08 实测）：agent 人工逐页拉 TF 时约每页 1 处抄错（抄成邻行数值）；等长换值能通过字节长度校验与 err==tgt-pos 验证（例：seg1464.log 第 77 行 tilt OUT 存档 -26.3，实应 -28.2），只有设备重读或中继捕获对照能抓到。这是日常走中继的另一条理由；TF 全量拉取后须与中继捕获对照核对，不能只靠自验证。脚本自动拉已实测无提速（约 24 秒／页，与人工相当），因无 shell 可调 device.invoke 的 CLI；Geek 直推 GitHub 先不做。
+
+## 11. 关机流程（2026-12-11 用户决定，现行）
+
+用户说“关机”时，一律用 debug 串口 `pwr:` 直接关机，不得只关 relay 会话、不得只等 3600 s 自动关机、不得让用户手动断电代替。
+
+- 前置确认：机器静止、输出全 0、无 FAULT/WARN，记录当前坐标与 TF 当前段号。
+- 发 `pwr:`（裸 `pwr:` 或 `pwr:1` 均可）：固件安全门仅静止（非 `SYSTEM_MOVING`）且四路电机输出全 0 时执行，否则打印 `pwr refused: moving`／`pwr refused: output nonzero` 并拒绝；执行前打印 `trigger power switch` 与 `Lifter power off`，再触发 `GPIO_Trigger_Power_Switch()`（PA15 脉冲 100 ms）。
+- 断电确认：发 `pwr:` 后 Geek 与目标同时失联、BM 停止，与断电预期一致；多次调用连续超时不是故障。关机后 TF 卡不可读，段尾 `trigger power switch`／`Lifter power off` 两行待手动开机、Geek 恢复后补核。
+- 开机恢复：板子断电后需用户手动开机才能继续（按现场实际电源开关操作；Geek 疑似同断电，如未随之恢复，一并检查 Geek 供电）。开跑前先确认 Geek 在线、TF 当前段、坐标与关机记录一致。
+- 备选路径（仅 `pwr:` 不可用时）：面板协议 opcode 11 延时关机（`Lifter_Set_Delay_Off`），或停掉保活等 3600 s 自动关机；用备选路径须在报告中说明原因。
+- 依据：`docs/superpowers/measurements/2026-12-11-debug-pwr-command.md`（2026-12-11 上板验证：发 `pwr:` 后 Geek 与目标同时失联）。
