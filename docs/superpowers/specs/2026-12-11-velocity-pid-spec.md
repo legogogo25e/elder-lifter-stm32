@@ -348,3 +348,11 @@ u_ISA = Kp·e_n + (Kp/Ti)·∫e_n dt + Kp·Td·de_n/dt = 1.0·e_n + 0 + 0 = **e_
 - **Kill 规则不改**：V 平滑任一恶化（延迟 >500 ms、停顿 >0、CV >0.15、jerk >950 任一出现）即停该档及后续整定，保留证据，汇报等用户裁决；不以散布尾事件为由继续。落点超容差、FAULT／TERMINAL WARN 同样停步汇报。
 - **纪律**：先 Kp 后 Ki；Ki 从 0 起步的记录口径保留（Ki-1 档 A 臂即 Ki_v=0）。单参数步进，每档只动一个参数。
 - **不变项**：分轴使能 `pi_en` mask 2（V 关、H 开、T 关；V 轴 PI 不开，T PI 保持关）、权限帽 V±6／H,T±10 duty、积分器钳制 ±5 duty、输出 slew 1 duty/tick、起步窗冻结、切断期 `prev_out` 复位、`voltage_scale=1.0` 冻结（电压前馈不启动，电压被动收集随腿记数）。固件不改代码，增益经串口设置（存 RAM，重启回默认）；中继优先（`AGENTS.md` §10），TF 每批 rotate 备份、不拉全量；L4／final test／带载不跑。
+
+### 12.1 Kp-1 停步后续跑批准与 home 段 WARN 口径（2026-12-11 17:00 HKT，用户批准）
+
+Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-velocity-pi-parallel-ladder.md`）因 B2 批 chi home 段 1 次 `TERMINAL WARN H overshoot rem=31`（H 停 4563、目标 4594、误差 31，容差 ±30 外 1 count）按原 kill 规则停步。用户于 2026-12-11 17:00 HKT 批准续跑，批准范围与口径如下（来源即本次用户批准，不得引申）：
+
+- **续跑范围**：Kp-2 档 Kp_v=0.016（Ki_v=0，A 臂 Kp_v=0.008 对照，panel＋Chi50 ABAB，4 批 16 腿）；Kp-2 过门后在最高过门 Kp 上引入 Ki-1 档 Ki_v=0.012（A 臂同 Kp、Ki_v=0 对照，同跑序）。若 Kp-2 触发 kill，停步不引入 Ki，汇报等裁决。
+- **home 段 WARN 后续口径**：home 段（不计分回位段）出现 TERMINAL WARN 时**记录并继续**（证据保留、报告逐次列明），不触发停步；**计分段 WARN 仍停**，与原 kill 规则一致，不得自行放宽计分段规则。FAULT 仍即停。V 平滑任一恶化（延迟 >500 ms、停顿 >0、CV >0.15、jerk >950）仍即停；落点超容差仍停步汇报。
+- **不变项照旧**：`piform:0` 并联型、mask 2（V 关 H 开 T 关）、`voltage_scale=1.0` 冻结、权限帽 V±6／H,T±10、积分器钳制 ±5、slew 1 duty/tick、起步窗冻结、逐腿记 BMS 电压、host 计分权威、中继优先、TF rotate 备份不拉全量、L4／final test／带载不跑、不改固件代码（发现必须改的 bug 先停步汇报）、不关机（除非用户指示）。

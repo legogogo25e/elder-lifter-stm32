@@ -141,3 +141,7 @@
 3. **Ki-1 档**：最高过门 Kp 上引入 Ki_v=0.012，A 臂同 Kp、Ki_v=0 对照，同跑序。
 4. 每批核中继健康（session 开、dropped／queue 计数、BM 缺口 ≤200 ms、0 重启／panic）；异常停步汇报，不自行拉 TF 全量。逐腿 CSV 存本轮证据目录，不覆盖 stage0／stage1／两形式对比的 CSV。
 5. 交付中文报告（每档每次运行数据列表、log／TF 段／固件 SHA 引用、抽查或全查声明、未测项），commit＋push＋远端逐字节 diff 核对＋issue #4 留言；完成后停步汇报等裁决，不自行进 Stage 2（T）／Stage 3（V）。
+
+### 9.1 Kp-1 停步后续跑（2026-12-11 17:00 HKT，用户批准）
+
+Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2（Kp_v=0.016，A=0.008）→ Ki-1（最高过门 Kp 上 Ki_v=0.012，A=同 Kp Ki_v=0），判据与跑序照 spec §12，home 段 WARN 口径照 spec §12.1（记录并继续；计分段 WARN／FAULT／V 平滑恶化／落点超容差仍停）。Kp-2 触发 kill 则不引入 Ki、停步汇报。交付中文报告（每批每腿数据、log／TF 段／固件 SHA、抽查或全查声明、未测项），commit＋push＋远端逐字节 diff 核对＋issue #4 留言；完成后板置中性回读确认、停步汇报等裁决，不自行进 Stage 2（T）／Stage 3（V）。
