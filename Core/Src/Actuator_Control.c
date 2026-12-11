@@ -643,6 +643,56 @@ void Actuator_Set_Voltage_Scale(float v){
   if(v>CC_VOLTAGE_SCALE_MAX) v=CC_VOLTAGE_SCALE_MAX;
   cc_voltage_scale=v;
 }
+/* Velocity-PI gains (spec 2026-12-11 Sec. 2.1/2.2/2.6, Refs #4): shared
+   Kp_v / Ki_v pair, default 0.0, settable via debug `kpv:` / `kiv:`
+   (setters clamp 0-0.5) and readable via `kpv?` / `kiv?` / `pid:1`.
+   Units are RAW, not normalized: Kp_v duty/(counts/s), Ki_v
+   duty/(counts/s*s). Plant DC gain K is ~13-16 counts/s per duty, so
+   the modulus-optimum Kp_v is ~0.05; Kp=1.0 is ~20x that (a 10
+   counts/s error would demand 10 duty and saturate the authority
+   cap) and is NOT neutral. The true neutral value is 0.0: PI output
+   identically 0, i.e. the pure-feedforward baseline. 1.0 is only a
+   small starting value under a NORMALIZED error law (error / v_ref,
+   dimensionless), which this spec does NOT use. Formula is FIXED:
+   tuning changes only these values, never the formula. The 0-0.5
+   setter clamp is a typo guard (~10x the modulus-optimum Kp), not a
+   tuning endorsement; Stage 0 MO recomputation stays the authority
+   for any non-zero value. Shared pair (not per-axis): Stage 1 must
+   decide on a per-axis split / per-axis enable before H-first tuning
+   at non-zero gains, because a non-zero shared gain would also
+   activate the V/T PI paths below. Gains stay 0.0 until then. */
+#ifndef CC_VEL_PI_KP_MIN
+#define CC_VEL_PI_KP_MIN 0.0f
+#endif
+#ifndef CC_VEL_PI_KP_MAX
+#define CC_VEL_PI_KP_MAX 0.5f
+#endif
+#ifndef CC_VEL_PI_KI_MIN
+#define CC_VEL_PI_KI_MIN 0.0f
+#endif
+#ifndef CC_VEL_PI_KI_MAX
+#define CC_VEL_PI_KI_MAX 0.5f
+#endif
+#ifndef CC_VEL_PI_INT_MAX
+#define CC_VEL_PI_INT_MAX 5.0f
+#endif
+#ifndef CC_VEL_PI_SLEW
+#define CC_VEL_PI_SLEW 1.0f
+#endif
+static float cc_kp_v = 0.0f;
+static float cc_ki_v = 0.0f;
+float Actuator_Get_Kp_V(void){ return cc_kp_v; }
+void Actuator_Set_Kp_V(float v){
+  if(v<CC_VEL_PI_KP_MIN) v=CC_VEL_PI_KP_MIN;
+  if(v>CC_VEL_PI_KP_MAX) v=CC_VEL_PI_KP_MAX;
+  cc_kp_v=v;
+}
+float Actuator_Get_Ki_V(void){ return cc_ki_v; }
+void Actuator_Set_Ki_V(float v){
+  if(v<CC_VEL_PI_KI_MIN) v=CC_VEL_PI_KI_MIN;
+  if(v>CC_VEL_PI_KI_MAX) v=CC_VEL_PI_KI_MAX;
+  cc_ki_v=v;
+}
 static void cc_vel_pi_reset(void); /* defined before b1_axis_duty */
 static float cc_v_hist_pos[4];
 static uint32_t cc_v_hist_tick[4];
@@ -1635,19 +1685,59 @@ static uint8_t cc_startup_window_active(int i){
   float disp=fabsf(gl_gated[i]-start_pos);
   return (el<=(uint32_t)CC_A4_WINDOW_MS && disp<CC_A4_MOVE_COUNTS && gl_age[i]<=2)?1:0;
 }
-/* Velocity-PI freeze point (spec §2.5): the full velocity PI is NOT
-   implemented yet (Stage 1) and no dead-code PID is revived. The
-   integrator array exists only so the window rule is testable: it is
-   reset to 0 at plan start, frozen (never written) inside the startup
-   window, and starts from 0 on window exit with no feedforward
-   compensation preloaded. Until Stage 1 lands, the output is forced
-   to 0 both inside and outside the window. */
+/* Velocity PI (spec Sec. 2.1/2.2, Refs #4): position-form PI, no D.
+   e_v = v_cmd - v_est_along; u = Kp_v*e_v + I_v, computed at the 10 Hz
+   tick (dt = gl_dt_ms, ~0.1 s). v_est is the windowed fixed-window
+   difference (V: cc_v_vel, H: cc_h_vel). T has no windowed estimate
+   yet, so its PI output is held at 0 until the Stage 2 estimator
+   lands; the single-tick b1_vel diff is forbidden from entering the
+   velocity loop (spec Sec. 2.1). No dead-code PID is revived: this is
+   a new function with new per-axis state.
+   Freeze rules (output 0, integrator held unless noted):
+   - startup window: output 0, integrator untouched; on window exit
+     the integrator starts from 0 (prev_window transition), no
+     feedforward compensation preloaded;
+   - frozen flag from the call site (terminal cut active / stale gate
+     gl_age>0 / reversal window / terminal tolerance band / stall):
+     output 0, integrator held, output state reset to 0 so a later
+     resume slews from 0 instead of a stale value;
+   - error reversal (e_v sign opposite the accumulated integral):
+     integrator cleared;
+   - integral deadband |e_v| < 5 (V/H) / 8 (T) counts/s: integration
+     frozen, P term still applies;
+   - integral clamp +/-5 duty; authority cap V +/-6, H/T +/-10 duty;
+   - output slew +/-1 duty/tick;
+   - duty saturation (duty_ff at 95 asking for more, or at 0 asking
+     for less) or authority saturation in the error direction: that
+     tick's integration is reverted (conditional integration).
+   Terminal cap/cut/coast stay downstream of the PI sum (call site),
+   only reduce, never add. At Kp_v=Ki_v=0 the output is identically
+   0, i.e. the pure-feedforward baseline. */
 static float cc_vel_pi_int[3]={0.0f,0.0f,0.0f};
-static void cc_vel_pi_reset(void){ for(int k=0;k<3;k++) cc_vel_pi_int[k]=0.0f; }
-static float cc_vel_pi_output(int i){
-  if(cc_startup_window_active(i)) return 0.0f; /* frozen in window */
-  (void)cc_vel_pi_int[i];
-  return 0.0f; /* PI not implemented yet (Stage 1); output forced 0 */
+static float cc_vel_pi_prev[3]={0.0f,0.0f,0.0f};
+static uint8_t cc_vel_pi_prev_window[3]={0,0,0};
+static void cc_vel_pi_reset(void){ for(int k=0;k<3;k++){ cc_vel_pi_int[k]=0.0f; cc_vel_pi_prev[k]=0.0f; cc_vel_pi_prev_window[k]=0; } }
+static float cc_vel_pi_output(int i, float e_v, float duty_ff, uint8_t frozen){
+  if(i==2) return 0.0f; /* T: no windowed velocity estimate yet (Stage 2) */
+  if(cc_startup_window_active(i)){ cc_vel_pi_prev_window[i]=1; cc_vel_pi_prev[i]=0.0f; return 0.0f; } /* frozen in window */
+  if(cc_vel_pi_prev_window[i]){ cc_vel_pi_int[i]=0.0f; cc_vel_pi_prev_window[i]=0; } /* window exit: integrator starts from 0 */
+  if(frozen){ cc_vel_pi_prev[i]=0.0f; return 0.0f; }
+  if(e_v*cc_vel_pi_int[i]<0.0f) cc_vel_pi_int[i]=0.0f; /* error reversed: clear integrator */
+  float int_before=cc_vel_pi_int[i];
+  float dt_s=gl_dt_ms/1000.0f;
+  float dead=(i==2)?8.0f:5.0f;
+  if(fabsf(e_v)>=dead){
+    cc_vel_pi_int[i]+=cc_ki_v*e_v*dt_s;
+    cc_vel_pi_int[i]=b1_clamp(cc_vel_pi_int[i],-CC_VEL_PI_INT_MAX,CC_VEL_PI_INT_MAX);
+  }
+  float u=cc_kp_v*e_v+cc_vel_pi_int[i];
+  float auth=(i==0)?6.0f:10.0f;
+  uint8_t saturated=((fabsf(u)>auth && u*e_v>0.0f) || (duty_ff>=95.0f && e_v>0.0f) || (duty_ff<=0.0f && e_v<0.0f))?1:0;
+  if(saturated){ cc_vel_pi_int[i]=int_before; u=cc_kp_v*e_v+cc_vel_pi_int[i]; } /* revert this tick's integration */
+  u=b1_clamp(u,-auth,auth);
+  u=cc_vel_pi_prev[i]+b1_clamp(u-cc_vel_pi_prev[i],-CC_VEL_PI_SLEW,CC_VEL_PI_SLEW);
+  cc_vel_pi_prev[i]=u;
+  return u;
 }
 static float b1_axis_duty(int i, float progress){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
@@ -1767,10 +1857,21 @@ static float b1_axis_duty(int i, float progress){
     if(fabsf(gl_gated[i]-b1_last_pos[i])>2.0f) ph_boost[i]=0;
     duty+=ph_boost[i];
   }
-  /* Velocity-PI output (spec §2.5): 0 in the startup window (frozen)
-     and 0 until Stage 1 implements the PI. Added here so the terminal
-     cap / slew / min-duty / 95 clamps below stay downstream of it. */
-  duty+=cc_vel_pi_output(i);
+  /* Velocity-PI error (spec Sec. 2.1): e_v = v_cmd - v_est_along.
+     v_cmd is the planned speed (phase: ph_plan.speed, seg:
+     |dist|/T_seg -- the same vplan the gate feed uses); v_est is
+     v_along, the windowed velocity along the plan (V: cc_v_vel,
+     H: cc_h_vel; T falls back to b1_vel here but its PI output is
+     held at 0 until the Stage 2 windowed estimator lands). Frozen
+     while terminal cut is active, the gate is stale, a reversal
+     window is open, the axis is inside its terminal tolerance band,
+     or a stall/redrive is pending; the startup window is handled
+     inside cc_vel_pi_output. The terminal cap / slew / min-duty /
+     95 clamps below stay downstream of the PI sum: only reduce. */
+  float v_cmd=ph_active?ph_plan.speed[i]:fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f);
+  float e_v=v_cmd-v_along;
+  uint8_t pi_frozen=(b1_cut[i] || gl_age[i]>0 || (ph_active && HAL_GetTick()-ph_dir_change_tick[i]<(uint32_t)CC_PH_REVERSAL_MS) || fabsf(rem)<=x->target_tolerance || b1_still[i]>=3)?1:0;
+  duty+=cc_vel_pi_output(i,e_v,duty,pi_frozen);
   if(i==0 && ph_terminal_eligible(i,dir,rem_along)){
     float zone; float cap=cc_v_cap(dir,rem_along,&zone);
     if(rem_along<zone){
@@ -2221,4 +2322,5 @@ void Show_PID(void)
 //	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.position_pid.kp, vertical_actuator.position_pid.ki, vertical_actuator.position_pid.kd);
 	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.speed_pid.kp, vertical_actuator.speed_pid.ki, vertical_actuator.speed_pid.kd);
 	printf("voltage_scale=%.3f\n", Actuator_Get_Voltage_Scale());
+	printf("Kp_v=%.3f, Ki_v=%.3f\n", Actuator_Get_Kp_V(), Actuator_Get_Ki_V());
 }

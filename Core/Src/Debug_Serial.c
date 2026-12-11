@@ -339,6 +339,36 @@ float temp_float;
 			printf("set voltage_scale %.3f \n", Actuator_Get_Voltage_Scale());
 			return len;
 		}
+		if((len>=4)&&(strncmp((char*)rx_data,"kpv?",4)==0))
+		{
+			printf("Kp_v %.3f \n", Actuator_Get_Kp_V());
+			return len;
+		}
+		if(Extract_Keyword("kpv:",&temp_float, rx_data))
+		{
+			/* Kp_v (spec 2026-12-11 Sec. 2.6): velocity-PI proportional
+			   gain, default 0.0, setter clamps 0-0.5. RAW units
+			   duty/(counts/s); 0.0 is the neutral value (pure
+			   feedforward), NOT 1.0. Tuning changes only this value,
+			   never the formula. */
+			Actuator_Set_Kp_V(temp_float);
+			printf("set Kp_v %.3f \n", Actuator_Get_Kp_V());
+			return len;
+		}
+		if((len>=4)&&(strncmp((char*)rx_data,"kiv?",4)==0))
+		{
+			printf("Ki_v %.3f \n", Actuator_Get_Ki_V());
+			return len;
+		}
+		if(Extract_Keyword("kiv:",&temp_float, rx_data))
+		{
+			/* Ki_v (spec 2026-12-11 Sec. 2.6): velocity-PI integral gain,
+			   default 0.0, setter clamps 0-0.5. RAW units
+			   duty/(counts/s*s). */
+			Actuator_Set_Ki_V(temp_float);
+			printf("set Ki_v %.3f \n", Actuator_Get_Ki_V());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);

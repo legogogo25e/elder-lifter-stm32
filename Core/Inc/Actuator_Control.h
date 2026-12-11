@@ -30,6 +30,14 @@ void Show_PID(void);
    scale, default 1.0, clamped 0.85-1.20 by the setter. */
 float Actuator_Get_Voltage_Scale(void);
 void Actuator_Set_Voltage_Scale(float value);
+/* Velocity-PI gains (spec 2026-12-11 Sec. 2.1/2.2/2.6): shared Kp_v /
+   Ki_v pair, default 0.0 (pure-feedforward baseline), setter clamps
+   0-0.5. Units: Kp_v duty/(counts/s), Ki_v duty/(counts/s*s), RAW
+   units, not normalized. */
+float Actuator_Get_Kp_V(void);
+void Actuator_Set_Kp_V(float value);
+float Actuator_Get_Ki_V(void);
+void Actuator_Set_Ki_V(float value);
 uint8_t Actuator_Get_State(void);
 void Actuator_Set_Output(uint8_t motor, int8_t output);
 void Actuator_Manual_Output(uint8_t motor, int8_t output);
