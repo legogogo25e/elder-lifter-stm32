@@ -3,6 +3,7 @@
 - **Refs**：#4
 - **Spec**：`docs/superpowers/specs/2026-12-11-velocity-pid-spec.md`
 - **状态**：plan 待执行。**本次任务只写 spec + plan，到此停步；不进 RED 测试、不改固件、不烧录、不跑板上测试。**
+- **状态（2026-12-11 16:05 HKT 修订，标准型推导）**：标准型等价性推导未通过诚实关口（spec §10），§2.2 的 H 步进表（从 Kp=1.0 起步）**暂停未写**，待用户裁决 spec §10.4 三个选项后重写；本次任务停在 spec 阶段，未改固件、未烧录、未跑板上测试。
 - **前置依据**：同 spec（review commit `9566bdd`；漂移诊断 commit `2a106a9`；Perplexity 3 轮 review 会话 https://www.perplexity.ai/session/06ade028-6ebe-4c9a-bbf5-852660a17f53 结论摘要由父级转述；Perplexity 第二次 3 轮 review 会话 https://www.perplexity.ai/session/31cf864e-5a1b-4274-95de-fb1777be5c45，核对报告见 `docs/superpowers/measurements/2026-12-11-velocity-pid-perplexity-review-2.md`；冻结验收 `AGENTS.md` §3）。
 - **用户已拍板方向**：速度环 PI 才是正途；电压前馈不能代替 PID；不要再绕开 PID。
 - **用户关键澄清（2026-12-11 13:16，修订版新增）**：电压前馈缩放**主要是用作启动延迟的补偿**，整体运行时有速度环。分工一句话：**起步靠前馈补电压差，巡航靠速度 PI 保速度，两者不得互相替代。** 详见 spec §2.5（起步窗口定义、退出条件、防双重补偿）；本 plan 凡与此分工不一致的旧表述均以 spec §2.5 为准，修订处见 §1.1（0-2、0-3）、§2.1 第 4 项。
