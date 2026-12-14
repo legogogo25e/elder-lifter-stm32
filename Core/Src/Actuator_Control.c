@@ -1991,9 +1991,15 @@ static float b1_axis_duty(int i, float progress){
   }
   float rem=x->target_position-gl_gated[i]; float dir=ph_active?(float)ph_dir[i]:((b1_dist[i]>=0)?1:-1); float rem_along=rem*dir;
   float v_along=((i==0)?cc_v_vel:((i==1)?cc_h_vel:b1_vel[i]))*dir; if(v_along<0)v_along=0;
+  /* PI velocity (spec Sec.26): unclamped estimator value. The H cut
+     clamp below must not feed the PI error: H cruise ref 773-933
+     counts/s vs clamp 600 made e_v permanently +174..+333, the
+     integrator saturated and H cruise error worsened 1.50%->7.85%
+     (spec Sec.25). V has no clamp, so its PI path is unchanged. */
+  float v_pi_along=((i==0)?cc_v_vel:((i==1)?cc_h_vel:b1_vel[i]))*dir; if(v_pi_along<0)v_pi_along=0;
   /* H estimator-spike guard: cruise-speed gated velocity (TF seg
      1582 v1903 at rem174, 100% tier) must not inflate the cut
-     threshold into an early stop-short cut. */
+     threshold into an early stop-short cut. Cut path only. */
   if(i==1 && v_along>CC_H_CUT_VMAX) v_along=CC_H_CUT_VMAX;
   float coast_t=(i==0)?(dir>0?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T):((i==1)?((dir>0)?CC_H_POS_COAST_T:CC_H_NEG_COAST_T):0.15f);
   float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS):3);
@@ -2081,8 +2087,8 @@ static float b1_axis_duty(int i, float progress){
   /* Velocity-PI error (spec Sec. 2.1): e_v = v_cmd - v_est_along.
      v_cmd is the planned speed (phase: ph_plan.speed, seg:
      |dist|/T_seg -- the same vplan the gate feed uses); v_est is
-     v_along, the windowed velocity along the plan (V: cc_v_vel,
-     H: cc_h_vel; T falls back to b1_vel here but its PI output is
+     v_pi_along, the unclamped windowed velocity along the plan
+     (V: cc_v_vel, H: cc_h_vel; T falls back to b1_vel here but its PI output is
      held at 0 until the Stage 2 windowed estimator lands). Frozen
      while terminal cut is active, the gate is stale, a reversal
      window is open, the axis is inside its terminal tolerance band,
@@ -2090,7 +2096,7 @@ static float b1_axis_duty(int i, float progress){
      inside cc_vel_pi_output. The terminal cap / slew / min-duty /
      95 clamps below stay downstream of the PI sum: only reduce. */
   float v_cmd=ph_active?ph_plan.speed[i]:fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f);
-  float e_v=v_cmd-v_along;
+  float e_v=v_cmd-v_pi_along;
   uint8_t pi_frozen=(b1_cut[i] || gl_age[i]>0 || (ph_active && HAL_GetTick()-ph_dir_change_tick[i]<(uint32_t)CC_PH_REVERSAL_MS) || fabsf(rem)<=x->target_tolerance || b1_still[i]>=3)?1:0;
   duty+=cc_vel_pi_output(i,e_v,duty,pi_frozen);
   if(i==0 && ph_terminal_eligible(i,dir,rem_along)){

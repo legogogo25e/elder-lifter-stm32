@@ -368,10 +368,11 @@ class SourceTest(unittest.TestCase):
 
     def test_call_site_error_and_downstream_terminal(self):
         duty_fn = SRC[SRC.index("static float b1_axis_duty"):]
-        # v_cmd from phase speed or |dist|/T_seg; e_v = v_cmd - v_along.
+        # v_cmd from phase speed or |dist|/T_seg; e_v = v_cmd - v_pi_along
+        # (unclamped estimator, spec Sec.26; cut clamp stays on v_along).
         self.assertIn("cc_vel_pi_output", duty_fn)
         self.assertRegex(duty_fn, r"v_cmd|vplan")
-        self.assertRegex(duty_fn, r"e_v\s*=\s*v_cmd\s*-\s*v_along")
+        self.assertRegex(duty_fn, r"e_v\s*=\s*v_cmd\s*-\s*v_pi_along")
         # PI sum stays upstream of terminal cap/cut: the cap block
         # (V cap first) follows the PI call. (ph_terminal_eligible is
         # also called earlier as the cut-eligibility gate; cut returns
