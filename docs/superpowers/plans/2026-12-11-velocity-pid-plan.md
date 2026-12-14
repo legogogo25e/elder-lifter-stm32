@@ -280,3 +280,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **TDD**：runtime 變量 tslew 默認 0（關=現行）、鉗制 0–20，僅 phase 路徑 T duty 幅值下降鉗制，上升/換向/H/seg/cut 不動；`tools/test_t_duty_slew.py` RED→GREEN，全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認。
 4. **ABAB**：12 批 panel+Chi50（A tslew0，B tslew8；共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 默認增益、H 增益 0、vff 默認），逐腿 T 紋波/零增量/duty 低谷（診斷口徑）+V 平滑/落點/spread/電壓入 legs.csv 來源 `t-smooth`；採納判定與 kill 照 spec §28.3（§12 有改善即燒默認 smoke 複核）。
 5. **交付**：報告小節入 `docs/superpowers/measurements/2026-12-14-stutter-fixes.md`（新建四項總標題＋第 1 項完整小節），commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
+
+## 25. 卡頓修復第 2 項 反饋去階梯估計執行（2026-12-14，用戶批准四項全套；預註冊見 spec §29）
+
+1. **路徑定位＋重放先行**：H 鋸齒源為位置 P（0.05）吃階梯 gated 位置，速度估計已 300 ms 端點差分；44 批 176 腿重放 alpha-beta α=0.4/β=0.1，H Chi 鋸齒 2.90/3.40→0.62/0.75、偏差 ±2% 內、V 不回退（證據 `stutter-fixes-2026-12-14/item2-de-step/`）。
+2. **預註冊先行**：spec §29＋本節 commit+push+遠端逐字節 diff 後才改代碼。回滾 bin e747fcef… 保留。
+3. **TDD**：runtime 變量 destep 默認 0（關=現行）、鉗制 0–1，僅 V/H 位置 P 項 pos 輸入混合 alpha-beta 濾波位置，cut/cap/done/stall/T 不動；`tools/test_destep_filter.py` RED→GREEN＋重放門，全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認。
+4. **ABAB**：12 批 panel+Chi50（A destep0，B destep1；共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 默認增益、H 增益 0、vff 默認、tslew=0），逐腿 H 鋸齒/紋波、V/H 巡航誤差、V 平滑/落點/spread/電壓入 legs.csv 來源 `de-step`；採納判定與 kill 照 spec §29.3（§12 有改善即燒默認 smoke 複核）。
+5. **交付**：報告小節入 `docs/superpowers/measurements/2026-12-14-stutter-fixes.md` 第 2 項，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。

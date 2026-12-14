@@ -817,3 +817,28 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - ABAB 12 批 panel+Chi50（每批 4 計分腿），共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 增益默認、H 增益 0、vff 默認；A `tslew:0`，B `tslew:8`。逐命令驗回顯、pid:1 回讀；每批中繼健康檢查（BM 缺口>200 ms/缺 SCORE 整批重跑）、TF rotate 備份不拉全量。逐腿記 T 巡航 300 ms 速度紋波/零增量 tick%/duty 低谷佔比（口徑同診斷報告：T 行程進度 25–75%、duty≠0 tick、紋波=(p95-p5)/中位）、V 平滑、落點、spread（最後入帶主口徑）、BMS 電壓、TF 段，入 legs.csv 來源 `t-smooth`（tslew 值記 notes）。電壓 ≤42.0 V 即停。
 - 主判據：Chi 腿（T 行程≥150 者，panel T 多數行程<150 只並列記錄）T 巡航 300 ms 紋波中位與零增量 tick% 中位，B vs A。**採納（§12）：B 紋波中位優於 A 且零增量中位不劣於 A，安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點容差 V±100/H±30/T±20、無計分段 WARN/FAULT、spread 中位惡化≤200 ms）→ 燒默認 tslew=8 重燒 smoke panel+Chi50 各 1 批複核；無改善保持默認 0。**逐腿型數字並列，單腿型惡化明標。
 - Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0、vscale=1.000，tslew 保持採納後默認），記錄座標/電壓/TF 段，不關機。結論限約 53 V 空載，帶載/電壓回落須複核。
+
+## 29. 卡頓修復第 2 項 反饋去階梯估計：預註冊（2026-12-14 用戶批准四項全套，本項第二；路徑定位＋離線重放先行，改代碼前寫死）
+
+**一句話：H duty 3.3 Hz 鋸齒源是位置 P 項（0.05）直接吃編碼器階梯 gated 位置；V/H 速度估計已是 300 ms 端點差分（恰為階梯週期）故 PI 路徑基本去階梯。最小改動：alpha-beta 濾波位置（α=0.4、β=0.1）只餵 V/H 位置 P 項，runtime 強度 `destep` 默認 0=現行 tick 等效、B 臂 1.0，ABAB 判定，有改善即燒默認開（§12）。**
+
+### 29.1 反饋路徑定位（代碼實查）
+
+- 位置 P 吃原始 gated 位置：V `duty=...clamp((ref-gl_gated[0])*0.006,-6,6)`；H/T phase `err_along=(ph_ref-gl_gated[i])*dir; duty=cruise+clamp(err_along*0.05,-10,10)`；seg 路徑同 0.05。H 階梯增量兩小一大（−121/−63/−58 型）對 ref 勻速推進，err_along 三 tick 擺動約 ±30 counts ×0.05 ≈ ±1.5 duty，與診斷鋸齒幅 1.7–3.6 吻合。V 增益 0.006 小一個量級，鋸齒約 0.2–0.4 duty。
+- 速度估計 `cc_v_vel`/`cc_h_vel`：4 樣本歷史（3 間隔約 300 ms）端點差分，gate 拒收時保持；300 ms 恰為階梯週期，端點差分已平均階梯。PI 誤差用未鉗制 `v_pi_along`（§26），cut 用鉗制 `v_along`（H ≤600）。H PI 增益現 0，去階梯收益在位置環與未來 H 增益。
+- 不動路徑（安全/落點）：cut/coast（rem+v_along）、終端 cap（rem）、done/settle/stall/still、a4 位移、ph_boost、T 全部（含 err_along<−5 硬端保護，濾波延遲會推遲截止，不碰）一律保持原始 gated。只改 V/H 位置 P 項的 pos 輸入。
+
+### 29.2 選型與離線重放門（寫死，改代碼前已跑）
+
+- 選 alpha-beta（穩態 Kalman）而非時間戳加權差分/窗口對齊：後兩者作用於速度估計（已 300 ms 對齊、收益小），且 BM 100 ms 量子下無編碼器邊沿時間戳可用；alpha-beta 以速度預測消斜坡滯後、只平滑階梯，狀態每軸 2 float，100 ms tick 更新（gate 拒收不更新、dt 按實際間隔、殘差 >300 counts 或 dt>0.5 s 重初始化防跳變污染）。
+- 重放（證據 `stutter-fixes-2026-12-14/item2-de-step/replay_destep.py`＋`replay.txt`）：v-ff＋h-est＋t-smooth 共 44 批 176 腿，巡航窗軸進度 25–75%、duty≠0；duty 重構 signed′=signed−Kp·(filt−raw)（H Kp=0.05、V 0.006，巡航 clamp 不觸發近似）；鋸齒幅=去趨勢（5-tick 中位）殘差 p95−p5。
+- 重放結果（α=0.4、β=0.1，中位）：H Chi 上鋸齒 2.90→0.62、Chi 下 3.40→0.75 duty；H duty 步進中位 1.00→0.36；H 300 ms 速度紋波（濾波位置口徑）0.373→0.265；估計速度偏差中位 H Chi 上 −0.24%、Chi 下 +0.73%、合併 −0.23%（門 ±2% 內）；V 鋸齒 0.20–0.40→0.09–0.20、偏差合併 +0.01%、紋波 0.130→0.107（不回退）；位置滯後中位約 −5 ms（預測補償，無系統性延遲）。α=0.3 更平滑但偏差 −0.89%、終端響應更慢，不取；α=0.5 鋸齒殘 0.76–0.89，取 0.4 平衡。
+- 主機重放門（TDD 內重跑同一重放斷言）：H Chi 鋸齒幅中位下降 ≥50%、H/V 估計偏差中位在 ±2% 內、V 紋波不回退；任一不過不燒錄。
+
+### 29.3 實施與板測 ABAB（寫死）
+
+- Runtime 變量 `destep`（強度 0–1，默認 0=關=現行，鉗制 0–1）：`pos_p=gl_gated+destep*(filt-gl_gated)`，僅 V（i==0）與 H（i==1 phase＋seg）位置 P 項；命令 `destep:`/`destep?`，`pid:1` 打印。α/β 固定 0.4/0.1 不做 runtime（劑量只調強度）。
+- TDD：`tools/test_destep_filter.py`（默認 0 等效模型、alpha-beta 斜坡零穩態誤差/階梯衰減模型、鉗制、命令/pid 源碼斷言、作用點斷言：cut/cap/T 不經濾波）RED→GREEN＋重放門；全量主機零新失敗。編譯記 SHA/大小，回滾 bin e747fcef…（第 1 項，tslew 默認 0）保留；SWD 燒錄 smoke 讀回 destep=0、tslew=0、kp_v0.0028/ki_v0.0074、H/T 增益 0、mask=3、vff 0.945/0.915。
+- ABAB 12 批 panel+Chi50，共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 增益默認、H 增益 0、vff 默認、tslew=0；A `destep:0`，B `destep:1`。逐命令驗回顯、pid:1 回讀；每批中繼健康檢查（BM 缺口>200 ms/缺 SCORE 整批重跑）、TF rotate 備份不拉全量。逐腿記 H duty 鋸齒幅（去趨勢口徑同重放）/H 300 ms 紋波/V/H 巡航誤差（PHASE ref、V 進度 25–75% 窗、300 ms 差分中位，口徑 §25.1）/V 平滑/落點/spread（最後入帶主口徑）/BMS 電壓/TF 段，入 legs.csv 來源 `de-step`（destep 值與 H 指標記 notes）。電壓 ≤42.0 V 即停。
+- 主判據：Chi 腿 H duty 鋸齒幅中位＋H 300 ms 紋波中位，B vs A（panel H 上行路徑非單調、panel_down 鋸齒近 0，只並列記錄）。**採納（§12）：B 鋸齒幅中位優於 A 且紋波中位不劣於 A，H/V 巡航 |誤差| 中位不惡化（惡化 >1 個百分點判不採納），安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點容差 V±100/H±30/T±20、無計分段 WARN/FAULT、spread 中位惡化≤200 ms）→ 燒默認 destep=1 重燒 smoke panel+Chi50 各 1 批複核；無改善保持默認 0。**逐腿型數字並列，單腿型惡化明標。
+- Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0、vscale=1.000、tslew=0，destep 保持採納後默認），記錄座標/電壓/TF 段，不關機。結論限約 52.5 V 空載，帶載/電壓回落須複核。
