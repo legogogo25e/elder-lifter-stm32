@@ -634,3 +634,31 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 主判据：panel 上行 spread 中位对 500 ms 门，**新口径（最后入带）为主、旧口径（首次入带）并列报告**，含/剔伪影双报；判读须中位过门且分布支持（超门占比不高于 A、均值同向），单批不宣称。次判据：Chi50 上行不恶化（B 中位 ≤500 ms 且不劣于 A 中位 +100 ms，新口径为主）。T 伪影判定：Y 型事件（Tmax<300 或非终端 DONE-still）与 X 型（双口径 spread 差 >1000 ms）逐臂计数；「伪影消除」指 B 臂 Y 型 0 且新口径 spread 无 >3000 ms 腿。
 - Kill 不变：V 延迟 ≤500 ms、停顿 0、CV ≤0.15、jerk ≤950 任一恶化即停；计分段 WARN/FAULT 即停，home 段 WARN 记录继续；落点超容差（V±100/H±30/T±20）停步；尾事件单独计数仍停步汇报。触发 kill 即变量置中性（hadv/htrim/ttrim/tgate=0）、板置中性、停步汇报，不自行续跑。
 - 收尾：板置中性回读（hadv=htrim=ttrim=tgate=0、Kp_v=Ki_v=0、mask=2、voltage_scale=1.000、piform 0），静止、输出 0、无 FAULT/WARN，记录坐标/电压/TF 段/固件 SHA，不关机（kill 后安全需要除外，关机只用 debug 串口 `pwr:`）。L4/final test/带载不跑，TF 不拉全量。trim/hadv/tgate 不烧入默认值，是否改默认待用户裁决。
+
+## 22. 速度 PI 每軸獨立 Kp／Ki：預註冊（2026-12-14 09:29 HKT 用戶批准「改成每轴独立 Kp／Ki」；實施前寫死）
+
+**一句话结论：並聯型與標準型的增益由三軸共用一對改為每軸獨立一組（index 0=V、1=H、2=T），默認全 0 與現行固件 `6c7bbda2…` 逐 tick 等價；不調增益、不跑 ladder、不改 oracle／門檻。**
+
+### 22.1 設計（寫死）
+
+- 並聯型：`cc_kp_v[3]`／`cc_ki_v[3]`，默認全 0，逐軸 setter 鉗制 0–0.5（原鉗制不變）；`cc_vel_pi_output(i,...)` 用該軸自己的 `cc_kp_v[i]`／`cc_ki_v[i]`。單位不變：Kp_v duty/(counts/s)，Ki_v duty/(counts/s·s)，中性值 0。
+- 標準型同樣逐軸：`cc_kp_isa[3]`（鉗制 0–2.0）／`cc_pi_ti[3]`（0–60 s，0=積分關），`piform:1` 時用該軸自己的 Kp_ISA/Ti 與 K_axis（K_V=34、K_H=21）換算 `kp_eff=Kp_ISA[i]/K_axis`、`ki_eff=Kp_ISA[i]/(K_axis*Ti[i])`。兩型等價關係逐軸保持：同軸對應增益下 tick-identical。
+- API：逐軸 getter/setter 帶 axis 參數（axis 鉗制 0..2）；廣播 setter 保留舊簽名語義、寫三軸，供舊命令與舊腳本使用。
+- 命令向後兼容：`kpv:`／`kiv:`／`kpisa:`／`piti:` 廣播寫三軸（舊腳本不破）；新增逐軸寫 `kpv0:`/`kpv1:`/`kpv2:`、`kiv0:`/`kiv1:`/`kiv2:`、`kpisa0:`/`kpisa1:`/`kpisa2:`、`piti0:`/`piti1:`/`piti2:`。讀取：`kpv?`／`kiv?`／`kpisa?`／`piti?` 打印三軸值；逐軸讀 `kpv0?` 等同理（共 12 條）。`pid:1` 打印逐軸 Kp/Ki、逐軸 Kp_ISA/Ti、form、enable mask。解析順序：逐軸命令（較長前綴）先於廣播命令匹配，確保 `kpv0:` 不被 `kpv:` 誤吃、`kpv?` 不誤觸發寫入（`Extract_Keyword` 為前綴匹配，`kpv:` 與 `kpv0:` 第 4 字元不同、本不互吃，順序仍按長前綴優先寫死並以 host 測試斷言）。
+- 不變項：enable mask 語義與默認（2，只開 H）、authority 上限（V ±6、H/T ±10 duty）、slew 1 duty/tick、積分器鉗制 ±5 duty、起步窗凍結、終端 cap/cut 凍結、條件積分、T 強制 0（T 增益可存可讀、但 PI 輸出恆 0，無速度估計器）、`voltage_scale=1.0`、`htrim`/`ttrim`/`hadv`/`tgate` 默認 0、兩型增益獨立儲存（切 form 不改寫另一型、不重置積分器）。代碼範圍 `Actuator_Control.c/.h`＋`Debug_Serial.c` 命令解析；行尾先查、改後核 diff，不整檔翻轉。
+
+### 22.2 等價性判據（核心驗收，寫死）
+
+1. 默認三軸增益全 0（兩型皆然）時 PI 輸出恆 0，行為與現行固件逐 tick 等價（模型層 host 測試＋源碼斷言計算路徑用 `cc_kp_v[axis]`／`cc_kp_isa[axis]`）。
+2. 只給一軸非零增益不影響他軸輸出（模型層）；逐軸命令寫入不串軸（源碼斷言＋板上 smoke 讀回，如板在線）。
+3. 廣播命令寫三軸一致；逐軸 setter 鉗制與舊鉗制相同數值。
+4. 標準型逐軸換算與並聯型逐軸等價（模型層對應增益 tick-identical，沿 §11 映射）。
+5. 既有 host 測試中斷言「共用一對」的用例更新為新結構，不得削弱斷言；逐項在報告說明改了哪條、為什麼。
+
+### 22.3 流程與停止條件（寫死）
+
+- TDD RED 先行：新增 `tools/test_velocity_pi_per_axis_gains.py`（陣列默認全 0、逐軸鉗制、廣播、逐軸不串軸、pid:1 逐軸打印、計算路徑源碼斷言、標準型逐軸換算、默認全 0 等價、單軸隔離、T 強制 0 保留），先跑 RED 記錄，再實施至 GREEN；跑全量 host 測試，新增失敗即停修、預存失敗逐項標明。
+- 編譯 Arm GNU 13.3.1 `Debug/` make all＋手動 objcopy，記 SHA-256／大小；回滾固件 `6c7bbda2…`（104,760 B）身份保留說明。
+- 板上：先查 Geek `homelink-6dec20` 是否在線。離線則不燒錄，固件建成待用戶手動開機後燒錄+smoke（完成狀態、非失敗）。在線且靜止、四路輸出 0 才燒錄；smoke 只做讀回驗證（默認三軸全 0、逐軸寫不同測試值讀回正確且不串軸、廣播三軸一致、最後全恢復 0 並核中性變量 hadv/htrim/ttrim/tgate=0、voltage_scale=1.0、mask=2、piform=0），不跑任何軌跡；TF 段號入報告。異常（非靜止／輸出非零／FAULT/WARN）即停步不燒。
+- Kill／停止：host 新增失敗停修；板離線停在固件建成；smoke 讀回不符即恢復中性並停步匯報、不自行改設計。V 平滑第一、凍結 oracle、kill 規則本輪不觸發（不跑軌跡）。
+- 交付：中文報告 `docs/superpowers/measurements/2026-12-14-velocity-pi-per-axis-gains.md`（設計、命令表、RED/GREEN 證據、全量測試數字、固件 SHA/大小、板上狀態、未測項明標），證據存 `velocity-pi-per-axis-gains-2026-12-14/`；commit（Refs #4）+push+遠端逐字節 diff 核對+issue #4 留言。`tools/__pycache__/` 不入庫。
