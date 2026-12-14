@@ -867,3 +867,28 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - ABAB 12 批 panel+Chi50，共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 增益默認、H 增益 0、vff 默認、tslew=0、destep=1；A `outlp:0`，B `outlp:0.5`。逐命令驗回顯、pid:1 回讀；每批中繼健康檢查（BM 缺口>200 ms/缺 SCORE 整批重跑）、TF rotate 備份不拉全量。逐腿記 V/H duty p5–p95 幅＋去趨勢鋸齒幅＋|step| 中位（巡航窗軸進度 25–75%、duty≠0，口徑同重放/§29）/V/H 300 ms 速度紋波/V/H 巡航誤差（口徑 §25.1）/V 平滑/落點/spread（最後入帶主口徑）/BMS 電壓/TF 段，入 legs.csv 來源 `out-lp`（outlp 值與 V/H 指標記 notes）。電壓 ≤42.0 V 即停。
 - 主判據：Chi 腿合併 V/H duty 紋波（p5–p95 幅＋去趨勢鋸齒）中位與 V/H 300 ms 速度紋波中位，B vs A（panel 並列記錄）。**採納（§12）：B duty 紋波中位 V、H 均不劣於 A 且至少一軸改善，300 ms 紋波中位不劣於 A，V/H 巡航 |誤差| 中位惡化 ≤1 個百分點，安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點容差 V±100/H±30/T±20、無計分段 WARN/FAULT、spread 中位惡化≤200 ms）→ 燒默認 outlp=0.5 重燒 smoke panel+Chi50 各 1 批複核；無改善保持默認 0。**逐腿型數字並列，單腿型惡化明標。
 - Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0、vscale=1.000、tslew=0、destep=1，outlp 保持採納後默認），記錄座標/電壓/TF 段，不關機。結論限實測電壓空載，帶載/電壓回落須複核。
+
+## 31. 卡頓修復第 4 項 卡頓指標入計分：預註冊（2026-12-14 用戶批准四項全套，本項第四；只改主機計分工具，不改固件、不上板）
+
+**一句話：把診斷報告（`2026-12-14-axis-stutter-diagnosis.md`）的三個逐軸卡頓指標——巡航零增量 tick %、300 ms 速度紋波 %、duty 低谷 tick %——寫入 `tools/panel_score.py` 每段輸出，只記錄、不設硬門（硬門須用戶另行批准）；歷史五輪捕獲回算分佈並給記錄用參考門檻建議。**
+
+### 31.1 指標定義（寫死，口徑同診斷報告）
+
+- 函數 `axis_stutter_metrics(rows, i0, i1, ax, eff, anchor=None)`，段窗同計分（set-target 至下一 set-target 的 BM 行）；位置經 `despiked`＋`anchor_clean`（anchor=FinishMotion 該軸位置）清洗，段首 `seg_start`（首 3 清洗樣本中位），行程 `dist = eff − start`。`|dist| < 150` counts 的軸段三指標全 `None`（panel H／T 多數如此，同診斷）。
+- 階段按該軸自身行程進度 `prog = (pos−start)·sgn/|dist|` 分起步 `[0, 0.25)`、巡航 `[0.25, 0.75)`、終端 `[0.75, 1.01)`；巡航為主（文字輸出只列巡航），起步／終端並列入 JSON。只計 `duty≠0` 的 tick（i≥1，增量需前一 tick）；階段樣本 `n_ticks < 8` 時該階段百分比全 `None`（n 照記）。
+- 三指標（逐軸逐階段）：①零增量 % = 沿行程方向位置增量恰為 0 的 tick 佔比×100；②300 ms 紋波 % = 300 ms 差分速度（tick i 至首個 ≥300 ms 後的 tick j、要求 `prog[j] < 階段上界+0.25`）的 `(p95−p5)/中位×100`，百分位用既有索引法 `sorted[min(n−1, int(p·n))]`（同診斷／第 1–3 項分析腳本，保證可比），`n_vel300 < 8` 或速度中位 ≤0 時 `None`；③duty 低谷 % = `|duty| < 50%×|duty|中位` 的 tick 佔比×100（duty=0 tick 已被 duty≠0 過濾排除，低谷只計非零塌陷，同診斷口徑，明標此限制）。
+- 每階段輸出欄位：`n_ticks`、`zero_inc_pct`、`ripple300_pct`、`duty_low_pct`、`n_vel300`、`vel300_med`、`duty_med`（百分比與中位保留 2 位小數）。
+
+### 31.2 輸出位置與向後兼容（寫死）
+
+- JSON：每段 `rep["stutter"] = {"V": {start/cruise/terminal: {...}}, "H": {...}, "T": {...}}`（含 home 段，home 標記不變）；純新增鍵，既有鍵與值逐字不變。
+- 文字：既有輸出逐字不變，末尾追加巡航卡頓表（逐段逐軸 zero/ripple/low，`None` 顯示 `-`），表頭明標 record-only、no gate。
+- **只記錄不設硬門**：不新增任何 pass/fail 欄位、不進判分順序、不改 §3 凍結 oracle 與 §12 安全門；參考門檻只是回算後的記錄用建議，升硬門須用戶另行批准。
+
+### 31.3 TDD 與歷史回算（寫死）
+
+- TDD：`tools/test_stutter_metrics.py` 合成序列驗證三指標已知值（構造已知零增量比例、已知 300 ms 速度分佈紋波、已知 duty 低谷比例）、短行程／樣本不足回 `None`、階段劃分、負方向軸；RED→GREEN，全量主機零新失敗；舊計分回歸：抽查既有捕獲（de-step／out-lp 各至少 1 批）新舊 JSON 除新增 `stutter` 鍵外逐鍵一致、文字既有行逐字一致。
+- 回算：v-ff（20 批）／h-est（12）／t-smooth（12）／de-step（12＋ds-adopt 複核 1）／out-lp（12）共 69 批、每批 4 腿（panel_up/panel_down/chi50_up/chi50_down，取 hostscore 非 home 段）逐軸逐腿型巡航三指標分佈（中位/p90/max，p90 同索引法），註明覆蓋與缺失（短行程軸腿不計、樣本不足）；證據 `hidden_files/stutter-fixes-2026-12-14/item4-metrics/`。
+- 驗證指標靈敏度：destep 採納前後對照（de-step A destep=0 vs B destep=1 的 Chi H 指標，並列採納前三輪 vs 採納後 out-lp 的 H 指標）應反映第 2 項改善；T 巡航指標應顯著劣於 V／H（抓到診斷的 T 真實卡頓）。
+- 參考門檻建議（記錄用）：以現行默認配置子集（de-step B＋ds-adopt＋out-lp A，即 destep=1／tslew=0／outlp=0）的逐軸巡航分佈為基，建議值取不低於該子集 p90 的整刻度並留裕量；明標非硬門、限空載約 52–53 V 條件、帶載／電壓回落須重標。
+- 交付：總報告 `2026-12-14-stutter-fixes.md` 追加第 4 項小節＋四項總結節，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言；`tools/__pycache__/` 不入庫。本項不動板（板中性 0/4591/121、52.03 V、TF 2450 未關機為第 3 項收尾狀態，本項未上板核對）。

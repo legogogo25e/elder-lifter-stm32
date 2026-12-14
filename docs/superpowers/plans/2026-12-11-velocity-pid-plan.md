@@ -296,3 +296,10 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **TDD**：runtime 變量 outlp 默認 0（關=現行）、鉗制 0–0.9，僅 V/H 最終輸出低通，cut/done 清零不拖尾（x=0 即時 0、上 tick 0/換向/段首狀態重置），T 不動；`tools/test_outlp_filter.py` RED→GREEN，全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認（destep=1、tslew=0 不變）。
 4. **ABAB**：12 批 panel+Chi50（A outlp0，B outlp0.5；共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 默認增益、H 增益 0、vff 默認、tslew=0、destep=1），逐腿 V/H duty 紋波（p5–p95 幅＋去趨勢鋸齒）/300 ms 速度紋波/巡航誤差/V 平滑/落點/spread/電壓入 legs.csv 來源 `out-lp`；採納判定與 kill 照 spec §30.3（§12 有改善即燒默認 smoke 複核）。
 5. **交付**：報告小節入 `docs/superpowers/measurements/2026-12-14-stutter-fixes.md` 第 3 項，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
+
+## 27. 卡頓修復第 4 項 卡頓指標入計分執行（2026-12-14，用戶批准四項全套；預註冊見 spec §31）
+
+1. **預註冊先行**：spec §31＋本節 commit+push+遠端逐字節 diff 後才改工具。只改 `tools/panel_score.py`＋新測試，不改固件、不上板、不動板狀態。
+2. **TDD**：`tools/test_stutter_metrics.py` 合成序列已知值（零增量 %／300 ms 紋波 %／duty 低谷 %、短行程與樣本不足 `None`、階段劃分、負方向）RED→GREEN；全量主機零新失敗；舊計分回歸抽查既有捕獲新舊輸出除新增 `stutter` 外逐鍵／逐行一致。
+3. **歷史回算**：v-ff／h-est／t-smooth／de-step（＋ds-adopt）／out-lp 五輪 69 批逐軸逐腿型巡航三指標中位/p90/max，destep 前後對照＋T 卡頓靈敏度驗證，參考門檻建議（記錄用、非硬門）；證據 `hidden_files/stutter-fixes-2026-12-14/item4-metrics/`。
+4. **交付**：總報告第 4 項小節＋四項總結節（採納默認 destep=1/tslew=0/outlp=0、固件 43f8e192、板狀態、殘余 T 卡頓與後續建議），commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；`tools/__pycache__/` 不入庫。L4/final/帶載不跑，TF 全量不拉。
