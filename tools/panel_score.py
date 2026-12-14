@@ -294,6 +294,93 @@ def v_seg_smoothness(rows, i0, i1, eff_v, anchor=None):
             "pause_total_ms": int(sum(pauses)), "cruise_samples": len(cvs),
             "cruise_median_vel": round(med, 1) if med else None}
 
+def _median(vals):
+    if not vals:
+        return None
+    srt = sorted(vals)
+    n = len(srt)
+    return srt[n // 2] if n % 2 else (srt[n // 2 - 1] + srt[n // 2]) / 2
+
+
+def _pct_index(vals, p):
+    # Index percentile, same calibre as the stutter diagnosis and
+    # item1-3 analysis scripts: sorted[min(n-1, int(p*n))].
+    if not vals:
+        return None
+    srt = sorted(vals)
+    return srt[min(len(srt) - 1, int(p * len(srt)))]
+
+
+STUTTER_PHASES = [("start", 0.0, 0.25), ("cruise", 0.25, 0.75),
+                  ("terminal", 0.75, 1.01)]
+
+
+def axis_stutter_metrics(rows, i0, i1, ax, eff, anchor=None):
+    """Per-axis stutter metrics (spec Sec.31, record-only, NO gate).
+
+    Diagnosis calibre (2026-12-14-axis-stutter-diagnosis.md): phases
+    by the axis's own travel progress (start [0,.25), cruise
+    [.25,.75), terminal [.75,1.01)), duty!=0 ticks only, travel
+    <150 counts -> all None, phase n<8 -> percentages None.
+    zero_inc_pct: ticks whose along-travel position increment is
+    exactly 0. ripple300_pct: (p95-p5)/median of 300 ms difference
+    velocities (index percentile). duty_low_pct: ticks with
+    |duty| < 50% of median |duty| (duty=0 ticks are excluded by
+    the duty!=0 filter, so only non-zero collapses count).
+    Recorded for trend/threshold discussion only; a hard gate
+    needs separate user approval (frozen oracle unchanged)."""
+    empty = {"n_ticks": 0, "zero_inc_pct": None, "ripple300_pct": None,
+             "duty_low_pct": None, "n_vel300": 0, "vel300_med": None,
+             "duty_med": None}
+    out = {name: dict(empty) for name, _, _ in STUTTER_PHASES}
+    seg = rows[i0:i1 + 1]
+    if len(seg) < 2:
+        return out
+    pos = anchor_clean(despiked(rows, i0, i1, ax), ax, anchor)
+    start = seg_start(rows, i0, i1, ax)
+    dist = eff - start
+    if abs(dist) < 150:
+        return out
+    sgn = 1.0 if dist > 0 else -1.0
+    prog = [(p - start) * sgn / abs(dist) for p in pos]
+    tick = [r["tick"] for r in seg]
+    duty = [r["out"][ax] for r in seg]
+    for name, lo, hi in STUTTER_PHASES:
+        idx = [i for i in range(1, len(seg))
+               if lo <= prog[i] < hi and duty[i] != 0]
+        rec = out[name]
+        rec["n_ticks"] = len(idx)
+        if len(idx) < 8:
+            continue
+        inc = [(pos[i] - pos[i - 1]) * sgn for i in idx]
+        rec["zero_inc_pct"] = round(
+            100.0 * sum(1 for a in inc if a == 0) / len(inc), 2)
+        aduty = [abs(duty[i]) for i in idx]
+        dmed = _median(aduty)
+        rec["duty_med"] = round(dmed, 2) if dmed is not None else None
+        if dmed:
+            rec["duty_low_pct"] = round(
+                100.0 * sum(1 for a in aduty if a < 0.5 * dmed)
+                / len(aduty), 2)
+        v3 = []
+        for i in idx:
+            j = i
+            while j < len(seg) and tick[j] - tick[i] < 300:
+                j += 1
+            if j < len(seg) and prog[j] < hi + 0.25:
+                dt = (tick[j] - tick[i]) / 1000.0
+                if dt > 0:
+                    v3.append((pos[j] - pos[i]) * sgn / dt)
+        rec["n_vel300"] = len(v3)
+        vmed = _median(v3)
+        rec["vel300_med"] = round(vmed, 2) if vmed is not None else None
+        if len(v3) >= 8 and vmed and vmed > 0:
+            rec["ripple300_pct"] = round(
+                100.0 * (_pct_index(v3, 0.95) - _pct_index(v3, 0.05))
+                / vmed, 2)
+    return out
+
+
 def smoothness(path):
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "analyze_bm.py")
     try:
@@ -538,6 +625,14 @@ def main():
         rep["v_seg_smoothness"] = v_seg_smoothness(
             rows, i0, i1, s["eff"][0],
             anchor=s["fin"]["pos"][0] if s["fin"] else None)
+        # Stutter metrics (spec Sec.31): record-only per-axis
+        # zero-inc/ripple300/duty-low percentages; no gate, does
+        # not enter the frozen-oracle verdict.
+        rep["stutter"] = {
+            ax_name: axis_stutter_metrics(
+                rows, i0, i1, a, s["eff"][a],
+                anchor=s["fin"]["pos"][a] if s["fin"] else None)
+            for a, ax_name in enumerate("VHT")}
         seg_reports.append(rep)
     out["segments"] = seg_reports
 
@@ -754,6 +849,27 @@ def main():
         print(f"| {rep['seg']} | {rep['eff']} | {errs} | {rep['settle_spread_traveled_ms']} | {rep.get('v_start_delay_ms')} |{tag}")
     if mismatches:
         print("SCORE mismatches:", json.dumps(mismatches))
+    # Appended stutter table (spec Sec.31): cruise zero-inc % /
+    # ripple300 % / duty-low % per axis, record-only, no gate.
+    # Existing lines above are unchanged (backward compatible).
+    def _fmt(v):
+        return "-" if v is None else f"{v:.1f}"
+    print("stutter cruise zero%/ripple300%/duty-low% per axis "
+          "(record-only, no gate; travel<150 counts or n<8 -> -)")
+    print("| seg | V | H | T |")
+    print("|---|---|---|---|")
+    for rep in seg_reports:
+        tag = " home(excluded)" if rep.get("home") else ""
+        if "stutter" not in rep:
+            print(f"| {rep['seg']} | - | - | - |{tag}")
+            continue
+        cells = []
+        for ax_name in "VHT":
+            c = rep["stutter"][ax_name]["cruise"]
+            cells.append("/".join(_fmt(c[k]) for k in
+                                  ("zero_inc_pct", "ripple300_pct",
+                                   "duty_low_pct")))
+        print(f"| {rep['seg']} | {' | '.join(cells)} |{tag}")
 
 if __name__ == "__main__":
     main()
