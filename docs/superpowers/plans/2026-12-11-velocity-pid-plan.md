@@ -248,3 +248,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 2. **預註冊先行**：spec §24＋本節 commit+push+遠端下載逐字節 diff 核對一致後才上板。開工核板狀態（Geek/中繼/TF 段/座標/輸出/變量/電壓），不假設上一輪狀態。
 3. **A/B**：ABAB 12 批（A ttrim100，B ttrim0；兩臂 htrim450/hadv450/tgate1、增益全 0、mask=2、vscale=1.0、piform=0），每批 panel+Chi50 4 計分腿，逐腿 BMS 入 `legs.csv` 全字段（來源 `t-ref-delay`）、每批中繼健康與 TF rotate、中文進度寫證據 `progress.md`；主判據 panel/Chi50 上行 spread 中位（最後入帶）對 500 門及 B−A，採納規則與 kill 照 spec §24.3。電壓 ≤42.0 V 即停。
 4. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-t-reference-delay-ttrim.md`（符號語義、預算、逐批逐腿表雙口徑、劑量反應、裁決、未測項），證據存 `t-reference-delay-2026-12-14/`，commit（Refs #4）+push+遠端逐字節 diff＋issue #4 留言；收尾板置中性回讀、不關機，停步匯報。L4/final/帶載不跑，TF 全量不拉。
+
+## 21. 速度精度校正執行（2026-12-14，用戶批准；預註冊見 spec §25）
+
+1. **離線基線先行**：t-ref-delay 12 批捕獲以 PHASE vV/vH 為參考、V 進度 25–75% 巡航窗量化 V/H 巡航誤差（腳本/輸出存證據 `speed-accuracy-calibration-2026-12-14/`）；基線 |誤差| 中位 <2% 且散布 <2% 即停。結果：V +4.5%～+31.0% 系統性偏快、H −1.38%～+3.15%，進板測。
+2. **預註冊先行**：spec §25＋本節 commit+push+遠端下載逐字節 diff 核對一致後才上板。開工核板狀態（Geek/中繼/TF 段/座標/輸出/變量/電壓）。
+3. **Step 1 A/B**：ABAB 12 批（A 增益全 0，B kp_v0.0028/ki_v0.0074、kp_h0.016/ki_h0.012；兩臂 htrim450/ttrim100/hadv450/tgate1、pien=3、vscale=1.0、piform=0），每批 panel+Chi50 4 計分腿，逐腿 BMS＋巡航誤差入 `legs.csv`（來源 `speed-acc`）、每批中繼健康與 TF rotate、中文進度寫證據 `progress.md`；主判據逐軸巡航 |誤差%| 中位，採納規則與 kill 照 spec §25.3。電壓 ≤42.0 V 即停。
+4. **Step 2 條件式**：觸發條件照 spec §25.3 寫死（有效未達標或欠/過補償才跑，Ki ×1.5/×0.5，ABAB 8 批對 Step 1 B）；kill 即停不進 Step 2。
+5. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-speed-accuracy-calibration.md`（量測定義、基線、逐批逐腿巡航誤差表、V 平滑/落點/spread、劑量反應、推薦增益或結案理由、帶載重校明標），證據存 `speed-accuracy-calibration-2026-12-14/`，commit（Refs #4）+push+遠端逐字節 diff＋issue #4 留言；收尾板置中性回讀、不關機，停步匯報。L4/final/帶載不跑，TF 全量不拉。
