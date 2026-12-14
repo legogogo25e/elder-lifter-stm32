@@ -954,3 +954,27 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 主判據：panel 合併 spread 中位 B vs A（逐方向並列）；保護門：Chi50 合併 spread 中位惡化 ≤100 ms、安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點 V±100/H±30/T±20、無計分段 WARN/FAULT）。**採納（§12）：panel 中位改善且保護門全過 → 聯合劑量燒默認（hgtrim/tgtrim 採納值）重燒 smoke panel+Chi50 一批複核；無改善或保護門未過保持默認 0。**
 - Step 2 條件式（寫死觸發）：B panel 中位改善但 H−V 中位仍早於 T−V 與 0 中較早者 ≥150 ms（H 仍綁定）→ hgtrim=−550（tgtrim 不變）ABAB 8 批 B vs C 同判據；B 後 H 不再綁定或無改善不跑。
 - Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（htrim/ttrim/hadv/tgate=0，hgtrim/tgtrim 保持採納後默認或 0），記錄座標/電壓/TF 段，不關機。結論限實測電壓空載；定默認配置（htrim/hadv/tgate 燒默認與否）待本項後另行裁決。
+
+## 35. 定默認配置：htrim/ttrim/hadv/tgate 燒為開機默認：預註冊（2026-12-14 23:26 HKT 用戶批准；改代碼前寫死）
+
+**一句話：實驗共同配置 htrim=450／ttrim=100／hadv=450／tgate=1 長期靠 runtime 命令下發、開機默認仍為 0，實驗配置≠開機默認係隱患（重啟/漏下命令即回到未驗證配置）；本項把四值燒為開機默認（`cc_lead_trim_h_ms=450`、`cc_lead_trim_t_ms=100`、`cc_h_advance_ms=450`、`cc_t_done_gate=1`），與已採納默認 hgtrim/tgtrim=−400/−400、kp_v=0.0028/ki_v=0.0074、mask=3、vff 0.945/0.915、destep=1、tcut=1、tff 0.72/0.64 組成完整開機默認；runtime 命令保留可覆寫（ABAB 對照仍可用）。不改任何控制邏輯、鉗制與作用點。**
+
+### 35.1 劑量依據與適用條件（明標）
+
+- htrim=450／ttrim=100：§15 合併 168 腿殘余偏移（H−V 中位 +302..+601、T−V −98..+101）定劑量，**標定電壓 bin 49.15–49.75 V**（§16.2）；§16 ABAB 驗證（Chi 上 346／下 195、panel 下 298 ms 過門，panel 上 701 未過門由 hadv 補）。
+- hadv=450：§17 劑量換算（vH 900→~933、cap 區入口提前約 390 ms），ABAB 驗證 panel 上行改善；幾何門控（V 上行且 H 終端腿 ≥1400）不變。
+- tgate=1（§21 修訂版）：非終端 stall HOLD（不鎖 done／不耗 budget／不升 boost），2026-12-11 22:44 用戶批准修訂後歷次實驗共同配置，T 偽影消除（§33/§34 報告）。
+- 歷次實驗共同配置：§22 起全部 ABAB（速度 PI、H 估計器、vff、卡頓四項、tcut、tgtrim、hgtrim、L4 重跑）均以 htrim450/ttrim100/hadv450/tgate1 為共同配置，實測電壓覆蓋約 48.8–54 V（逐輪報告明標），安全門（V 平滑第一：延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950；落點 V±100/H±30/T±20）歷次全過。
+- **結論限空載**；電壓回落（尤其 <48 V）與帶載須複核（§12：複核不阻塞已實測條件下採納）。trim 標定 bin 外偏移格局未分離電壓效應（§15.4），低壓複核時若偏移格局翻轉，runtime 覆寫或電壓相關修正另行立項。
+
+### 35.2 TDD 與實施（寫死）
+
+- 新增 `tools/test_default_config.py`：源碼解析斷言四默認值（450/100/450/1）＋已採納默認 hgtrim/tgtrim=−400/−400 不回退，先 RED 後改默認 GREEN。同步更新代碼註釋中「Default 0」說法（Actuator_Control.c/.h 四處＋hg/tg 兩處既有默認註釋一併更正為 −400）。
+- 既有測試斷言默認 0 者按新默認更新並說明理由：`test_lead_trim_policy`／`test_h_advance_policy`／`test_t_done_gate_policy` 機制測試改為先斷言採納默認、再顯式歸零做基線（機制斷言不變）；`test_phase_policy` plan 斷言更新為開機默認 plan 數值（同 §34 hgtrim 採納先例）。全量主機測試零新失敗（`python3 -m unittest discover tools`，慢速項按前例）。
+- 編譯 Debug/ make all＋手動 objcopy，記 SHA256/大小；回滾 bin 1e49cd12…（112,624 B）保留證據目錄。SWD 燒錄（Geek homelink-6dec20，flash_status stage=done），燒後重發 debug:1／actuator_debug:1，smoke `pid:1` 讀回全部默認（htrim450/ttrim100/hadv450/tgate1/hgtrim−400/tgtrim−400/kp_v/ki_v/vff/destep/tcut/tff/mask），不下任何 runtime 配置命令。
+
+### 35.3 複核設計（寫死）
+
+- 純開機默認（不設任何 runtime 實驗配置）panel＋Chi50 各 1 批 repeat 50/50，中繼捕獲、主機計分 `tools/panel_score.py`（最後入帶主口徑），逐腿 spread/H−V/T−V/V 平滑/落點/BMS/TF 段；segment-per-test（log.rotate，如不可用記錄）。中繼健康檢查（BM 缺口>200 ms／缺 SCORE 重跑）；入 legs.csv 來源 `default-config`。
+- 判讀：複核批安全門全過且 spread 與 §34 複核批（panel 100/498、Chi50 396/495，50.94 V）同量級即定默認成立；kill 規則不變（任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報，可回滾 1e49cd12）。
+- 收尾置中性不關機；實驗配置不歸零（默認即實驗值，pid 讀回確認）。報告草稿段落入證據目錄，合併報告由協調者寫。commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言；tools/__pycache__/ 不入庫。

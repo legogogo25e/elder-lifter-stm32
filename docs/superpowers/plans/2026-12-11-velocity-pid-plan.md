@@ -326,3 +326,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **TDD**：runtime `hgtrim` 默認 0（關=現行，鉗制 −800..0），同 §33 長相位門加到 H eff lead；`tools/test_h_gated_trim.py` RED→GREEN（門控邊界合成），全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認。
 4. **ABAB**：12 批 panel+Chi50（A hgtrim0+tgtrim0 雙關，B hgtrim−400+tgtrim−400 雙開；共同配置 htrim450/ttrim100/hadv450/tgate1＋採納默認），逐腿 spread/H−V/T−V/V 平滑/落點/卡頓/電壓入 legs.csv 來源 `h-gtrim`；Step 2 條件式 hgtrim−550 ABAB 8 批（觸發照 spec §34.2）；採納判定與 kill 照 spec §34.2（§12 panel 改善且 Chi 惡化≤100 ms 即聯合燒默認 smoke 複核）。
 5. **交付**：報告 `docs/superpowers/measurements/2026-12-14-h-gated-trim.md`，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
+
+## 31. 定默認配置執行（2026-12-14 23:26 HKT 用戶批准；預註冊見 spec §35）
+
+1. **預註冊先行**：spec §35＋本節 commit+push+遠端下載逐字節 diff 核對一致後才改代碼。回滾 bin 1e49cd12…（112,624 B）保留證據 `default-config-2026-12-14/`。
+2. **TDD**：新增 `tools/test_default_config.py` 源碼解析斷言四默認（htrim450/ttrim100/hadv450/tgate1）＋hg/tg −400 不回退，RED→改 `cc_lead_trim_h_ms/cc_lead_trim_t_ms/cc_h_advance_ms/cc_t_done_gate` 初值＋註釋更正→GREEN；既有默認 0 斷言測試（lead_trim/h_advance/t_done_gate/phase_policy）按新默認更新（機制測試先斷言默認再顯式歸零基線，plan 斷言改開機默認數值）；全量主機零新失敗。
+3. **編譯燒錄 smoke**：Debug/ make all＋手動 objcopy 記 SHA/大小；Geek SWD 燒錄 stage=done，燒後 debug:1/actuator_debug:1 兩次獨立發送，pid:1 讀回全部默認，不下 runtime 配置。
+4. **複核**：純開機默認 panel＋Chi50 各 1 批 repeat 50/50，中繼計分逐腿入 legs.csv 來源 `default-config`，TF rotate segment-per-test；安全門/kill 照 spec §35.3。
+5. **交付**：報告草稿段落 `default-config-2026-12-14/report-section.md`（中文逐腿表），commit 代碼+測試 Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機、配置不歸零（默認即實驗值）。
