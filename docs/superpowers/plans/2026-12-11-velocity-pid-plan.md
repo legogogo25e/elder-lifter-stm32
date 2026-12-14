@@ -272,3 +272,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **TDD**：runtime 變量 vff_up/vff_down 默認 1.000、鉗制 0.70–1.10、作用於兩處 cruise duty 賦值；全量主機零新失敗；編譯燒錄 smoke。
 4. **ABAB**：12 批 panel+Chi50（A 1.000/1.000，B 0.960/0.935；共同配置同 spec §27.3），逐腿入 legs.csv 來源 `v-ff`；Step 2 條件式照 spec；採納即燒默認 smoke 複核。
 5. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-v-feedforward-recalibration.md`，證據 `v-feedforward-recalibration-2026-12-14/`，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
+
+## 24. 卡頓修復第 1 項 T duty 斜率限制執行（2026-12-14，用戶批准四項全套；預註冊見 spec §28）
+
+1. **機制定位先行**：phase 路徑 err_along<-5→duty=0（panelE 防壓硬端保護）被編碼器階梯（單 tick 跳 8–9 counts）反覆觸發，現行 signed slew 上限 0.8×cruise 約 32/tick 容許 40→8 塌陷；32 批捕獲驗證 duty 大跌 tick 位置增量中位 6.0 vs 其他 3.0（證據 `stutter-fixes-2026-12-14/item1-t-smooth/`）。保護邏輯不刪，修法為下降速率限制。
+2. **預註冊先行**：spec §28＋本節 commit+push+遠端逐字節 diff 後才改代碼。回滾 bin 2ba3d828… 保留。
+3. **TDD**：runtime 變量 tslew 默認 0（關=現行）、鉗制 0–20，僅 phase 路徑 T duty 幅值下降鉗制，上升/換向/H/seg/cut 不動；`tools/test_t_duty_slew.py` RED→GREEN，全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認。
+4. **ABAB**：12 批 panel+Chi50（A tslew0，B tslew8；共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 默認增益、H 增益 0、vff 默認），逐腿 T 紋波/零增量/duty 低谷（診斷口徑）+V 平滑/落點/spread/電壓入 legs.csv 來源 `t-smooth`；採納判定與 kill 照 spec §28.3（§12 有改善即燒默認 smoke 複核）。
+5. **交付**：報告小節入 `docs/superpowers/measurements/2026-12-14-stutter-fixes.md`（新建四項總標題＋第 1 項完整小節），commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。

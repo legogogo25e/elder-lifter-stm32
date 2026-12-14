@@ -791,3 +791,29 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 採納（§12）：B 的 V 合併巡航 |誤差%| 中位優於 A 且安全門全過（延遲 ≤500 ms、停頓 0、CV ≤0.15、jerk ≤950、落點容差、無計分段 WARN/FAULT）→ 燒默認 0.960／0.935 重燒 smoke panel+Chi50 各 1 批複核；無改善保持 1.000。逐腿型惡化明標。
 - Step 2 條件式：B 有效但四腿型殘差中位仍同號且合併 |誤差| >3% 時，縮放再推一檔（上行 −0.015／下行 −0.020，符號按殘差方向）ABAB 8 批對 B；kill 或已達 ≤3% 不跑。
 - 收尾置中性回讀（trim/hadv/tgate=0、vscale=1.000，vff 保持採納後默認），不關機。結論限 53 V bin 空載，電壓回落／帶載須複核。
+
+## 28. 卡頓修復第 1 項 T duty 斜率限制：預註冊（2026-12-14 用戶批准四項全套，本項第一；機制定位先行，改代碼前寫死）
+
+**一句話：T duty 跳變來源是 phase 路徑「超前參考 >5 counts 即 duty=0」的 bang-bang 等待邏輯被編碼器階梯反覆觸發，現行 signed slew 上限 0.8×cruise（Chi 上行約 32 duty/tick）容許 40→8 一 tick 塌陷；該邏輯是 panelE 防壓硬端的保護，不刪，改以 runtime `tslew` 限制 T duty 幅值下降速率（候選 8 duty/tick），ABAB 判定，有改善即燒默認（§12）。**
+
+### 28.1 跳變來源定位（代碼實查＋既有捕獲驗證）
+
+- phase 路徑 `b1_axis_duty`（i==2）：`err_along=(ph_ref-gl_gated)*dir`，`duty=cruise+clamp(err_along*0.05,-10,10)`；**`err_along<-5` 時 `duty=0`**（註釋：panelE TF1654 T 壓入 379 硬端 duty 26、ref 平在 369，其後 -80 不能反向，故超前即等待）。這是保護邏輯，不可直接刪除或改成 taper（taper 在超前 10 counts 時仍留約 2/3 cruise duty 壓硬端）。
+- 觸發頻率由反饋階梯決定：T gated 位置增量呈 2–4、2–4、8–9 的階梯（編碼器輪詢拍頻，診斷報告 2026-12-14），單 tick 跳 8–9 counts 即把 err_along 推過 -5 門檻；ref 以 vT 約 40 counts/s（4/tick）追上後 err 回正、duty 全量恢復，週期 3–5 tick。
+- 捕獲驗證（v-ff＋h-est 32 批 Chi 腿巡航，腳本/輸出存證據 `stutter-fixes-2026-12-14/item1-t-smooth/mechanism*.py/.txt`）：T duty 步進 n=1967，p5=-32.1、p95=+32.0，|step|>10 佔 29.8%；duty 大跌 tick（step<-15，n=290）同 tick 位置增量中位 6.0 counts，其他 tick 中位 3.0——跌 duty 與位置跳變同 tick，機制閉合。典型序列 vf2-c1 chi50_up：duty 40.4,40.4,40.4,**7.7,0.0**,32.4,40.5…，跌 tick 增量 8。
+- 現行 signed slew（phase、i>0）：`max_delta=2*cruise*(dt/250)`，dt 約 100 ms 時 =0.8×cruise；Chi 上行 cruise=12+40.5×0.7=40.4，max_delta 約 32.3，正是 40.4→8.0 的步幅。該 slew 本為換向過零設計，對巡航塌陷幾乎不設限。
+- 排除項：位置 P 增益 0.05 只貢獻 ±10 內連續變化，非跳變源；終端 cap 只在 rem<90 區且連續；redrive/boost 為 stall 窗（1000 ms）事件、巡航無觸發記錄；done/cut 返回 0 只在終端。seg（非 phase）路徑無 err<-5 截止且有 min duty 20，不在本項範圍。
+
+### 28.2 修法（最小改動，保護邏輯不動）
+
+- Runtime 變量 `tslew`（duty/tick）：T 在 phase 路徑的 **duty 幅值下降速率上限**。默認 0=關（現行行為 tick 等效）；鉗制 0–20。命令 `tslew:` 設定、`tslew?` 讀回，`pid:1` 並列打印。
+- 作用點：`b1_axis_duty` 尾部既有 signed slew 塊內，僅 i==2 且 tslew>0 時，對「幅值下降」方向（signed_duty 沿 dir 的分量小於 ph_prev_signed 沿 dir 分量）額外鉗制每 tick 最多下降 tslew；上升方向、換向過零、H 軸、seg 路徑、err<-5 截止、leg floor 60、終端 cap/cut（cut 返回 0 不經此塊，終端停機不變）、stall/boost 全不動。
+- 設計理由：塌陷是卡頓主項（診斷：巡航 17–18% tick duty<50% 中位）；只限下降不延遲起步 leg floor 上升（起步零增量 33% 不惡化）、不延遲 stall boost；平均 duty 上升會令 err<-5 觸發更頻，duty 在較高帶內自調節，預期低谷與速度紋波下降。風險：超前時 duty 衰減由約 2 tick 延至約 5 tick（40→0，tslew=8），壓硬端衝量增加，ABAB 以落點/Tmax/WARN 監察。
+- 候選強度 B 臂 `tslew=8`（80 duty/s；1–2 tick 截止時低谷約 32/24，不再到 0–8）。回滾 bin 2ba3d828… 保留。
+
+### 28.3 板測 ABAB 與採納判定（寫死）
+
+- TDD：新測試 `tools/test_t_duty_slew.py`（默認 0 等效模型、下降鉗制/上升不限/換向不限模型、鉗制 0–20、命令與 pid 打印源碼斷言）RED→GREEN，全量主機零新失敗；編譯記 SHA/大小，SWD 燒錄 smoke 讀回默認 tslew=0 及既有默認（kp_v0.0028/ki_v0.0074、H/T 增益 0、mask=3、vff 0.945/0.915）。
+- ABAB 12 批 panel+Chi50（每批 4 計分腿），共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 增益默認、H 增益 0、vff 默認；A `tslew:0`，B `tslew:8`。逐命令驗回顯、pid:1 回讀；每批中繼健康檢查（BM 缺口>200 ms/缺 SCORE 整批重跑）、TF rotate 備份不拉全量。逐腿記 T 巡航 300 ms 速度紋波/零增量 tick%/duty 低谷佔比（口徑同診斷報告：T 行程進度 25–75%、duty≠0 tick、紋波=(p95-p5)/中位）、V 平滑、落點、spread（最後入帶主口徑）、BMS 電壓、TF 段，入 legs.csv 來源 `t-smooth`（tslew 值記 notes）。電壓 ≤42.0 V 即停。
+- 主判據：Chi 腿（T 行程≥150 者，panel T 多數行程<150 只並列記錄）T 巡航 300 ms 紋波中位與零增量 tick% 中位，B vs A。**採納（§12）：B 紋波中位優於 A 且零增量中位不劣於 A，安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點容差 V±100/H±30/T±20、無計分段 WARN/FAULT、spread 中位惡化≤200 ms）→ 燒默認 tslew=8 重燒 smoke panel+Chi50 各 1 批複核；無改善保持默認 0。**逐腿型數字並列，單腿型惡化明標。
+- Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0、vscale=1.000，tslew 保持採納後默認），記錄座標/電壓/TF 段，不關機。結論限約 53 V 空載，帶載/電壓回落須複核。
