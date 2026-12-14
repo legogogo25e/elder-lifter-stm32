@@ -346,6 +346,17 @@ float temp_float;
 			printf("set vff_down %.3f \n", Actuator_Get_Vff_Down());
 			return len;
 		}
+		if((len>=6)&&(strncmp((char*)rx_data,"tslew?",6)==0))
+		{
+			printf("tslew %.1f \n", Actuator_Get_Tslew());
+			return len;
+		}
+		if(Extract_Keyword("tslew:",&temp_float, rx_data))
+		{
+			Actuator_Set_Tslew(temp_float);
+			printf("set tslew %.1f \n", Actuator_Get_Tslew());
+			return len;
+		}
 		if((len>=7)&&(strncmp((char*)rx_data,"vscale?",7)==0))
 		{
 			printf("voltage_scale %.3f \n", Actuator_Get_Voltage_Scale());

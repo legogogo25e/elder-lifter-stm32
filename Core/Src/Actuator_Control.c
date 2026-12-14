@@ -669,6 +669,24 @@ void Actuator_Set_Vff_Down(float v){
   if(v>CC_VFF_MAX) v=CC_VFF_MAX;
   cc_vff_down=v;
 }
+/* T duty fall-rate limit (spec Sec.28, Refs #4): phase-path T duty
+   magnitude may fall at most cc_t_slew duty/tick (0=off, current
+   behaviour). Source of the 40<->0-8 pulsing is the err_along<-5
+   duty=0 wait (panelE anti-hard-end protection, kept verbatim)
+   retriggered by encoder staircase jumps; the reversal slew cap
+   0.8*cruise (~32/tick) does not limit the collapse. Rise,
+   reversal, H, seg path and terminal cut (returns 0 upstream)
+   are untouched. Setter clamps 0-20. Debug tslew:/tslew?. */
+#ifndef CC_T_SLEW_MAX
+#define CC_T_SLEW_MAX 20.0f
+#endif
+static float cc_t_slew = 0.0f;
+float Actuator_Get_Tslew(void){ return cc_t_slew; }
+void Actuator_Set_Tslew(float v){
+  if(v<0.0f) v=0.0f;
+  if(v>CC_T_SLEW_MAX) v=CC_T_SLEW_MAX;
+  cc_t_slew=v;
+}
 /* Velocity-PI gains (spec 2026-12-11 Sec. 2.1/2.2/2.6, per-axis
    Sec.22 2026-12-14, Refs #4): per-axis kp/ki arrays (kp_v/kp_h/kp_t, ki_v/ki_h/ki_t)
    (index 0=V, 1=H, 2=T), defaults all 0.0, settable via debug
@@ -2181,6 +2199,7 @@ static float b1_axis_duty(int i, float progress){
       float max_delta=2.0f*b1_cruise_duty[i]*(gl_dt_ms/CC_PH_REVERSAL_MS);
       if(signed_duty>ph_prev_signed[i]+max_delta) signed_duty=ph_prev_signed[i]+max_delta;
       if(signed_duty<ph_prev_signed[i]-max_delta) signed_duty=ph_prev_signed[i]-max_delta;
+      if(i==2 && cc_t_slew>0.0f && signed_duty*dir<ph_prev_signed[i]*dir-cc_t_slew) signed_duty=ph_prev_signed[i]-dir*cc_t_slew;
       ph_prev_signed[i]=signed_duty;
     }
     return signed_duty; }
@@ -2578,6 +2597,7 @@ void Show_PID(void)
 	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.speed_pid.kp, vertical_actuator.speed_pid.ki, vertical_actuator.speed_pid.kd);
 	printf("voltage_scale=%.3f\n", Actuator_Get_Voltage_Scale());
 	printf("vff_up=%.3f vff_down=%.3f\n", Actuator_Get_Vff_Up(), Actuator_Get_Vff_Down());
+	printf("tslew=%.1f\n", Actuator_Get_Tslew());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
 	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate());
 }

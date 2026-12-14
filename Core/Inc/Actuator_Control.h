@@ -36,6 +36,10 @@ float Actuator_Get_Vff_Up(void);
 void Actuator_Set_Vff_Up(float value);
 float Actuator_Get_Vff_Down(void);
 void Actuator_Set_Vff_Down(float value);
+/* T duty fall-rate limit (spec Sec.28): default 0=off, clamped
+   0-20 duty/tick by the setter. */
+float Actuator_Get_Tslew(void);
+void Actuator_Set_Tslew(float value);
 /* Axis indices for per-axis velocity-PI gains (spec Sec.22).
    Note: distinct from Motor ids VER_MOTOR=1/HOR_MOTOR=2/TILT_MOTOR=3. */
 #ifndef AXIS_V
