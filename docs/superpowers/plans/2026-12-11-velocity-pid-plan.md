@@ -264,3 +264,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **TDD**：`tools/test_h_velocity_estimator.py` RED（PI 誤差經鉗制）→ 修 `b1_axis_duty` PI 改用未鉗制 `v_pi_along`、cut 鉗制不動 → GREEN（重放偏差 ±2% 門、V 不變）；全量主機測試零新失敗；編譯記 SHA、SWD 燒錄、smoke 讀回默認。
 4. **ABAB 板測**：12 批 panel+Chi50（A kp_h/ki_h=0，B 0.016/0.012；兩臂 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0/pien3、V 默認增益），逐腿巡航誤差入 `legs.csv`（來源 `h-est`）、中繼健康與 TF rotate、中文進度寫證據 `progress.md`；採納判定與 kill 照 spec §26.4（§12 有改善即採納，採納即改默認重燒 smoke）。
 5. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-h-velocity-estimator.md`（診斷機制、修法、重放、逐批逐腿表、採納判定、適用條件），證據存 `h-velocity-estimator-2026-12-14/`，commit（Refs #4）+push+遠端逐字節 diff＋issue #4 留言；收尾板置中性回讀、不關機。L4/final/帶載不跑，TF 全量不拉。
+
+## 23. V 前饋重標定執行（2026-12-14，用戶批准；預註冊見 spec §27）
+
+1. **離線辨識先行**：前饋 `8+0.03·v_cmd` 無方向項；現行增益殘差所需縮放上行 0.952–0.970、下行 0.927–0.944，候選 vff_up=0.960／vff_down=0.935。
+2. **預註冊先行**：spec §27＋本節 commit+push+遠端逐字節 diff 後才改代碼。回滾 bin 54d068c4… 保留。
+3. **TDD**：runtime 變量 vff_up/vff_down 默認 1.000、鉗制 0.70–1.10、作用於兩處 cruise duty 賦值；全量主機零新失敗；編譯燒錄 smoke。
+4. **ABAB**：12 批 panel+Chi50（A 1.000/1.000，B 0.960/0.935；共同配置同 spec §27.3），逐腿入 legs.csv 來源 `v-ff`；Step 2 條件式照 spec；採納即燒默認 smoke 複核。
+5. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-v-feedforward-recalibration.md`，證據 `v-feedforward-recalibration-2026-12-14/`，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
