@@ -687,6 +687,55 @@ void Actuator_Set_Tslew(float v){
   if(v>CC_T_SLEW_MAX) v=CC_T_SLEW_MAX;
   cc_t_slew=v;
 }
+/* Feedback de-step estimate (spec Sec.29, Refs #4): H duty 3.3 Hz
+   sawtooth source is the position P term (0.05) eating the encoder
+   staircase gated position; the V/H velocity estimate is already a
+   300 ms endpoint difference (the staircase period), so the PI path
+   is largely de-stepped. Alpha-beta (steady-state Kalman) filtered
+   position, alpha=0.4 beta=0.1 fixed, blended by runtime strength
+   cc_destep (adopted default 1.0 Sec.29; 0=off tick-equivalent; clamp 0-1) into the
+   V/H position P term ONLY. Cut/coast, terminal cap, done/settle/
+   stall, a4 displacement, boost and T (incl. the err_along<-5
+   anti-hard-end wait, which filter lag would delay) keep the raw
+   gated position. Filter updates on gate-accepted samples only,
+   dt = actual interval; residual >300 counts or dt>0.5 s
+   re-initialises (jump/resync cannot drag the estimate). Replay
+   (44 batches): H Chi sawtooth 2.90/3.40 -> 0.62/0.75 duty, est
+   bias within +-2%, lag ~-5 ms. Debug destep:/destep?. */
+#ifndef CC_DESTEP_ALPHA
+#define CC_DESTEP_ALPHA 0.4f
+#endif
+#ifndef CC_DESTEP_BETA
+#define CC_DESTEP_BETA 0.1f
+#endif
+static float cc_destep = 1.0f; /* adopted Sec.29 ABAB */
+float Actuator_Get_Destep(void){ return cc_destep; }
+void Actuator_Set_Destep(float v){
+  if(v<0.0f) v=0.0f;
+  if(v>1.0f) v=1.0f;
+  cc_destep=v;
+}
+static float cc_destep_x[2], cc_destep_v[2];
+static uint32_t cc_destep_tick[2];
+static uint8_t cc_destep_valid[2];
+static void cc_destep_update(uint32_t now){
+  for(int i=0;i<2;i++){
+    if(!gl_accepted[i]) continue;
+    float dt_s=(float)(now-cc_destep_tick[i])/1000.0f;
+    if(!cc_destep_valid[i] || dt_s>0.5f || dt_s<0.01f ||
+       fabsf(gl_gated[i]-(cc_destep_x[i]+cc_destep_v[i]*dt_s))>300.0f){
+      cc_destep_x[i]=gl_gated[i]; cc_destep_v[i]=0.0f;
+      cc_destep_tick[i]=now; cc_destep_valid[i]=1;
+      continue;
+    }
+    float xp=cc_destep_x[i]+cc_destep_v[i]*dt_s;
+    float r=gl_gated[i]-xp;
+    cc_destep_x[i]=xp+CC_DESTEP_ALPHA*r;
+    cc_destep_v[i]+=CC_DESTEP_BETA/dt_s*r;
+    cc_destep_tick[i]=now;
+  }
+}
+static float cc_destep_pos(int i){ if(i>1 || cc_destep<=0.0f || !cc_destep_valid[i]) return gl_gated[i]; return gl_gated[i]+cc_destep*(cc_destep_x[i]-gl_gated[i]); }
 /* Velocity-PI gains (spec 2026-12-11 Sec. 2.1/2.2/2.6, per-axis
    Sec.22 2026-12-14, Refs #4): per-axis kp/ki arrays (kp_v/kp_h/kp_t, ki_v/ki_h/ki_t)
    (index 0=V, 1=H, 2=T), defaults all 0.0, settable via debug
@@ -2088,7 +2137,7 @@ static float b1_axis_duty(int i, float progress){
     return 0;
   }
   float duty;
-  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=ph_active?ph_ref[0]:b1_start[0]+progress*b1_dist[0]; float err=ref-gl_gated[i]; if(ph_active) err*=(b1_dist[0]>=0)?1.0f:-1.0f; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0;
+  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=ph_active?ph_ref[0]:b1_start[0]+progress*b1_dist[0]; float err=ref-cc_destep_pos(i); if(ph_active) err*=(b1_dist[0]>=0)?1.0f:-1.0f; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0;
     /* a4 start boost (spec 2026-12-09, user-approved 10:24; RED
        tools/replay_a4.py): static-start V delay reached 401 ms
        (up wp2, cruise duty 12) / 500 ms (down wp4, duty -24
@@ -2118,12 +2167,12 @@ static float b1_axis_duty(int i, float progress){
         float floor_duty=((dir>0)?CC_A4_POS_DUTY:CC_A4_NEG_DUTY)*s;
         if(duty<floor_duty)duty=floor_duty;
       } } }
-  else if(ph_active){ float err_along=(ph_ref[i]-gl_gated[i])*dir; duty=b1_cruise_duty[i]+b1_clamp(err_along*0.05f,-10,10);
+  else if(ph_active){ float err_along=(ph_ref[i]-cc_destep_pos(i))*dir; duty=b1_cruise_duty[i]+b1_clamp(err_along*0.05f,-10,10);
     if(i==2){
       if(err_along<-5.0f) duty=0; /* panelE TF1654: T pressed into 379 hard end at duty 26 while ref flat at 369, then -80 could not reverse; wait earlier */
       else if(duty>0 && fabsf(gl_gated[i]-ph_leg_start_pos[i])<20.0f && HAL_GetTick()-ph_leg_start_tick[i]<2000 && duty<CC_PH_T_LEG_FLOOR) duty=CC_PH_T_LEG_FLOOR;
     } }
-  else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-gl_gated[i]; duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
+  else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-cc_destep_pos(i); duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
   if(ph_active && i<2){
     if(fabsf(gl_gated[i]-b1_last_pos[i])>2.0f) ph_boost[i]=0;
     duty+=ph_boost[i];
@@ -2523,7 +2572,7 @@ float progress;
                INIT anchor last_good=0 and fault the first real reading. */
             gl_sync_seen=1; gl_nosync_ticks=0;
             for(int i=0;i<3;i++){ float vplan=ph_active?ph_plan.speed[i]:fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f); int dirp=ph_active?ph_dir[i]:((b1_dist[i]>0)?1:((b1_dist[i]<0)?-1:0)); gl_update(i,aa[i]->current_position,now,dt_s,vplan,dirp,gl_prev_duty[i],vplan*dt_s); }
-            cc_v_est_update(now); cc_h_est_update(now);
+            cc_v_est_update(now); cc_h_est_update(now); cc_destep_update(now);
           }else if(!gl_sync_seen){
             /* Boot-sync timeout: never silent forever. */
             if(gl_nosync_ticks<GL_NOSYNC_TICKS) gl_nosync_ticks++;
@@ -2598,6 +2647,7 @@ void Show_PID(void)
 	printf("voltage_scale=%.3f\n", Actuator_Get_Voltage_Scale());
 	printf("vff_up=%.3f vff_down=%.3f\n", Actuator_Get_Vff_Up(), Actuator_Get_Vff_Down());
 	printf("tslew=%.1f\n", Actuator_Get_Tslew());
+	printf("destep=%.3f\n", Actuator_Get_Destep());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
 	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate());
 }

@@ -40,6 +40,10 @@ void Actuator_Set_Vff_Down(float value);
    0-20 duty/tick by the setter. */
 float Actuator_Get_Tslew(void);
 void Actuator_Set_Tslew(float value);
+/* Feedback de-step strength (spec Sec.29): default 0=off, clamped
+   0-1 by the setter. */
+float Actuator_Get_Destep(void);
+void Actuator_Set_Destep(float value);
 /* Axis indices for per-axis velocity-PI gains (spec Sec.22).
    Note: distinct from Motor ids VER_MOTOR=1/HOR_MOTOR=2/TILT_MOTOR=3. */
 #ifndef AXIS_V

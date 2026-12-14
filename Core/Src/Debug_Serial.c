@@ -357,6 +357,17 @@ float temp_float;
 			printf("set tslew %.1f \n", Actuator_Get_Tslew());
 			return len;
 		}
+		if((len>=7)&&(strncmp((char*)rx_data,"destep?",7)==0))
+		{
+			printf("destep %.3f \n", Actuator_Get_Destep());
+			return len;
+		}
+		if(Extract_Keyword("destep:",&temp_float, rx_data))
+		{
+			Actuator_Set_Destep(temp_float);
+			printf("set destep %.3f \n", Actuator_Get_Destep());
+			return len;
+		}
 		if((len>=7)&&(strncmp((char*)rx_data,"vscale?",7)==0))
 		{
 			printf("voltage_scale %.3f \n", Actuator_Get_Voltage_Scale());
