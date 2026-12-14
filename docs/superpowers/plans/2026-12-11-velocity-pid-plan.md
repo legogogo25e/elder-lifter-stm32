@@ -311,3 +311,10 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **TDD**：runtime `tcut` 默認 0（關=現行）＋`tff_up`/`tff_down` 默認 1.000；tcut=1 時 T err_along 吃 alpha-beta 濾波位置、截止閾值 −8、phase T 前饋逐方向縮放（候選 0.72/0.64），終端 cap/cut/done/stall 原始 gated 不動；`tools/test_t_cutoff_destep.py` RED→GREEN（含保護合成測試），全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認。
 4. **ABAB**：12 批 panel+Chi50（A tcut0，B tcut1＋tff 0.72/0.64；共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 默認增益、H 增益 0、vff 默認、destep=1、tslew=0、outlp=0），逐腿 T 卡頓三指標/V 平滑/落點/spread/電壓入 legs.csv 來源 `t-cut`；Step 2 條件式 tff ∓0.05 ABAB 8 批（觸發照 spec §32.2 寫死）；採納判定與 kill 照 spec §32.2（§12 有改善即燒默認 smoke 複核）。
 5. **交付**：報告 `docs/superpowers/measurements/2026-12-14-t-cutoff-destep.md`，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
+## 29. 方向/軌跡門控 T 參考延後執行（2026-12-14 21:36 HKT 用戶批准立項；預註冊見 spec §33）
+
+1. **離線劑量設計先行**：legs.csv 分腿型 T−V/H−V 分佈＋完美預算（panel 中位 799→624 封頂、Chi 無門控惡化 350→595）；門控 dv≥8000 且 t_raw≥9000 只中 panel 類，劑量 tgtrim=−400（證據 `t-gated-trim-2026-12-14/budget.py`＋`budget.txt`）。
+2. **預註冊先行**：spec §33＋本節 commit+push+遠端逐字節 diff 後才改代碼。回滾 bin ad9d239d… 保留。
+3. **TDD**：runtime `tgtrim` 默認 0（關=現行，鉗制 −800..0），長相位門控加到 T eff lead；`tools/test_t_gated_trim.py` RED→GREEN（門控邊界合成），全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認。
+4. **ABAB**：12 批 panel+Chi50（A tgtrim0，B tgtrim−400；共同配置 htrim450/ttrim100/hadv450/tgate1＋採納默認），逐腿 spread/T−V/H−V/V 平滑/落點/卡頓/電壓入 legs.csv 來源 `t-gtrim`；Step 2 條件式 tgtrim−650 ABAB 8 批（觸發照 spec §33.2）；採納判定與 kill 照 spec §33.2（§12 panel 改善且 Chi 惡化≤100 ms 即燒默認 smoke 複核）。
+5. **交付**：報告 `docs/superpowers/measurements/2026-12-14-t-gated-trim.md`，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。

@@ -913,3 +913,23 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 主判據：Chi 腿合併 T 巡航紋波／零增量／duty 低谷中位 B vs A（panel 並列記錄）。**採納（§12）：B 三指標中位均不劣於 A 且至少紋波或低谷一項改善，安全/保護門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點容差 V±100/H±30/T±20、無計分段 WARN/FAULT、spread 中位惡化≤200 ms、T 落點中位不劣化超 5 counts）→ 燒默認 tcut=1＋tff 採納值重燒 smoke panel+Chi50 一批複核；無改善或保護門未過保持默認關。**逐腿型數字並列，單腿型惡化明標。
 - Step 2 條件式（寫死觸發）：B 主判據改善但 Chi T 紋波中位仍 >45% 或低谷中位 >10%，且 err 重建中位（同重放法）任一方向 |中位|>3 counts → 該方向 tff 按 err 符號調 ∓0.05（err 中位 <−3 降縮放、>+3 升縮放），ABAB 8 批（B 劑量 vs C 新劑量）同判據判定採納 C 或保留 B；未觸發不跑。
 - Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0、vscale=1.000、tslew=0、outlp=0、destep=1，tcut/tff 保持採納後默認），記錄座標/電壓/TF 段，不關機。結論限實測電壓空載，帶載/電壓回落須複核；真硬端保護場景未上板重演，明標。
+
+## 33. 方向/軌跡門控 T 參考延後：預註冊（2026-12-14 21:36 HKT 用戶批准立項；離線劑量設計先行，改代碼前寫死）
+
+**一句話：L4 重跑 panel spread 中位 799 ms（1/6 過門）由 T 早到綁定（T−V 中位上 −947／下 −651 ms），Chi50 T−V 中位上 +104／下 −304 ms 全過；全域 ttrim 延後已證傷 Chi 下行（§24），故加幾何門控 runtime `tgtrim`（默認 0=關=現行 tick 等效）：僅長行程長相位（V 行程 dv≥8000 counts 且 t_raw≥9000 ms）時把 tgtrim 加到 T eff lead，候選 B=−400 ms（延後 T 參考），ABAB 判定，panel 改善且 Chi 不惡化即燒默認（§12）。**
+
+### 33.1 離線劑量設計（改代碼前已跑，證據 `t-gated-trim-2026-12-14/budget.py`＋`budget.txt`）
+
+- 分佈（legs.csv 868 腿，L4 重跑 51.5 V、採納默認＋htrim450/ttrim100/hadv450/tgate1）：panel 上 spread 中位 947／H−V −595／T−V −947，下 746／−652／−651（n=3/腿型）；Chi50 上 396／−292／+104，下 304／−304／−304。對照 t-cut B 臂同配置 51.7–51.85 V（n=6）：panel 上 394.5／−202／−394.5，下 551／−504／−420.5——腿間散布數百 ms、L4 panel 為偏早尾部，劑量不按 L4 單點過擬合，ABAB 同場對照判讀。
+- 完美預算（L4 腿，T 停穩延後 D）：panel spread 中位 D=0→799、200→699、300→650、400→624、500/600→624（H 早到 −595/−652 成地板，T 延後單項壓不過約 624 中位）；同 D 無門控套 Chi50 中位 350→595（D=400）惡化，門控必要性成立。預期 B 改善量級約 100–175 ms 中位，不宣稱過 500 門。
+- 門控幾何（固件可判、無軌跡名硬編碼）：panel dv=12080、t_raw≈12766 ms（H 路徑 11489/900）；Chi50 dv=3921、t_raw≈5079；Siu dv=7788、t_raw≈5563；Moon dv=6224；Small dv=2500。門 `dv≥8000 且 t_raw≥9000` 只中 panel 類長行程長相位，上下行同效（panel 兩方向 T 均早到）。速度 100% panel t_raw≈6758 門外（未測，明標）；門檻為幾何分離值非物理常數，帶載/其他軌跡須複核。
+- 劑量：tgtrim=−400。panel extend 預期 0（T slack 大，eff 減小不觸 extend），T 參考完成延後 400 ms、停穩延後增益按約 1 估（§24 全域 ttrim 增益 1.5–2.0 為 Chi extend 耦合，不外推至 panel）。不確定性：停穩量測量子約 100 ms、散布數百 ms、H 地板封頂改善；劑量過頭風險低（T−V 延後 400 後仍 ≤ H−V 量級）。
+
+### 33.2 實施與板測 ABAB（寫死）
+
+- Runtime 變量：`tgtrim`（ms，默認 0=關，鉗制 −800..0，只允許延後方向，防誤用成提前）；命令 `tgtrim:`/`tgtrim?`，`pid:1` 打印。作用點：`ph_plan_compute` eff[2] 計算處，`eff[2]=clamp(lead[2]+(gated?trim_ms[2]:0)+cc_lead_trim_t_ms+(long_phase?cc_t_gated_trim_ms:0),-1700,1700)`，long_phase=(dv≥8000 且 t_raw≥9000)；extend 仍按 eff 重算（規則不變）。tgtrim=0 tick 等效現行。運動控制只改 Actuator_Control.c/.h，Debug_Serial.c 僅命令擴展；終端 cap/cut/done/stall/tgate 不動。
+- TDD：`tools/test_t_gated_trim.py`（門控邊界合成：dv/t_raw 門內外四象限、Chi 幾何不中/panel 幾何中、默認 0 等效、鉗制、命令/pid 源碼斷言、作用點斷言）RED→GREEN，全量主機零新失敗。編譯記 SHA/大小，回滾 bin ad9d239d… 保留；SWD 燒錄 smoke 讀回 tgtrim=0 及採納默認（kp_v0.0028/ki_v0.0074、mask=3、vff 0.945/0.915、destep=1、tcut=1、tff 0.72/0.64）。
+- ABAB 12 批 panel+Chi50，共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0＋採納默認；A `tgtrim:0`，B `tgtrim:-400`。逐命令驗回顯、pid:1 回讀；中繼健康檢查（BM 缺口>200 ms/缺 SCORE 整批重跑）、TF rotate 備份不拉全量。逐腿記 spread（最後入帶主口徑）/T−V/H−V/V 平滑/落點/卡頓三指標/BMS 電壓/TF 段，入 legs.csv 來源 `t-gtrim`。電壓 ≤42.0 V 即停。
+- 主判據：panel 合併 spread 中位 B vs A（逐方向並列）；保護門：Chi50 合併 spread 中位惡化 ≤100 ms（門控應使 Chi 逐腿不變，惡化即門控失效證據）、安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點 V±100/H±30/T±20、無計分段 WARN/FAULT）。**採納（§12）：panel 中位改善且保護門全過 → 燒默認 tgtrim=−400（或 Step2 勝出劑量）重燒 smoke panel+Chi50 一批複核；無改善或保護門未過保持默認 0。**
+- Step 2 條件式（寫死觸發）：B panel 中位改善但 T−V 中位仍早於 H−V 中位 ≥150 ms（T 仍綁定）→ tgtrim=−650 ABAB 8 批（B vs C）同判據判定；B 後 T 已不綁定（H 地板）或無改善不跑 Step 2。
+- Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0，tgtrim 保持採納後默認或 0），記錄座標/電壓/TF 段，不關機。結論限實測電壓空載；H 早到地板為已知殘余，另行立項。
