@@ -30,6 +30,12 @@ void Show_PID(void);
    scale, default 1.0, clamped 0.85-1.20 by the setter. */
 float Actuator_Get_Voltage_Scale(void);
 void Actuator_Set_Voltage_Scale(float value);
+/* V cruise feedforward per-direction scale (spec Sec.27): defaults
+   1.000/1.000, clamped 0.70-1.10 by the setters. */
+float Actuator_Get_Vff_Up(void);
+void Actuator_Set_Vff_Up(float value);
+float Actuator_Get_Vff_Down(void);
+void Actuator_Set_Vff_Down(float value);
 /* Axis indices for per-axis velocity-PI gains (spec Sec.22).
    Note: distinct from Motor ids VER_MOTOR=1/HOR_MOTOR=2/TILT_MOTOR=3. */
 #ifndef AXIS_V

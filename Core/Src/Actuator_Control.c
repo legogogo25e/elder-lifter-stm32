@@ -643,6 +643,32 @@ void Actuator_Set_Voltage_Scale(float v){
   if(v>CC_VOLTAGE_SCALE_MAX) v=CC_VOLTAGE_SCALE_MAX;
   cc_voltage_scale=v;
 }
+/* V cruise feedforward per-direction scale (spec Sec.27, Refs #4):
+   cruise duty_ff = clamp((8+0.03*v_cmd)*vff_dir,12,95). Defaults
+   1.000/1.000 tick-equivalent; setter clamps 0.70-1.10. Debug
+   vff_up:/vff_down: + ? reads, pid:1 print. a4 floor, ramp start,
+   terminal cap/cut and PI unchanged; voltage_scale semantics
+   (startup window only) unchanged. */
+#ifndef CC_VFF_MIN
+#define CC_VFF_MIN 0.70f
+#endif
+#ifndef CC_VFF_MAX
+#define CC_VFF_MAX 1.10f
+#endif
+static float cc_vff_up = 0.945f; /* adopted Sec.27 Step2 */
+static float cc_vff_down = 0.915f; /* adopted Sec.27 Step2 */
+float Actuator_Get_Vff_Up(void){ return cc_vff_up; }
+void Actuator_Set_Vff_Up(float v){
+  if(v<CC_VFF_MIN) v=CC_VFF_MIN;
+  if(v>CC_VFF_MAX) v=CC_VFF_MAX;
+  cc_vff_up=v;
+}
+float Actuator_Get_Vff_Down(void){ return cc_vff_down; }
+void Actuator_Set_Vff_Down(float v){
+  if(v<CC_VFF_MIN) v=CC_VFF_MIN;
+  if(v>CC_VFF_MAX) v=CC_VFF_MAX;
+  cc_vff_down=v;
+}
 /* Velocity-PI gains (spec 2026-12-11 Sec. 2.1/2.2/2.6, per-axis
    Sec.22 2026-12-14, Refs #4): per-axis kp/ki arrays (kp_v/kp_h/kp_t, ki_v/ki_h/ki_t)
    (index 0=V, 1=H, 2=T), defaults all 0.0, settable via debug
@@ -1719,7 +1745,7 @@ static uint8_t b1_plan(void){
   float Tt=fabsf(b1_dist[2])/b1_t_max_speed(b1_dist[2])*1000;
   float T=Tv; if(Th>T)T=Th; if(Tt>T)T=Tt; if(T<800)T=800;
   b1_seg_T=(uint32_t)T; b1_seg_start=HAL_GetTick();
-  { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp(8+vv*0.03f,12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
+  { float vv=fabsf(b1_dist[0])/(T/1000); b1_cruise_duty[0]=b1_clamp((8+vv*0.03f)*((b1_dist[0]>=0)?cc_vff_up:cc_vff_down),12,95); b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0; }
   float vh=fabsf(b1_dist[1])/(T/1000); b1_cruise_duty[1]=b1_clamp(15+vh*0.045,18,95);
   float vt=fabsf(b1_dist[2])/(T/1000); b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+vt*CC_T_FF_K,CC_T_DUTY_FLOOR,95);
   gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset(); cc_vel_pi_reset(); sc_open();
@@ -1812,7 +1838,7 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   for(int k=0;k<n;k++) for(int i=0;i<3;i++) ph_wp[k][i]=wp[k][i];
   b1_t_stall_start=0; b1_t_stall_dir=0; b1_t_stall_ref=start[2]; b1_t_boost=0;
   b1_seg_T=(uint32_t)plan.t_phase_ms; b1_seg_start=HAL_GetTick();
-  b1_cruise_duty[0]=b1_clamp(8+plan.speed[0]*0.03f,12,95);
+  b1_cruise_duty[0]=b1_clamp((8+plan.speed[0]*0.03f)*((ph_dir[0]>=0)?cc_vff_up:cc_vff_down),12,95);
   b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0;
   b1_cruise_duty[1]=b1_clamp(15+plan.speed[1]*0.045f,18,95);
   b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+plan.speed[2]*CC_T_FF_K,0,95);
@@ -2551,6 +2577,7 @@ void Show_PID(void)
 //	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.position_pid.kp, vertical_actuator.position_pid.ki, vertical_actuator.position_pid.kd);
 	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.speed_pid.kp, vertical_actuator.speed_pid.ki, vertical_actuator.speed_pid.kd);
 	printf("voltage_scale=%.3f\n", Actuator_Get_Voltage_Scale());
+	printf("vff_up=%.3f vff_down=%.3f\n", Actuator_Get_Vff_Up(), Actuator_Get_Vff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
 	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate());
 }

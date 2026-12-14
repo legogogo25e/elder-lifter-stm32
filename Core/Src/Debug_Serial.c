@@ -324,6 +324,28 @@ float temp_float;
 			GPIO_Trigger_Power_Switch();
 			return len;	//throw all buffer when match
 		}
+		if((len>=7)&&(strncmp((char*)rx_data,"vff_up?",7)==0))
+		{
+			printf("vff_up %.3f \n", Actuator_Get_Vff_Up());
+			return len;
+		}
+		if(Extract_Keyword("vff_up:",&temp_float, rx_data))
+		{
+			Actuator_Set_Vff_Up(temp_float);
+			printf("set vff_up %.3f \n", Actuator_Get_Vff_Up());
+			return len;
+		}
+		if((len>=9)&&(strncmp((char*)rx_data,"vff_down?",9)==0))
+		{
+			printf("vff_down %.3f \n", Actuator_Get_Vff_Down());
+			return len;
+		}
+		if(Extract_Keyword("vff_down:",&temp_float, rx_data))
+		{
+			Actuator_Set_Vff_Down(temp_float);
+			printf("set vff_down %.3f \n", Actuator_Get_Vff_Down());
+			return len;
+		}
 		if((len>=7)&&(strncmp((char*)rx_data,"vscale?",7)==0))
 		{
 			printf("voltage_scale %.3f \n", Actuator_Get_Voltage_Scale());
