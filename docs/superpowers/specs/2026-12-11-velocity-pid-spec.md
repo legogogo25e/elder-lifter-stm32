@@ -842,3 +842,28 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - ABAB 12 批 panel+Chi50，共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 增益默認、H 增益 0、vff 默認、tslew=0；A `destep:0`，B `destep:1`。逐命令驗回顯、pid:1 回讀；每批中繼健康檢查（BM 缺口>200 ms/缺 SCORE 整批重跑）、TF rotate 備份不拉全量。逐腿記 H duty 鋸齒幅（去趨勢口徑同重放）/H 300 ms 紋波/V/H 巡航誤差（PHASE ref、V 進度 25–75% 窗、300 ms 差分中位，口徑 §25.1）/V 平滑/落點/spread（最後入帶主口徑）/BMS 電壓/TF 段，入 legs.csv 來源 `de-step`（destep 值與 H 指標記 notes）。電壓 ≤42.0 V 即停。
 - 主判據：Chi 腿 H duty 鋸齒幅中位＋H 300 ms 紋波中位，B vs A（panel H 上行路徑非單調、panel_down 鋸齒近 0，只並列記錄）。**採納（§12）：B 鋸齒幅中位優於 A 且紋波中位不劣於 A，H/V 巡航 |誤差| 中位不惡化（惡化 >1 個百分點判不採納），安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點容差 V±100/H±30/T±20、無計分段 WARN/FAULT、spread 中位惡化≤200 ms）→ 燒默認 destep=1 重燒 smoke panel+Chi50 各 1 批複核；無改善保持默認 0。**逐腿型數字並列，單腿型惡化明標。
 - Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0、vscale=1.000、tslew=0，destep 保持採納後默認），記錄座標/電壓/TF 段，不關機。結論限約 52.5 V 空載，帶載/電壓回落須複核。
+
+## 30. 卡頓修復第 3 項 V/H 輸出低通：預註冊（2026-12-14 用戶批准四項全套，本項第三；離線重放先行，改代碼前寫死）
+
+**一句話：第 2 項去階梯後 V/H duty 仍有殘餘紋波（H Chi 鋸齒 0.6 duty、V duty 幅 0.7–2.3）；在 `b1_axis_duty` 最終 signed duty 輸出前加一階低通 `y=a·y+(1-a)·x`（runtime `outlp` 默認 0=關=現行 tick 等效、鉗制 0–0.9、候選 B 臂 a=0.5），僅 V/H，cut/done 清零即時不拖尾，ABAB 判定，有改善即燒默認（§12）。**
+
+### 30.1 與第 1 項差異與作用範圍（寫死）
+
+- 第 1 項 `tslew` 是 **T 專用 duty 幅值下降斜率限制**（phase slew 塊內、只限下降、上升/換向不限），ABAB 不採納、默認關（§28）。本項是 **V/H 最終 signed duty 一階低通**（雙向對稱平滑、作用點在全部上游邏輯——前饋/位置 P/PI/boost/終端 cap/min-duty/95 鉗制/H signed slew——之後的最終輸出），機制與作用軸均不同，不重複第 1 項試驗。
+- **T 不納入**：T 已有 tslew 工具（默認關）與 err_along<−5 硬端保護截止；低通會推遲保護截止的 duty 衰減（壓硬端衝量）並與 tslew 雙重平滑，兩者互斥——本項只動 V/H，T 路徑 tick 等效不變。T 卡頓主項已由第 1 項試驗結案（不採納），不在本項重開。
+- 安全清零（寫死）：cut/done/fault/degraded/stall-retry-exhausted 均在上游直接 `return 0`，不經低通；低通狀態在下列情況重置為 0、輸出即時為 0 或由 0 起步，**不拖尾**：(a) 本 tick 指令 x=0 → y=0 直接返回；(b) 上 tick 輸出為 0（cut/done/段間間隔，`gl_prev_duty[i]==0`）→ 狀態清零再濾波；(c) 換向（狀態與本 tick 方向異號）→ 狀態清零；(d) 段首/phase plan 初始化（與 `ph_prev_signed=0` 同點）→ 狀態清零。終端 cap 在低通上游：cap 下降段低通輸出約滯後 1 tick、短暫高於 cap 值，衝量增量由 ABAB 落點容差門監察（cut 本身即時清零不受影響）。
+- 起步代價：a=0.5 群延遲 a/(1-a)=1 tick（100 ms），a4 floor/ramp 經低通後 rise 延後約 1 tick，V 啟動延遲門（≤500 ms、現行 max 約 400 ms）與 CV/jerk 門在 ABAB 監察，V 平滑第一（§3）不讓步。
+
+### 30.2 離線重放選係數（改代碼前已跑）
+
+- 重放第 2 項 ds-b1–b6＋ds-adopt 共 7 批（destep=1=現行默認、outlp 關等效）逐腿 signed duty 模擬低通（狀態段首 0、x=0 清零，口徑同 30.1），巡航窗軸進度 25–75%、duty≠0；證據 `stutter-fixes-2026-12-14/item3-out-lp/replay_outlp.py`＋`replay.txt`。
+- Chi 合併中位（n=14 腿/軸）：V duty p5–p95 幅 a=0/0.3/0.5/0.7 = 1.350/1.262/1.138/1.007，|step| 中位 0.100/0.063/0.050/0.045；H duty 幅 10.950/9.999/8.514/6.850（H chi50_down 幅含巡航 duty 趨勢分量、非純紋波，去趨勢鋸齒另列 ABAB 主判據），|step| 中位 0.325/0.232/0.186/0.150。rise（首非零→90% 巡航 duty 中位）Chi 上 V a=0/0.5/0.7 = 3/4/7 tick，H = 1/2/3 tick。
+- 選 **a=0.5**：V/H 幅降約 16%/22%、步進約減半、延遲 1 tick；a=0.3 衰減弱（幅降 ≤9%）；a=0.7 延遲 2.33 tick、V chi 上 rise +4 tick，威脅 V 延遲/CV 門，不取。只定一檔 B，不追加劑量重跑。
+
+### 30.3 實施與板測 ABAB（寫死）
+
+- Runtime 變量 `outlp`（係數 a，默認 0=關=現行，鉗制 0–0.9）：命令 `outlp:`/`outlp?`，`pid:1` 打印。作用點 `b1_axis_duty` 尾部 signed duty 返回前，僅 i<2（V/H）；`ph_prev_signed`/`b1_v_duty_prev` 保持低通前值（上游 slew/cap 邏輯不變）。運動控制只改 Actuator_Control.c/.h，Debug_Serial.c 僅命令擴展。
+- TDD：`tools/test_outlp_filter.py`（默認 0 等效模型、a=0.5 階躍/紋波衰減模型、cut 清零不拖尾模型：x=0 即時 0/上 tick 0 狀態重置/換向重置、鉗制 0–0.9、命令/pid 源碼斷言、作用點斷言：T 不經低通）RED→GREEN，全量主機零新失敗。編譯記 SHA/大小，回滾 bin 99d8fca5…（第 2 項採納版，destep 默認 1）保留；SWD 燒錄 smoke 讀回 outlp=0、destep=1、tslew=0、kp_v0.0028/ki_v0.0074、H/T 增益 0、mask=3、vff 0.945/0.915。
+- ABAB 12 批 panel+Chi50，共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 增益默認、H 增益 0、vff 默認、tslew=0、destep=1；A `outlp:0`，B `outlp:0.5`。逐命令驗回顯、pid:1 回讀；每批中繼健康檢查（BM 缺口>200 ms/缺 SCORE 整批重跑）、TF rotate 備份不拉全量。逐腿記 V/H duty p5–p95 幅＋去趨勢鋸齒幅＋|step| 中位（巡航窗軸進度 25–75%、duty≠0，口徑同重放/§29）/V/H 300 ms 速度紋波/V/H 巡航誤差（口徑 §25.1）/V 平滑/落點/spread（最後入帶主口徑）/BMS 電壓/TF 段，入 legs.csv 來源 `out-lp`（outlp 值與 V/H 指標記 notes）。電壓 ≤42.0 V 即停。
+- 主判據：Chi 腿合併 V/H duty 紋波（p5–p95 幅＋去趨勢鋸齒）中位與 V/H 300 ms 速度紋波中位，B vs A（panel 並列記錄）。**採納（§12）：B duty 紋波中位 V、H 均不劣於 A 且至少一軸改善，300 ms 紋波中位不劣於 A，V/H 巡航 |誤差| 中位惡化 ≤1 個百分點，安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點容差 V±100/H±30/T±20、無計分段 WARN/FAULT、spread 中位惡化≤200 ms）→ 燒默認 outlp=0.5 重燒 smoke panel+Chi50 各 1 批複核；無改善保持默認 0。**逐腿型數字並列，單腿型惡化明標。
+- Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0、vscale=1.000、tslew=0、destep=1，outlp 保持採納後默認），記錄座標/電壓/TF 段，不關機。結論限實測電壓空載，帶載/電壓回落須複核。
