@@ -368,6 +368,17 @@ float temp_float;
 			printf("set destep %.3f \n", Actuator_Get_Destep());
 			return len;
 		}
+		if((len>=6)&&(strncmp((char*)rx_data,"outlp?",6)==0))
+		{
+			printf("outlp %.3f \n", Actuator_Get_Outlp());
+			return len;
+		}
+		if(Extract_Keyword("outlp:",&temp_float, rx_data))
+		{
+			Actuator_Set_Outlp(temp_float);
+			printf("set outlp %.3f \n", Actuator_Get_Outlp());
+			return len;
+		}
 		if((len>=7)&&(strncmp((char*)rx_data,"vscale?",7)==0))
 		{
 			printf("voltage_scale %.3f \n", Actuator_Get_Voltage_Scale());

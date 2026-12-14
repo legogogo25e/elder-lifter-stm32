@@ -736,6 +736,35 @@ static void cc_destep_update(uint32_t now){
   }
 }
 static float cc_destep_pos(int i){ if(i>1 || cc_destep<=0.0f || !cc_destep_valid[i]) return gl_gated[i]; return gl_gated[i]+cc_destep*(cc_destep_x[i]-gl_gated[i]); }
+/* V/H output low-pass (spec Sec.30, Refs #4): first-order
+   y=a*y+(1-a)*x on the FINAL signed V/H duty in b1_axis_duty,
+   downstream of feedforward/position-P/PI/boost/terminal cap/
+   min-duty/H slew (ph_prev_signed/b1_v_duty_prev keep pre-filter
+   values, upstream logic unchanged). Runtime cc_outlp default
+   0=off tick-equivalent, clamp 0-0.9, candidate 0.5 (7-batch
+   destep=1 replay: V/H Chi duty amp -16/-22%, step halved,
+   group delay 1 tick). T excluded: tslew (Sec.28, default off)
+   and the err_along<-5 anti-hard-end cutoff stay unsmoothed --
+   low-pass would delay the protective decay. Cut/done/fault
+   return 0 upstream and never reach here; zero command, restart
+   after a zero-output tick, reversal and plan-init reset the
+   state so the output is instant-zero with no tail.
+   Debug outlp:/outlp?. */
+static float cc_outlp = 0.0f;
+float Actuator_Get_Outlp(void){ return cc_outlp; }
+void Actuator_Set_Outlp(float v){
+  if(v<0.0f) v=0.0f;
+  if(v>0.9f) v=0.9f;
+  cc_outlp=v;
+}
+static float cc_outlp_state[3]; /* T slot unused (i>1 passthrough) */
+static float cc_outlp_apply(int i, float x){
+  if(i>1 || cc_outlp<=0.0f) return x;
+  if(x==0.0f){ cc_outlp_state[i]=0.0f; return 0.0f; }
+  if(gl_prev_duty[i]==0 || cc_outlp_state[i]*x<0) cc_outlp_state[i]=0.0f;
+  cc_outlp_state[i]=cc_outlp*cc_outlp_state[i]+(1.0f-cc_outlp)*x;
+  return cc_outlp_state[i];
+}
 /* Velocity-PI gains (spec 2026-12-11 Sec. 2.1/2.2/2.6, per-axis
    Sec.22 2026-12-14, Refs #4): per-axis kp/ki arrays (kp_v/kp_h/kp_t, ki_v/ki_h/ki_t)
    (index 0=V, 1=H, 2=T), defaults all 0.0, settable via debug
@@ -1891,7 +1920,7 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
     b1_redrive_budget[i]=GL_REDRIVE_BUDGET; b1_fault[i]=0;
     b1_settle_ms[i]=0; b1_settle_ref[i]=start[i];
     b1_last_pos[i]=start[i]; b1_vel[i]=0;
-    ph_boost[i]=0; ph_prev_signed[i]=0;
+    ph_boost[i]=0; ph_prev_signed[i]=0; cc_outlp_state[i]=0;
     ph_leg_start_pos[i]=start[i];
     ph_dir_change_tick[i]=HAL_GetTick()-1000;
     ph_leg_start_tick[i]=HAL_GetTick();
@@ -2251,7 +2280,7 @@ static float b1_axis_duty(int i, float progress){
       if(i==2 && cc_t_slew>0.0f && signed_duty*dir<ph_prev_signed[i]*dir-cc_t_slew) signed_duty=ph_prev_signed[i]-dir*cc_t_slew;
       ph_prev_signed[i]=signed_duty;
     }
-    return signed_duty; }
+    return cc_outlp_apply(i,signed_duty); }
 }
 void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt)
 {
@@ -2648,6 +2677,7 @@ void Show_PID(void)
 	printf("vff_up=%.3f vff_down=%.3f\n", Actuator_Get_Vff_Up(), Actuator_Get_Vff_Down());
 	printf("tslew=%.1f\n", Actuator_Get_Tslew());
 	printf("destep=%.3f\n", Actuator_Get_Destep());
+	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
 	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate());
 }

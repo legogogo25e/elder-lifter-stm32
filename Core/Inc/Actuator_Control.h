@@ -44,6 +44,10 @@ void Actuator_Set_Tslew(float value);
    0-1 by the setter. */
 float Actuator_Get_Destep(void);
 void Actuator_Set_Destep(float value);
+/* V/H output low-pass coefficient (spec Sec.30): default 0=off,
+   clamped 0-0.9 by the setter. */
+float Actuator_Get_Outlp(void);
+void Actuator_Set_Outlp(float value);
 /* Axis indices for per-axis velocity-PI gains (spec Sec.22).
    Note: distinct from Motor ids VER_MOTOR=1/HOR_MOTOR=2/TILT_MOTOR=3. */
 #ifndef AXIS_V
