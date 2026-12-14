@@ -334,3 +334,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **編譯燒錄 smoke**：Debug/ make all＋手動 objcopy 記 SHA/大小；Geek SWD 燒錄 stage=done，燒後 debug:1/actuator_debug:1 兩次獨立發送，pid:1 讀回全部默認，不下 runtime 配置。
 4. **複核**：純開機默認 panel＋Chi50 各 1 批 repeat 50/50，中繼計分逐腿入 legs.csv 來源 `default-config`，TF rotate segment-per-test；安全門/kill 照 spec §35.3。
 5. **交付**：報告草稿段落 `default-config-2026-12-14/report-section.md`（中文逐腿表），commit 代碼+測試 Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機、配置不歸零（默認即實驗值）。
+
+## 32. panel T 停穩散布小改（幾何門控固定 rem cut）執行（2026-12-14 23:26 HKT 用戶批准立項；預註冊見 spec §36）
+
+1. **離線分解先行**：56 腿捕獲重構定位早 cut 子群（cut rem≥7 且 Tlag≤10，T−V −546..−847）與單 tick 速度閾值抽籤機制；固定 rem=4 反事實 IQR 寬 346→298、sd 288→219（證據 `t-scatter-2026-12-14/analysis.py`＋`analysis.txt`）。實碼核 cut 條件在 `b1_axis_duty`（T coast_t=0.15/bias=3），門量 `ph_plan.dv/t_raw_ms` 可用。
+2. **預註冊先行**：spec §36＋本節 commit+push+遠端逐字節 diff 後才改代碼。回滾 bin e9f1b314… 保留。
+3. **TDD**：runtime `tcutrem` 默認 0（關=現行公式，鉗制 0..8），長相位門（dv≥8000 且 t_raw≥9000）內 T cut 閾值改固定 rem，門外不變；`tools/test_t_cutrem.py` RED→GREEN（門內/門外/默認等效/鉗制/命令 pid），全量主機零新失敗；編譯記 SHA（Arm 13.3.1 入 PATH，大小異常即停）、SWD 燒錄 smoke 讀回 tcutrem=0＋全部開機默認。
+4. **ABAB**：12 批 panel+Chi50 交替（A tcutrem0，B tcutrem4；純開機默認共同配置），逐腿 spread/T−V/H−V/cut rem/err_t/V 平滑/落點/卡頓/電壓入 legs.csv 來源 `t-cutrem`；主判 panel T−V IQR 收窄≥20%＋左尾 min≥−650＋|中位|不增且不越+200＋B 早 cut 子群 0 腿，保護 Chi 惡化≤100 ms＋安全門＋無新增 HOLD/REDRIVE/WARN/FAULT；採納與 kill 照 spec §36.2（§12 全過燒默認 4 複核 1 批，否則保持 0；n=6/臂邊界標不確定性）。
+5. **交付**：證據續加 `t-scatter-2026-12-14/`，報告草稿段落更新 report-section.md（中文逐腿表＋判定），commit 代碼+測試+spec/plan Refs #4+push+遠端逐字節 diff＋issue #4 留言；tools/__pycache__/ 不入庫；置中性不關機，tcutrem 保持判定後默認。L4/final/帶載不跑，TF 全量不拉。

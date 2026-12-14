@@ -978,3 +978,22 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 純開機默認（不設任何 runtime 實驗配置）panel＋Chi50 各 1 批 repeat 50/50，中繼捕獲、主機計分 `tools/panel_score.py`（最後入帶主口徑），逐腿 spread/H−V/T−V/V 平滑/落點/BMS/TF 段；segment-per-test（log.rotate，如不可用記錄）。中繼健康檢查（BM 缺口>200 ms／缺 SCORE 重跑）；入 legs.csv 來源 `default-config`。
 - 判讀：複核批安全門全過且 spread 與 §34 複核批（panel 100/498、Chi50 396/495，50.94 V）同量級即定默認成立；kill 規則不變（任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報，可回滾 1e49cd12）。
 - 收尾置中性不關機；實驗配置不歸零（默認即實驗值，pid 讀回確認）。報告草稿段落入證據目錄，合併報告由協調者寫。commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言；tools/__pycache__/ 不入庫。
+## 36. panel T 停穩散布小改：幾何門控固定 rem terminal cut：預註冊（2026-12-14 23:26 HKT 用戶批准立項；離線分解先行，改代碼前寫死）
+
+**一句話：panel T−V 散布的左尾由 terminal cut 閾值抽籤造成——T cut 條件 `rem_along ≤ v_along×0.15+3` 中 v_along 為單 tick 差分（`b1_vel=Δ×10`），BM 增量量化令 v 取值 20/30/40/50 跳變、閾值在 6–10.5 counts 間抽籤；早 cut 子群（cut rem≥7 且 Tlag≤10 ms，6/32 腿）T−V 全在 −546..−847，cut 後滑行中位僅 3 counts。本項加幾何門控 runtime `tcutrem`（默認 0=關=現行公式 tick 等效，鉗制 0..8）：同 §33/§34 長相位門（dv≥8000 且 t_raw≥9000）內 T cut 改固定 `rem_along ≤ tcutrem`，門外公式不變保護 Chi；B 臂 tcutrem=4，ABAB 12 批 panel+Chi50，主判 panel T−V IQR 收窄＋左尾回收＋早 cut 子群消失，保護 Chi/安全門，過判即燒默認 4（§12）。**
+
+### 36.1 機制與離線證據（改代碼前已跑，證據 `t-scatter-2026-12-14/analysis.py`＋`analysis.txt`）
+
+- 數據：legs.csv 992 腿（panel 有效 486）；捕獲重構 tgtrim/hgtrim ABAB＋L4 重跑 panel 56 腿（BM＋GLITCH 事件＋PHASE 行）。現行配置（htrim450/ttrim100/hadv450/tgate1/hgtrim−400/tgtrim−400，§35 已燒開機默認）panel T−V 中位 −148、IQR 寬 475、範圍 [−847,101]（n=20）；hg B 臂上行 IQR 寬僅 6 ms 證明同配置可高度重複，散布為尾部事件型非均勻噪聲。
+- 分解：TV=(T_cut−V_cut)+Tlag−Vlag，B 臂方差份額 cut 時刻差 55%／Vlag 24%／Tlag 20%。T 終端接近速度中位 20.3 counts/s（sd 1.1）、duty 中位 18.7，近開環恆 duty；相位偏移 1 count≈50 ms 放大。stall/redrive/HOLD/tgate 56 腿零事件，tgate 與散布無關（負證據）。超前等待非散布源（收緊反事實 sd 反升），不改。
+- 代碼核實（2026-12-14 實碼，`b1_axis_duty`）：T coast_t=0.15、bias=3，cut 條件 `rem_along<=v_along*coast_t+bias`（另含 terminal-eligible、v_along≤220、gl_age≤2）；T v_along 來自 `b1_vel[2]` 單 tick 差分。與離線結論一致。幾何門量 `ph_plan.dv`／`ph_plan.t_raw_ms` 已存全域，cut 處可判 `ph_active && ph_plan.dv>=8000 && ph_plan.t_raw_ms>=9000`，與 §33/§34 門同義。
+- 反事實（延遲=(cut rem−K)/實測 3 s 速度，Tlag 下限 100 ms）：K=4 時 B 臂 TV 中位 −100→+2、IQR 寬 346→298、sd 288→219、範圍 [−847,301]→[−646,301]；採納劑量組中位 −148→−72、IQR 寬 475→366、sd 298→229。劑量 4 依據：cut 後滑行中位 3 counts，rem=4 cut 預期 err_t≈+1..+2（早到腿現 +7..+9），容差 ±20 裕量充足；多走 2–5 counts 需 100–250 ms，stall 窗（1 s 淨進度 >2）不誤觸。中位向零不惡化，不先改 tgtrim 劑量。
+- 風險：① rem 4–9 區間靜摩擦停滯令 cut 推遲、stall 窗接管（56 腿零 stall，ABAB 監控 HOLD/REDRIVE 新增）；② 落點由停短轉貼近目標，過衝由滑行 3 counts 上界約束，err_t 門 ±20 不變；③ 門外軌跡（Chi/Small/seg 非相位）公式不變。殘余散布（相位累積＋Vlag）本項不治，預期只收約四分之一 IQR。
+
+### 36.2 實施與板測 ABAB（寫死）
+
+- Runtime 變量：`tcutrem`（counts，默認 0=關，鉗制 0..8）；命令 `tcutrem:`/`tcutrem?`，`pid:1` 打印。作用點 `b1_axis_duty` cut 閾值：T 軸且 tcutrem>0 且長相位門內時閾值=tcutrem，否則現行 `v_along*coast_t+bias`；其餘 cut 條件（terminal-eligible、v≤220、age≤2）不變。tcutrem=0 tick 等效現行。只改 Actuator_Control.c/.h＋Debug_Serial.c 命令擴展；cap/done/stall/tgate/參考規劃不動。
+- TDD：`tools/test_t_cutrem.py`（門內固定 rem、門外公式不變、默認 0 等效、鉗制 0..8、命令/pid 源碼斷言、作用點斷言）RED→GREEN，全量主機零新失敗。編譯（Arm GNU 13.3.1，PATH 帶工具鏈，bin 大小異常即停）記 SHA/大小，回滾 bin e9f1b314… 保留；SWD 燒錄 smoke 讀回 tcutrem=0 及全部開機默認（htrim450/ttrim100/hadv450/tgate1/hgtrim−400/tgtrim−400/kp_v0.0028/ki_v0.0074/mask3/vff0.945/0.915/destep1/tcut1/tff0.72/0.64）。
+- ABAB 12 批 panel+Chi50 交替，純開機默認共同配置（不下其他 runtime 配置）；A `tcutrem:0`，B `tcutrem:4`。逐命令驗回顯、pid:1 回讀；中繼計分（最後入帶主口徑）、每批 TF rotate、BMS 逐批記錄；BM 缺口>200 ms／缺 SCORE 整批重跑。逐腿記 spread/T−V/H−V/T cut rem（GLITCH CUT 行）/err_t/V 平滑/落點/卡頓/BMS/TF 段，入 legs.csv 來源 `t-cutrem`。電壓 ≤42.0 V 即停。
+- 主判（panel 合併，n=6/臂）：T−V IQR 寬 B vs A 收窄 ≥20%、左尾 min ≥−650、|中位| 不增且中位不越 +200、B 臂早 cut 子群（cut rem≥7 且 Tlag≤10 ms）0 腿。保護門：Chi50 合併 spread 中位惡化 ≤100 ms、安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點 V±100/H±30/T±20、停後無反向、無計分段 WARN/FAULT）、無新增 HOLD/REDRIVE/WARN/FAULT 事件。**採納（§12）：主判＋保護全過 → tcutrem=4 燒默認重燒 smoke 複核 1 批 panel+Chi50；任一未過默認保持 0。** n=6/臂 IQR 噪聲大，主判邊界須如實標不確定性，不得過擬合宣稱；逐方向並列報告。
+- Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性不關機，tcutrem 保持判定後默認，記錄座標/電壓/TF 段。結論限實測電壓空載；帶載/電壓回落須複核（§12 不阻塞採納）。殘余散布（Vlag/相位累積）與晚間漂移（電壓/溫度/摩擦未分離）另行立項，不在本輪變量內。
