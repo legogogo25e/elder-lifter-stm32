@@ -235,3 +235,9 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 4. **編譯**：`Debug/` make all（裸 make 是 clean 不用）後手動 objcopy，記 SHA-256／大小；回滾固件 `6c7bbda2…` 身份說明保留。
 5. **板上 smoke（條件式）**：Geek 離線→不燒錄，報告寫明固件待用戶開機後燒錄+smoke。在線且靜止、輸出 0→燒錄（swd.connect→stm32.flash_file 帶 sha256，staging 失敗先 flash_begin，輪詢 flash_status done，swd.disconnect），重發 debug:1／actuator_debug:1，smoke 只讀回：默認三軸全 0→逐軸寫不同值讀回不串軸→廣播三軸一致→全恢復 0＋中性變量核對；不跑軌跡；TF 段號入報告。非靜止／輸出非零／FAULT/WARN 即停步不燒。
 6. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-velocity-pi-per-axis-gains.md`（命令表、RED/GREEN、全量數字、固件 SHA/大小、板上狀態、抽查/全查聲明、未測項），證據存 `velocity-pi-per-axis-gains-2026-12-14/`，commit（Refs #4）+push+遠端逐字節 diff＋issue #4 留言；`tools/__pycache__/` 不入庫。停步匯報，不調增益、不跑 ladder。
+
+## 19. 逐軸 PI 同場整定執行（2026-12-14，用戶批准；預註冊與預算見 spec §23）
+
+1. **離線預算先行**：396 腿數據集全查，基線配置偏移分解＋單軸 authority 平移＋劑量網格模擬（腳本/輸出存證據 `velocity-pi-per-axis-simultaneous-2026-12-14/`）；預測改善 <50 ms 即停、不上板（spec §23.1 停止規則）。
+2. **預算結果（2026-12-14）**：觸發停止規則——合併基線最佳劑量為零、敏感性最佳為零、最近 A 臂過擬合最佳 +58 ms < 採納門 100 ms；綁定項 T 早到不可由 V/H PI 移動。ABAB 板測不執行，逐軸 PI 同場整定不立項，PI 線結案（設施保留）。
+3. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-velocity-pi-per-axis-simultaneous.md`（預算數字、劑量模擬表、板探測狀態、未測項），commit（Refs #4）+push+遠端逐字節 diff＋issue #4 留言；板置中性不關機，增益全 0、mask=2。後續 T 延後方向另行立項裁決。

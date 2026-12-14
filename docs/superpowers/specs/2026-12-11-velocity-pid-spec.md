@@ -662,3 +662,27 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 板上：先查 Geek `homelink-6dec20` 是否在線。離線則不燒錄，固件建成待用戶手動開機後燒錄+smoke（完成狀態、非失敗）。在線且靜止、四路輸出 0 才燒錄；smoke 只做讀回驗證（默認三軸全 0、逐軸寫不同測試值讀回正確且不串軸、廣播三軸一致、最後全恢復 0 並核中性變量 hadv/htrim/ttrim/tgate=0、voltage_scale=1.0、mask=2、piform=0），不跑任何軌跡；TF 段號入報告。異常（非靜止／輸出非零／FAULT/WARN）即停步不燒。
 - Kill／停止：host 新增失敗停修；板離線停在固件建成；smoke 讀回不符即恢復中性並停步匯報、不自行改設計。V 平滑第一、凍結 oracle、kill 規則本輪不觸發（不跑軌跡）。
 - 交付：中文報告 `docs/superpowers/measurements/2026-12-14-velocity-pi-per-axis-gains.md`（設計、命令表、RED/GREEN 證據、全量測試數字、固件 SHA/大小、板上狀態、未測項明標），證據存 `velocity-pi-per-axis-gains-2026-12-14/`；commit（Refs #4）+push+遠端逐字節 diff 核對+issue #4 留言。`tools/__pycache__/` 不入庫。
+
+## 23. 逐軸 PI 同場整定（V+H 同開）：離線完美預算判停（2026-12-14，用戶批准立項；預算先行，未上板）
+
+**一句话结论：離線預算顯示在已測安全劑量內（kp_v≤0.0028、ki_v≤0.0074、kp_h≤0.016、ki_h≤0.012）不存在能同時改善 panel 上行與 Chi50 上行 spread 中位的劑量組合——綁定項是 T 早到（T PI 強制 0、不可動），H 已被 trim/hadv 對齊到 V；按預註冊停止規則不跑板測，PI 同場整定不立項。**
+
+### 23.1 假設與停止規則（預算前寫死）
+
+- 假設：ki_h 加速 H 使 H 停穩提前、ki_v 減速 V 使 V 停穩延後，兩邊夾 H 晚到間隙；逐軸增益（§22）使 V/H 可同場不同劑量。
+- 採納規則（若上板）：ABAB 12 批 panel+Chi50，兩臂同 htrim450/ttrim100/hadv450/tgate1、pien=3、piform=0、voltage_scale=1.0，A 增益全 0、B 按預算劑量；B 兩主腿（panel 上行、Chi50 上行）spread 中位（最後入帶）均優於 A ≥100 ms 才算 PI 同場有效，否則判無可測收益、PI 線結案。kill 不變（V 平滑任一惡化、計分段 WARN/FAULT、落點超容差即停，home WARN 記錄繼續）。
+- 預算停止規則：離線預算若顯示任何劑量組合預測改善 <50 ms（兩主腿取小者），停下回報、不硬跑板測——可證偽設計的一部分。
+
+### 23.2 預算方法與數字（全查 396 腿數據集，腳本/輸出存證據 `velocity-pi-per-axis-simultaneous-2026-12-14/budget.py/.txt`）
+
+- 基線配置腿（htrim450/ttrim100/hadv450、PI 關）80 腿。panel 上行 n=20：spread 最後入帶中位 703.5 ms，H−V 中位 0，T−V 中位 −456 ms；最晚軸 V 13/20、H 6/20，最早軸 T 17/20。Chi50 上行 n=20：spread 中位 400 ms，H−V 中位 0，T−V 中位 +396 ms；最晚 T 13/20、最早 V 13/20。
+- 最近 A 臂（tg2-a，2026-12-11 晚，n=6/腿）：panel 上行 spread 中位 550.5 ms，H−V −399..0（H 已早於或等於 V），T−V −946..−394；Chi50 上行 spread 中位 751.5 ms，H−V 0..+295，T−V −855..−300。兩主腿綁定項均為 T 早到，V 是 panel 最晚軸——ki_v 減速 V 在 panel 方向相反，ki_h 加速 H 在 panel 把 H 推得更早、只擴大 H−T 距離。
+- 單軸 authority 實測平移（全劑量停穩中位差）：ki_v=0.0074（ki-retest，kp_v=0.0028）Chi50 上行 V 巡航 760.0→747.1 counts/s、V 停穩 +150 ms；panel 上行巡航 833.6→830.3、停穩 −99.5 ms（符號與巡航不一致，量級在散布內）。ki_h=0.012（h-ladder-resume，kp_h=0.016 兩臂同，B 臂 n=2/腿）panel 上行 H 巡航 1025→1063.2、H 停穩 −248 ms；Chi50 上行巡航 835→851、停穩 −357 ms。kp 兩軸均無巡航 authority（§12/§13）。
+- 劑量網格模擬（平移按劑量分數線性縮放，kv/kh∈[0,1] 步進 0.05，目標兩主腿改善取小）：最近 A 臂最佳組合 kv=0.90/kh=0.45 預測 panel +59／Chi50 +58 ms——對 n=6 腿過擬合、且依賴 panel dV 符號為負這一散布內估計；全劑量 both panel +1／Chi50 +43，ki_h only panel −98／Chi50 +193，ki_v only panel +100／Chi50 −30。合併基線（剔偽影）最佳組合為零劑量（panel +0／Chi50 +0），both full panel +125／Chi50 −354。敏感性（panel dV 改 +150 與 Chi 同號、dH 減半計 n=2 不確定）：最近 A 臂最佳亦為零劑量。
+- 完美預算下限：H 精確對齊 V 時 panel 上行（最近）spread 中位 550 ms、改善 +0（H 本已對齊，spread 由 V−T 決定）；Chi50 上行（最近）下限 558 ms、改善 +193，但合併基線下限改善僅 +1（該時期 T 晚到、H 對齊無用）——偏移符號隨時期/電壓漂移，固定劑量平移無法兩腿同時受益。
+
+### 23.3 裁決
+
+- 預測改善兩腿取小者：合併基線 0 ms、敏感性 0 ms、最近 A 臂過擬合最佳 +58 ms 仍遠低於採納門 100 ms。觸發 §23.1 預算停止規則：**不跑 ABAB 板測，逐軸 PI 同場整定不立項**；增益保持全 0、mask 默認 2。PI 線結案口徑：單軸無效（§12–§14）＋同場預算證偽；逐軸增益設施（§22）保留作未來帶載/新偏移狀態下的工具，不預設啟用。
+- 殘余主項仍是 T 早到約 −456 ms（最近兩主腿中位）與 V 停穩散布；後續若立項，方向應是 T 參考延後（ttrim 負步進或 T 規劃）或 V/H 整體提前，而非速度 PI。tgate 默認開與否、hadv 劑量等既有待決事項不受本節影響。
+- 板狀態（2026-12-14 上午探測，未跑軌跡）：Geek `homelink-6dec20` 在線，中繼 session idle 關閉後重開，板靜止 0/4584/122、輸出全 0，`pid:1` 增益全 0、mask=2、piform=0、voltage_scale=1.000、trim/hadv/tgate=0，TF 段 2300；探測窗無 BMS 行，電壓未測。固件身份沿 09:39 smoke 記錄 `302772f6…`（本輪未重讀 hash）。不關機，板置中性。
