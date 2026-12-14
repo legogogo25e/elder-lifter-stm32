@@ -296,10 +296,10 @@ class SourceTest(unittest.TestCase):
         start = SRC.index("static float cc_vel_pi_output")
         return SRC[start:SRC.index("static float b1_axis_duty", start)]
 
-    def test_gain_variables_default_0_0(self):
-        # Per-axis since spec Sec.22 (2026-12-14): arrays, all zero.
-        self.assertRegex(SRC, r"cc_kp_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
-        self.assertRegex(SRC, r"cc_ki_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
+    def test_gain_variables_default_adopted_v(self):
+        # Per-axis since spec Sec.22; V adopted 2026-12-14, H/T 0.
+        self.assertRegex(SRC, r"cc_kp_axis\[3\]\s*=\s*\{0\.0028f,\s*0\.0f,\s*0\.0f\}")
+        self.assertRegex(SRC, r"cc_ki_axis\[3\]\s*=\s*\{0\.0074f,\s*0\.0f,\s*0\.0f\}")
 
     def test_getter_setter_declared(self):
         # Per-axis API + broadcast setters since spec Sec.22 naming

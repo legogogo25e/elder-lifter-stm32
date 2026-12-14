@@ -6,7 +6,8 @@ axis (H on, V/T off) and fix the cut-path stale prev_out the task
 flagged. NOT gain tuning, NOT T estimator, NOT Stage 2/3, NOT L4/final.
 
 Design (decided after reading the code, spec §2.6):
-  - `cc_vel_pi_en[3]`, default {0,1,0} (V off, H on, T off), i.e. mask 2
+  - `cc_vel_pi_en[3]`, default {1,1,0} (V on, H on, T off), i.e. mask 3
+    (was {0,1,0}/mask 2 until V-gain adoption 2026-12-14)
     (bit0 V, bit1 H, bit2 T). Defaults encode the approved Stage 1
     configuration; with Kp_v=Ki_v=0.0 the enable state is behaviourally
     inert, so the default is safe and survives reboot with no commands.
@@ -58,7 +59,7 @@ class VelocityPIEnabled:
     def __init__(self):
         self.kp = 0.0
         self.ki = 0.0
-        self.en = [False, True, False]  # V off, H on, T off (mask 2)
+        self.en = [True, True, False]  # V on, H on, T off (mask 3)
         self.int = [0.0, 0.0, 0.0]
         self.prev_out = [0.0, 0.0, 0.0]
         self.prev_window = [False, False, False]
@@ -144,10 +145,10 @@ class VelocityPIEnabled:
 
 
 class ModelTest(unittest.TestCase):
-    def test_default_enable_is_h_only_mask_2(self):
+    def test_default_enable_is_v_and_h_mask_3(self):
         m = VelocityPIEnabled()
-        self.assertEqual(m.en, [False, True, False])
-        self.assertEqual(m.mask(), 2)
+        self.assertEqual(m.en, [True, True, False])
+        self.assertEqual(m.mask(), 3)
 
     def test_h_enabled_pi_applies(self):
         m = VelocityPIEnabled()
@@ -159,6 +160,7 @@ class ModelTest(unittest.TestCase):
 
     def test_v_disabled_output_always_zero_integrator_untouched(self):
         m = VelocityPIEnabled()
+        m.en[0] = False  # explicit disable (default on since adoption)
         m.set_kp(0.5)
         m.set_ki(0.5)
         for _ in range(10):
@@ -256,8 +258,8 @@ class SourceTest(unittest.TestCase):
         start = SRC.index("static float b1_axis_duty")
         return SRC[start:SRC.index("void ActuatorSystem_SetTarget", start)]
 
-    def test_enable_array_default_h_only(self):
-        self.assertRegex(SRC, r"cc_vel_pi_en\[3\]\s*=\s*\{\s*0\s*,\s*1\s*,\s*0\s*\}")
+    def test_enable_array_default_v_and_h(self):
+        self.assertRegex(SRC, r"cc_vel_pi_en\[3\]\s*=\s*\{\s*1\s*,\s*1\s*,\s*0\s*\}")
 
     def test_mask_getter_setter_declared_and_defined(self):
         self.assertIn("Actuator_Get_Vel_PI_En_Mask", HDR)

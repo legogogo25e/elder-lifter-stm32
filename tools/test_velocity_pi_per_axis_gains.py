@@ -3,13 +3,14 @@
 
 User-approved 2026-12-14 09:29 HKT. Parallel gains cc_kp_axis[3]/
 cc_ki_axis[3] and standard gains cc_kp_isa_axis[3]/cc_ti_axis[3], index
-0=V, 1=H, 2=T, defaults all 0. User naming (2026-12-14 09:31 HKT): per-axis commands kp_v:/
+0=V, 1=H, 2=T. Defaults: all 0 until 2026-12-14 adoption
+(kp_v=0.0028/ki_v=0.0074, mask 3; see test_adopt_v_pi_gains). User naming (2026-12-14 09:31 HKT): per-axis commands kp_v:/
 kp_h:/kp_t:, ki_v:/ki_h:/ki_t:, kpisa_v:/kpisa_h:/kpisa_t:,
 ti_v:/ti_h:/ti_t: write one axis; kp_all:/ki_all:/kpisa_all:/
 ti_all: broadcast writes all three. Old kpv:/kiv:/kpisa:/piti:
 abolished (kp_v now means V-axis Kp, not velocity).
-Core acceptance: defaults all 0 => PI output identically 0 on
-every axis in both forms (tick-equivalent to fw 6c7bbda2), and a
+Core acceptance (pre-adoption): defaults all 0 => PI output
+identically 0 on every axis in both forms, and a
 non-zero gain on one axis never affects another axis output.
 T gains are stored/readable but PI output stays forced 0 (no
 windowed velocity estimate).
@@ -48,11 +49,11 @@ class VelocityPIPerAxis:
 
     def __init__(self):
         self.form = 0
-        self.kp_v = [0.0, 0.0, 0.0]
-        self.ki_v = [0.0, 0.0, 0.0]
+        self.kp_v = [0.0028, 0.0, 0.0]  # adopted V default 2026-12-14
+        self.ki_v = [0.0074, 0.0, 0.0]
         self.kp_isa = [0.0, 0.0, 0.0]
         self.ti = [0.0, 0.0, 0.0]
-        self.en = [0, 1, 0]
+        self.en = [1, 1, 0]  # mask 3 since V adoption
         self.int_ = [0.0, 0.0, 0.0]
         self.prev = [0.0, 0.0, 0.0]
 
@@ -129,15 +130,21 @@ E_SEQ = ([25.0] * 10 + [100.0] * 5 + [-40.0] * 8 + [3.0] * 4
 
 
 class TestModelPerAxis(unittest.TestCase):
-    def test_defaults_all_zero_output_identically_zero(self):
-        for form in (0, 1):
-            m = VelocityPIPerAxis()
-            m.form = form
-            m.en = [1, 1, 1]
-            for axis in range(3):
-                for e in E_SEQ:
-                    self.assertEqual(m.output(axis, e), 0.0)
-            self.assertEqual(m.int_, [0.0, 0.0, 0.0])
+    def test_defaults_v_active_h_t_zero(self):
+        # Adopted defaults 2026-12-14: V PI acts, H/T identically 0
+        # in parallel form; standard form gains 0 => all zero.
+        m = VelocityPIPerAxis()
+        self.assertTrue(any(m.output(0, e) != 0.0 for e in E_SEQ))
+        for axis in (1, 2):
+            for e in E_SEQ:
+                self.assertEqual(m.output(axis, e), 0.0)
+        m = VelocityPIPerAxis()
+        m.form = 1
+        m.en = [1, 1, 1]
+        for axis in range(3):
+            for e in E_SEQ:
+                self.assertEqual(m.output(axis, e), 0.0)
+        self.assertEqual(m.int_, [0.0, 0.0, 0.0])
 
     def test_single_axis_gain_does_not_affect_other_axis(self):
         m = VelocityPIPerAxis()
@@ -159,8 +166,8 @@ class TestModelPerAxis(unittest.TestCase):
         m.set_ki_v_axis(1, -1.0)
         m.set_kp_isa_axis(0, 5.0)
         m.set_ti_axis(0, 999.0)
-        self.assertEqual(m.kp_v, [0.0, 0.5, 0.0])
-        self.assertEqual(m.ki_v, [0.0, 0.0, 0.0])
+        self.assertEqual(m.kp_v, [0.0028, 0.5, 0.0])  # V adopted default
+        self.assertEqual(m.ki_v, [0.0074, 0.0, 0.0])
         self.assertEqual(m.kp_isa, [2.0, 0.0, 0.0])
         self.assertEqual(m.ti, [60.0, 0.0, 0.0])
 
@@ -208,9 +215,10 @@ class TestSourcePerAxis(unittest.TestCase):
         start = SRC.index("static float cc_vel_pi_output")
         return SRC[start:SRC.index("static float b1_axis_duty", start)]
 
-    def test_gain_arrays_default_all_zero(self):
-        self.assertRegex(SRC, r"cc_kp_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
-        self.assertRegex(SRC, r"cc_ki_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
+    def test_gain_arrays_default_adopted_v(self):
+        # V adopted 2026-12-14; H/T stay 0 (test_adopt_v_pi_gains).
+        self.assertRegex(SRC, r"cc_kp_axis\[3\]\s*=\s*\{0\.0028f,\s*0\.0f,\s*0\.0f\}")
+        self.assertRegex(SRC, r"cc_ki_axis\[3\]\s*=\s*\{0\.0074f,\s*0\.0f,\s*0\.0f\}")
         self.assertRegex(SRC, r"cc_kp_isa_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
         self.assertRegex(SRC, r"cc_ti_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
         # no shared scalar pair / old names remain
@@ -247,8 +255,8 @@ class TestSourcePerAxis(unittest.TestCase):
         fn = self._pi_fn()
         self.assertRegex(fn, r"if\s*\(\s*i\s*==\s*2\s*\)\s*return\s*0\.0f")
 
-    def test_enable_mask_default_unchanged(self):
-        self.assertRegex(SRC, r"cc_vel_pi_en\[3\]\s*=\s*\{0,1,0\}")
+    def test_enable_mask_default_v_and_h(self):
+        self.assertRegex(SRC, r"cc_vel_pi_en\[3\]\s*=\s*\{1,1,0\}")
 
     def test_per_axis_write_commands(self):
         for cmd in ('"kp_v:"', '"kp_h:"', '"kp_t:"',

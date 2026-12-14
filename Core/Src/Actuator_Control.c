@@ -664,7 +664,7 @@ void Actuator_Set_Voltage_Scale(float v){
    setter clamp is a typo guard (~10x the modulus-optimum Kp), not a
    tuning endorsement; Stage 0 MO recomputation stays the authority
    for any non-zero value. Per-axis gains (Sec.22) sit alongside the
-   per-axis ENABLE (cc_vel_pi_en, default H only -- see below): an
+   per-axis ENABLE (cc_vel_pi_en, default V+H -- see below): an
    axis acts only when enabled AND its own gain is non-zero. */
 #ifndef CC_VEL_PI_KP_MIN
 #define CC_VEL_PI_KP_MIN 0.0f
@@ -684,8 +684,16 @@ void Actuator_Set_Voltage_Scale(float v){
 #ifndef CC_VEL_PI_SLEW
 #define CC_VEL_PI_SLEW 1.0f
 #endif
-static float cc_kp_axis[3]={0.0f,0.0f,0.0f};
-static float cc_ki_axis[3]={0.0f,0.0f,0.0f};
+/* Adopted defaults (2026-12-14 12:51 HKT user ruling, Refs #4):
+   V gains kp_v=0.0028/ki_v=0.0074 adopted from speed-accuracy
+   calibration (cruise |err| 11.82->7.64%, 53.46-53.87 V empty
+   load); H gains stay 0 (PI worsened H, estimator bias -- fix
+   estimator first); T stay 0 (forced 0, no estimator). Per-axis
+   adoption: one axis not adopted does not block another; measured
+   improvement adopts, safety gates unchanged (AGENTS.md Sec.12).
+   Voltage fall / loaded operation must re-verify, not blocking. */
+static float cc_kp_axis[3]={0.0028f,0.0f,0.0f};
+static float cc_ki_axis[3]={0.0074f,0.0f,0.0f};
 float Actuator_Get_Kp_Axis(uint8_t axis){ if(axis>2) axis=2; return cc_kp_axis[axis]; }
 void Actuator_Set_Kp_Axis(uint8_t axis, float v){
   if(axis>2) axis=2;
@@ -707,16 +715,17 @@ void Actuator_Set_Kp_All(float v){ for(int k=0;k<3;k++) Actuator_Set_Kp_Axis((ui
 void Actuator_Set_Ki_All(float v){ for(int k=0;k<3;k++) Actuator_Set_Ki_Axis((uint8_t)k,v); }
 /* Per-axis velocity-PI enable (spec 2026-12-11 Sec. 2.6, Stage 1,
    Refs #4): each axis's own kp/ki acts only when enabled.
-   Default {0,1,0} (V off, H on, T off), i.e. mask 2 (bit0 V, bit1 H,
-   bit2 T) -- the approved Stage 1 configuration. With all gains 0
-   the enable state is behaviourally inert, so the default is safe
-   and survives reboot with no commands. Runtime switch: debug
+   Default {1,1,0} (V on, H on, T off), i.e. mask 3 (bit0 V, bit1 H,
+   bit2 T). Was {0,1,0}/mask 2 (Stage 1, H only); bit0 added
+   2026-12-14 so the adopted V gains above actually act. Bit1 kept
+   as before: inert while H gains are 0, and H optimisation later
+   needs no mask change. Survives reboot with no commands. Runtime switch: debug
    `pien:<mask>` (setter clamps 0-7), readable via `pien?` / `pid:1`.
    A disabled axis yields PI output 0 with its integrator held (not
    cleared) and prev_out reset to 0, so re-enabling slews from 0.
    T stays held at 0 even if its bit is set (no windowed velocity
    estimate until the Stage 2 estimator lands). */
-static uint8_t cc_vel_pi_en[3]={0,1,0};
+static uint8_t cc_vel_pi_en[3]={1,1,0};
 uint8_t Actuator_Get_Vel_PI_En_Mask(void){
   uint8_t m=0; for(int k=0;k<3;k++) if(cc_vel_pi_en[k]) m|=(uint8_t)(1<<k); return m;
 }
