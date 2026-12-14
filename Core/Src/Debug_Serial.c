@@ -700,6 +700,20 @@ float temp_float;
 			printf("set t_done_gate %.0f \n", Actuator_Get_T_Done_Gate());
 			return len;
 		}
+		if((len>=7)&&(strncmp((char*)rx_data,"tgtrim?",7)==0))
+		{
+			printf("tgtrim %.0f \n", Actuator_Get_T_Gated_Trim());
+			return len;
+		}
+		if(Extract_Keyword("tgtrim:",&temp_float, rx_data))
+		{
+			/* tgtrim (spec 2026-12-11 Sec.33): gated T reference
+			   delay ms, long-phase geometry only; default 0,
+			   setter clamps -800..0. */
+			Actuator_Set_T_Gated_Trim(temp_float);
+			printf("set tgtrim %.0f \n", Actuator_Get_T_Gated_Trim());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);

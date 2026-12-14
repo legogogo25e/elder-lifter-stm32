@@ -104,6 +104,12 @@ float Actuator_Get_Lead_Trim_H(void);
 void Actuator_Set_Lead_Trim_H(float value);
 float Actuator_Get_Lead_Trim_T(void);
 void Actuator_Set_Lead_Trim_T(float value);
+/* Runtime gated T reference delay (spec 2026-12-11 Sec.33): extra T
+   lead ms (negative=delay) only for long-phase geometry
+   dv>=8000 and t_raw>=9000; default 0 = current behaviour;
+   setter clamps -800..0. */
+float Actuator_Get_T_Gated_Trim(void);
+void Actuator_Set_T_Gated_Trim(float value);
 /* Runtime H reference advance (spec 2026-12-11 Sec.17): extra H
    lead ms applied after extend (not into extend), gated to V-up
    with H terminal leg >=1400 counts; default 0 = current

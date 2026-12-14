@@ -1210,6 +1210,20 @@ float Actuator_Get_Lead_Trim_T(void){ return cc_lead_trim_t_ms; }
 void Actuator_Set_Lead_Trim_T(float v){
   cc_lead_trim_t_ms=b1_clamp(v,CC_LEAD_TRIM_T_MIN,CC_LEAD_TRIM_T_MAX);
 }
+/* Runtime gated T reference delay (2026-12-14, spec Sec.33, Refs #4):
+   L4 rerun panel spread median 799 ms bound by T early arrival
+   (T-V up -947/down -651 ms) while Chi50 passes; global ttrim delay
+   hurts Chi down (Sec.24). tgtrim is added to T eff lead only for
+   long-phase geometry (dv>=8000 counts AND t_raw>=9000 ms: panel
+   class dv=12080/t_raw~12766; Chi dv=3921/t_raw~5079, Siu/Moon/
+   Small all outside). Default 0 = current behaviour exactly;
+   setter clamp -800..0 (delay only, never advance). Runtime:
+   debug `tgtrim:` (+ `?` read, `pid:1`). */
+static float cc_t_gated_trim_ms = 0.0f;
+float Actuator_Get_T_Gated_Trim(void){ return cc_t_gated_trim_ms; }
+void Actuator_Set_T_Gated_Trim(float v){
+  cc_t_gated_trim_ms=b1_clamp(v,-800.0f,0.0f);
+}
 /* Runtime H reference advance (2026-12-11, spec Sec.17, Refs #4):
    panel-up H settle is bound by the terminal cap-zone traversal
    (4.36-4.66 s, cap-bound on every BM sample; zone entry identical
@@ -1444,7 +1458,7 @@ static uint8_t ph_plan_compute(const float start[3], const float wp[][3],
     float eff[3];
     eff[0]=gated?trim_ms[0]:0.0f;
     eff[1]=b1_clamp(lead[1]+(gated?trim_ms[1]:0.0f)+cc_lead_trim_h_ms,-2000.0f,5200.0f);
-    eff[2]=b1_clamp(lead[2]+(gated?trim_ms[2]:0.0f)+cc_lead_trim_t_ms,-1700.0f,1700.0f);
+    eff[2]=b1_clamp(lead[2]+(gated?trim_ms[2]:0.0f)+cc_lead_trim_t_ms+((out->dv>=8000.0f && t_raw>=9000.0f)?cc_t_gated_trim_ms:0.0f),-1700.0f,1700.0f);
     extend=out->path[2]/50.0f*1000.0f-t_raw;
     if(extend<0.0f)extend=0.0f;
     for(int i=1;i<3;i++){
@@ -2715,5 +2729,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim());
 }
