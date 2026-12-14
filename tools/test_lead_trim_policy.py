@@ -107,8 +107,8 @@ class LeadTrimPolicyTest(unittest.TestCase):
         self.assertEqual(float(self.r["clamp_lo_h=-200"]["clamp_lo_t"]), -200)
 
     def test_trim_zero_matches_current_plan(self):
-        self.near("panelUp0", "leadH", 2126, 80)
-        self.near("panelUp0", "t_phase", 14821, 120)
+        self.near("panelUp0", "leadH", 1726, 80)
+        self.near("panelUp0", "t_phase", 14421, 120)
         self.near("chiUp0", "leadV", -416, 1)
         self.near("chiUp0", "leadH", -1284, 100)
         self.near("chiDn0", "leadH", 3455, 80)

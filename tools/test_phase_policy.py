@@ -121,16 +121,16 @@ class PhasePolicyTest(unittest.TestCase):
 
     def test_panel_up_lead_extension(self):
         # Generic lead formula (tools/replay_lead.py): panel H
-        # terminal leg 5403 -> full cap zone, leadH ~2126.
+        # terminal leg 5403 -> full cap zone, leadH ~1726 (2126-400 hgtrim adopted default, spec Sec.34).
         self.near("panelUp50", "t_raw", 12696, 30)
-        self.near("panelUp50", "leadH", 2126, 80)
-        self.near("panelUp50", "t_phase", 14821, 120)
-        self.near("panelUp50", "vV", 815, 12)
+        self.near("panelUp50", "leadH", 1726, 80)
+        self.near("panelUp50", "t_phase", 14421, 120)
+        self.near("panelUp50", "vV", 838, 12)
         self.near("panelUp50", "vH", 900, 5)   # H ref at cap in its window
         self.assertEqual(self.r["panelUp50"]["degen"], "0")
 
     def test_panel_down_and_chi(self):
-        self.near("panelDn50", "leadH", 3494, 80)
+        self.near("panelDn50", "leadH", 3094, 80)
         self.near("chiUp50", "t_raw", 5079, 30)
         # Chi up H terminal leg 0: no cap delay, H is delayed
         # (negative lead), phase not extended. Axis-offset trim

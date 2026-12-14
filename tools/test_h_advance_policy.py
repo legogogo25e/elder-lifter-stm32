@@ -107,8 +107,8 @@ class HAdvancePolicyTest(unittest.TestCase):
         self.assertIn("hadv_lo=0", self.r)
 
     def test_hadv_zero_matches_current_plan(self):
-        self.near("panelUp0", "leadH", 2126, 80)
-        self.near("panelUp0", "t_phase", 14821, 120)
+        self.near("panelUp0", "leadH", 1726, 80)
+        self.near("panelUp0", "t_phase", 14421, 120)
         self.near("panelUp0", "vH", 900, 5)
         self.near("chiUp0", "leadV", -416, 1)
 

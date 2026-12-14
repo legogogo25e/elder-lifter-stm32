@@ -56,7 +56,7 @@ class TestModel(unittest.TestCase):
 
 class TestSource(unittest.TestCase):
     def test_runtime_variable_default_clamp(self):
-        self.assertIn("cc_t_gated_trim_ms = 0.0f", SRC)
+        self.assertIn("cc_t_gated_trim_ms = -400.0f", SRC)
         self.assertIn("Actuator_Get_T_Gated_Trim", SRC)
         self.assertIn("Actuator_Set_T_Gated_Trim", SRC)
         self.assertIn("-800.0f", SRC)

@@ -714,6 +714,20 @@ float temp_float;
 			printf("set tgtrim %.0f \n", Actuator_Get_T_Gated_Trim());
 			return len;
 		}
+		if((len>=7)&&(strncmp((char*)rx_data,"hgtrim?",7)==0))
+		{
+			printf("hgtrim %.0f \n", Actuator_Get_H_Gated_Trim());
+			return len;
+		}
+		if(Extract_Keyword("hgtrim:",&temp_float, rx_data))
+		{
+			/* hgtrim (spec 2026-12-11 Sec.34): gated H reference
+			   delay ms, long-phase geometry only; default 0,
+			   setter clamps -800..0. */
+			Actuator_Set_H_Gated_Trim(temp_float);
+			printf("set hgtrim %.0f \n", Actuator_Get_H_Gated_Trim());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);

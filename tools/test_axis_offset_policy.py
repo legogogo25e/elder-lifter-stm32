@@ -88,10 +88,10 @@ class AxisOffsetPolicyTest(unittest.TestCase):
         # (v3 removal does not touch these geometries: comp gate was
         # off there too). Values from test_phase_policy.py.
         self.near("panelUp50", "leadV", 0, 1)
-        self.near("panelUp50", "leadH", 2126, 80)
-        self.near("panelUp50", "t_phase", 14821, 120)
+        self.near("panelUp50", "leadH", 1726, 80)
+        self.near("panelUp50", "t_phase", 14421, 120)
         self.near("panelDn50", "leadV", 0, 1)
-        self.near("panelDn50", "leadH", 3494, 80)
+        self.near("panelDn50", "leadH", 3094, 80)
         self.near("chiDn50", "leadV", 0, 1)
         self.near("chiDn50", "leadH", 3455, 80)
         self.near("smallUp50", "leadV", 0, 1)
