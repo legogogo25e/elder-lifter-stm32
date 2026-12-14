@@ -303,3 +303,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 2. **TDD**：`tools/test_stutter_metrics.py` 合成序列已知值（零增量 %／300 ms 紋波 %／duty 低谷 %、短行程與樣本不足 `None`、階段劃分、負方向）RED→GREEN；全量主機零新失敗；舊計分回歸抽查既有捕獲新舊輸出除新增 `stutter` 外逐鍵／逐行一致。
 3. **歷史回算**：v-ff／h-est／t-smooth／de-step（＋ds-adopt）／out-lp 五輪 69 批逐軸逐腿型巡航三指標中位/p90/max，destep 前後對照＋T 卡頓靈敏度驗證，參考門檻建議（記錄用、非硬門）；證據 `hidden_files/stutter-fixes-2026-12-14/item4-metrics/`。
 4. **交付**：總報告第 4 項小節＋四項總結節（採納默認 destep=1/tslew=0/outlp=0、固件 43f8e192、板狀態、殘余 T 卡頓與後續建議），commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；`tools/__pycache__/` 不入庫。L4/final/帶載不跑，TF 全量不拉。
+
+## 28. T 截止條件階梯免疫改造執行（2026-12-14 17:24 HKT 用戶批准立項；預註冊見 spec §32）
+
+1. **離線重放先行**：25 批 Chi 腿重建 err_along（低谷 tick 100% err<−5、duty 殘差中位 +0.02 驗證重建）；err 中位 −4.9、閾值 −5 落分佈中位，所需平均 duty 上 28.9／下 20.1 低於前饋−P 下限，單改閾值/濾波/持續性閉環必回 bang-bang（證據 `t-cutoff-destep-2026-12-14/replay_tcut.py`＋`replay.txt`）。
+2. **預註冊先行**：spec §32＋本節 commit+push+遠端逐字節 diff 後才改代碼。回滾 bin 43f8e192… 保留。
+3. **TDD**：runtime `tcut` 默認 0（關=現行）＋`tff_up`/`tff_down` 默認 1.000；tcut=1 時 T err_along 吃 alpha-beta 濾波位置、截止閾值 −8、phase T 前饋逐方向縮放（候選 0.72/0.64），終端 cap/cut/done/stall 原始 gated 不動；`tools/test_t_cutoff_destep.py` RED→GREEN（含保護合成測試），全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認。
+4. **ABAB**：12 批 panel+Chi50（A tcut0，B tcut1＋tff 0.72/0.64；共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 默認增益、H 增益 0、vff 默認、destep=1、tslew=0、outlp=0），逐腿 T 卡頓三指標/V 平滑/落點/spread/電壓入 legs.csv 來源 `t-cut`；Step 2 條件式 tff ∓0.05 ABAB 8 批（觸發照 spec §32.2 寫死）；採納判定與 kill 照 spec §32.2（§12 有改善即燒默認 smoke 複核）。
+5. **交付**：報告 `docs/superpowers/measurements/2026-12-14-t-cutoff-destep.md`，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。

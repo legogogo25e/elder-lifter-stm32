@@ -892,3 +892,24 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 驗證指標靈敏度：destep 採納前後對照（de-step A destep=0 vs B destep=1 的 Chi H 指標，並列採納前三輪 vs 採納後 out-lp 的 H 指標）應反映第 2 項改善；T 巡航指標應顯著劣於 V／H（抓到診斷的 T 真實卡頓）。
 - 參考門檻建議（記錄用）：以現行默認配置子集（de-step B＋ds-adopt＋out-lp A，即 destep=1／tslew=0／outlp=0）的逐軸巡航分佈為基，建議值取不低於該子集 p90 的整刻度並留裕量；明標非硬門、限空載約 52–53 V 條件、帶載／電壓回落須重標。
 - 交付：總報告 `2026-12-14-stutter-fixes.md` 追加第 4 項小節＋四項總結節，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言；`tools/__pycache__/` 不入庫。本項不動板（板中性 0/4591/121、52.03 V、TF 2450 未關機為第 3 項收尾狀態，本項未上板核對）。
+
+## 32. T 截止條件階梯免疫改造：預註冊（2026-12-14 17:24 HKT 用戶批准立項；離線重放先行，改代碼前寫死）
+
+**一句話：T 卡頓根因不止階梯誤觸發——巡航 err_along 中位 −4.9 counts，截止閾值 −5 正落在分佈中位，且所需平均 duty（Chi 上 28.9／下 20.1）低於前饋−位置 P 下限（40.3−10／31.5−10），bang-bang 截止被迫充當速度調節；改造組合 runtime `tcut`（默認 0=關=現行 tick 等效）：T err_along 改吃 alpha-beta 濾波位置＋截止閾值 −5→−8＋T 巡航前饋逐方向縮放 `tff_up=0.72`／`tff_down=0.64`，ABAB 判定，有改善即燒默認（§12）。**
+
+### 32.1 截止語義與離線重放（改代碼前已跑）
+
+- 語義（代碼核實）：phase 路徑 `b1_axis_duty` 中 H/T `err_along=(ph_ref−cc_destep_pos(i))·dir`，`duty=cruise+clamp(err_along·0.05,−10,10)`；T 專屬 `err_along<−5 → duty=0`（panelE TF1654 防 T 壓入 379 硬端：ref 平 369、T 壓硬端 duty 26、反向 −80 無法退）。`cc_destep_pos(2)` 現行回原始 gated（destep 只覆蓋 V/H，§29 明確排除 T 怕濾波延遲保護）。終端 cap/cut、done/settle/stall、leg floor（60）、boost 全吃原始 gated，本項不動。
+- 重放（證據 `t-cutoff-destep-2026-12-14/replay_tcut.py`＋`replay.txt`）：t-smooth A／de-step／out-lp A 共 25 批 Chi 腿 50 條，以 PHASE vT＋錨點折線重建 ph_ref/err_along。重建驗證：非低谷巡航 tick duty 殘差（實際−(cruise+clamp(err·0.05))）中位 +0.02 duty；低谷 tick（duty<50% 中位）重建 err 100% <−5，非低谷 20.8% <−5（slew 恢復 tick）。Chi 巡航 err 分位 p5/p25/p50/p75/p95 = −8.1/−6.3/−4.9/−3.1/−1.5。
+- 候選開環觸發率（Chi 巡航 tick）：現行 raw err<−5 = 47.3%（262 事件）；raw <−8 = 6.0%；raw <−10 = 0%；濾波 err<−5 = 50.0%（濾波不移中位，單用無效）；濾波 <−8 = 2.8%（20 事件）；持續性 2/3 tick = 31.9%/17.8%（err 真實持續超閾，非單 tick 毛刺，弱）。**閉環警告（寫死判讀）**：開環觸發率下降不等于閉環紋波下降——所需平均 duty 低於前饋−P 下限時，系統會把 err 推到新閾值繼續 bang-bang（tslew 已實證治標無效）；故必須同時把前饋降到所需平均附近，err 回到 0 附近由位置 P 調節，截止只剩真保護角色。
+- 前饋劑量：Chi 上 vT 中位 40.4、前饋 40.3、實際平均 duty 28.9 → 縮放 0.72（29.0）；Chi 下 vT 27.9、前饋 31.5、平均 20.1 → 縮放 0.64（20.2）。panel T 行程短（淨行程 <150 counts）無巡航劑量證據，panel 只作安全/spread 門，劑量外推明標。
+- 保護不降級論證：(a) 閾值 −5→−8：err 以 T 最高速 80 counts/s 增長時多 3 counts = 37 ms <1 tick；(b) 濾波 err：alpha-beta 速度預測消斜坡滯後（V/H 重放滯後約 −5 ms，§29），持續真超前 err 階躍響應由合成測試量化（TDD 寫死：err 階躍至 −20 後 ≤2 tick 濾波 err<−8 觸發截止）；(c) 前饋縮放只降巡航 duty，壓硬端衝量更小；(d) 終端 cap/cut/done/stall 原始 gated 不變，硬端場景（ref 平、pos 超前）err 持續大負值仍觸發。真保護場景板上數據無（panelE 為歷史 TF1654，未重演），明標未測，合成測試補。
+
+### 32.2 實施與板測 ABAB（寫死）
+
+- Runtime 變量：`tcut`（0/1，默認 0=關，鉗制 0–1）、`tff_up`／`tff_down`（默認 1.000，鉗制 0.50–1.10）；命令 `tcut:`/`tcut?`、`tff_up:`/`tff_down:`＋`?`，`pid:1` 打印。tcut=1 時：(i) destep alpha-beta 濾波擴至 T（陣列 2→3、更新迴圈 i<3），T err_along 用濾波位置（強度隨 destep，默認 1）；(ii) 截止閾值 −8；(iii) phase 計劃 `b1_cruise_duty[2]` 乘方向縮放（ph_dir≥0 用 tff_up，否則 tff_down）。tcut=0 時三者全不作用、tick 等效現行（濾波 T 槽更新但不被讀，行為等效）。seg 路徑 T 前饋不縮放（範圍限定 phase，明標）。運動控制只改 Actuator_Control.c/.h，Debug_Serial.c 僅命令擴展。
+- TDD：`tools/test_t_cutoff_destep.py`（默認關等效模型、濾波 err 階梯衰減模型、保護合成：持續 err −20 階躍 ≤2 tick 觸發／err −6 持續不觸發／階梯跳變 9 counts 單 tick 不觸發、閾值/縮放/鉗制/命令/pid 源碼斷言、作用點斷言：終端 cap/cut 仍原始 gated）RED→GREEN，全量主機零新失敗。編譯記 SHA/大小，回滾 bin 43f8e192… 保留；SWD 燒錄 smoke 讀回 tcut=0、tff=1.000/1.000、destep=1、tslew=0、outlp=0、kp_v0.0028/ki_v0.0074、H/T 增益 0、mask=3、vff 0.945/0.915。
+- ABAB 12 批 panel+Chi50，共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0、V 增益默認、H 增益 0、vff 默認、destep=1、tslew=0、outlp=0；A `tcut:0`，B `tcut:1`＋`tff_up:0.72`＋`tff_down:0.64`（A 臂 tff 亦下 1.000 明確）。逐命令驗回顯、pid:1 回讀；每批中繼健康檢查（BM 缺口>200 ms/缺 SCORE 整批重跑）、TF rotate 備份不拉全量。逐腿記 T 卡頓三指標（panel_score stutter 巡航口徑 §31）/V 平滑/落點/spread（最後入帶主口徑）/BMS 電壓/TF 段，入 legs.csv 來源 `t-cut`。電壓 ≤42.0 V 即停。
+- 主判據：Chi 腿合併 T 巡航紋波／零增量／duty 低谷中位 B vs A（panel 並列記錄）。**採納（§12）：B 三指標中位均不劣於 A 且至少紋波或低谷一項改善，安全/保護門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點容差 V±100/H±30/T±20、無計分段 WARN/FAULT、spread 中位惡化≤200 ms、T 落點中位不劣化超 5 counts）→ 燒默認 tcut=1＋tff 採納值重燒 smoke panel+Chi50 一批複核；無改善或保護門未過保持默認關。**逐腿型數字並列，單腿型惡化明標。
+- Step 2 條件式（寫死觸發）：B 主判據改善但 Chi T 紋波中位仍 >45% 或低谷中位 >10%，且 err 重建中位（同重放法）任一方向 |中位|>3 counts → 該方向 tff 按 err 符號調 ∓0.05（err 中位 <−3 降縮放、>+3 升縮放），ABAB 8 批（B 劑量 vs C 新劑量）同判據判定採納 C 或保留 B；未觸發不跑。
+- Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0、vscale=1.000、tslew=0、outlp=0、destep=1，tcut/tff 保持採納後默認），記錄座標/電壓/TF 段，不關機。結論限實測電壓空載，帶載/電壓回落須複核；真硬端保護場景未上板重演，明標。
