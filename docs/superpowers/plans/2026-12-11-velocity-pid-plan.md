@@ -256,3 +256,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **Step 1 A/B**：ABAB 12 批（A 增益全 0，B kp_v0.0028/ki_v0.0074、kp_h0.016/ki_h0.012；兩臂 htrim450/ttrim100/hadv450/tgate1、pien=3、vscale=1.0、piform=0），每批 panel+Chi50 4 計分腿，逐腿 BMS＋巡航誤差入 `legs.csv`（來源 `speed-acc`）、每批中繼健康與 TF rotate、中文進度寫證據 `progress.md`；主判據逐軸巡航 |誤差%| 中位，採納規則與 kill 照 spec §25.3。電壓 ≤42.0 V 即停。
 4. **Step 2 條件式**：觸發條件照 spec §25.3 寫死（有效未達標或欠/過補償才跑，Ki ×1.5/×0.5，ABAB 8 批對 Step 1 B）；kill 即停不進 Step 2。
 5. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-speed-accuracy-calibration.md`（量測定義、基線、逐批逐腿巡航誤差表、V 平滑/落點/spread、劑量反應、推薦增益或結案理由、帶載重校明標），證據存 `speed-accuracy-calibration-2026-12-14/`，commit（Refs #4）+push+遠端逐字節 diff＋issue #4 留言；收尾板置中性回讀、不關機，停步匯報。L4/final/帶載不跑，TF 全量不拉。
+
+## 22. H 速度估計器修復執行（2026-12-14，用戶批准；預註冊見 spec §26）
+
+1. **離線診斷先行**：speed-acc 12 批捕獲重放板上估計器＋`CC_H_CUT_VMAX=600` 鉗制（腳本/輸出存證據 `h-velocity-estimator-2026-12-14/`）；結論估計器無偏、PI 共用鉗制後 `v_along` 致偏差 −27%～−39%。
+2. **預註冊先行**：spec §26＋本節 commit+push+遠端下載逐字節 diff 核對一致後才改代碼。回滾 bin（d22e0917…）先留備份。
+3. **TDD**：`tools/test_h_velocity_estimator.py` RED（PI 誤差經鉗制）→ 修 `b1_axis_duty` PI 改用未鉗制 `v_pi_along`、cut 鉗制不動 → GREEN（重放偏差 ±2% 門、V 不變）；全量主機測試零新失敗；編譯記 SHA、SWD 燒錄、smoke 讀回默認。
+4. **ABAB 板測**：12 批 panel+Chi50（A kp_h/ki_h=0，B 0.016/0.012；兩臂 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0/pien3、V 默認增益），逐腿巡航誤差入 `legs.csv`（來源 `h-est`）、中繼健康與 TF rotate、中文進度寫證據 `progress.md`；採納判定與 kill 照 spec §26.4（§12 有改善即採納，採納即改默認重燒 smoke）。
+5. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-h-velocity-estimator.md`（診斷機制、修法、重放、逐批逐腿表、採納判定、適用條件），證據存 `h-velocity-estimator-2026-12-14/`，commit（Refs #4）+push+遠端逐字節 diff＋issue #4 留言；收尾板置中性回讀、不關機。L4/final/帶載不跑，TF 全量不拉。

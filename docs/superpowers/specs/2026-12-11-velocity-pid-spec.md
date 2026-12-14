@@ -738,3 +738,32 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - Step 2 條件式（觸發寫死）：Step 1 B 有效（相對改善 ≥30%）但絕對中位 >3%，或誤差符號顯示欠/過補償時，Ki 劑量按符號 ×1.5（欠補償）或 ×0.5（過補償），kp 不變，ABAB 8 批對 Step 1 B 劑量；Ki 上限 ki_v≤0.0111、ki_h≤0.018。Step 1 無效或已達標不跑 Step 2。任一 kill 即停、不進 Step 2。
 - Kill 不變：V 延遲 ≤500 ms、停頓 0、CV ≤0.15、jerk ≤950 任一惡化即停；計分段 WARN/FAULT 即停，home WARN 記錄繼續；落點超容差停步。觸發即變量置中性、停步匯報。
 - 收尾：變量置中性回讀（增益全 0、mask=2、htrim/ttrim/hadv/tgate=0、voltage_scale=1.000、piform=0），不關機。推薦增益只寫報告不燒默認值；帶載須重校，明標。
+
+## 26. H 速度估計器修復：預註冊（2026-12-14 13:00 HKT 用戶批准立項；離線診斷先行，改代碼前寫死）
+
+**一句話結論：H 估計器本身無偏，低估來自終端 cut 防尖峰鉗制 `CC_H_CUT_VMAX=600` 與 PI 共用同一 `v_along`——H 巡航參考 773–933 counts/s，PI 讀數被鉗在 600，速度誤差恆正、積分飽和加力；修法是 PI 改用未鉗制估計值，cut 鉗制原樣保留。**
+
+### 26.1 離線診斷（speed-acc 12 批捕獲重放，腳本/輸出存證據 `h-velocity-estimator-2026-12-14/diagnose.py`）
+
+- 板上估計器 `cc_h_vel`／`cc_v_vel` 同構：4 個 gate-accepted 樣本端點差分（約 300 ms 窗），`gl_accepted=0` 時保持。重放巡航窗（V 進度 25–75%、H 排除距目標 <700，口徑同 §25.1）逐 tick 模擬：估計值中位與真值（去毛刺位置同窗差分）中位逐腿型相等，偏差 0.0%——估計器無系統性低估。
+- `b1_axis_duty` 中 `v_along` 先被 `if(i==1 && v_along>CC_H_CUT_VMAX) v_along=CC_H_CUT_VMAX;`（600，TF seg 1582 防估計尖峰灌大 cut 門檻）鉗制，其後同一 `v_along` 餵 PI 誤差 `e_v=v_cmd-v_along`。巡航樣本鉗制命中率 panel 上 795/878、panel 下 816/908、Chi50 上 294/294、Chi50 下 254/346；PI 所見偏差 −27.2%～−38.6%，`e_v` 中位恆 +174～+333 counts/s。
+- 機制閉合：kp_h=0.016 時比例項即 +2.8～+5.3 duty，ki_h=0.012 積分至鉗制/authority 上限，H 被持續加力，巡航誤差 1.50%→7.85%（§25 報告）。V 無此鉗制，故 V PI 有效、H 特異——差異不在估計器在共用變量。
+- 振蕩：估計值為 300 ms 端點差分，巡航中位無偏；逐 tick 散布由編碼器平台/跳變決定，本修法不改窗口，振蕩不增。
+
+### 26.2 修法（最小改動）
+
+- `b1_axis_duty` 內 PI 誤差改用未鉗制沿向估計值：新增 `v_pi_along`（V=`cc_v_vel`、H=`cc_h_vel`、T=`b1_vel`，乘 dir、負值鉗 0），`e_v=v_cmd-v_pi_along`；`v_along` 及 `CC_H_CUT_VMAX` 鉗制只供 cut/盲區判定，原樣不動。V 路徑數值不變（本無鉗制），H cut 行為不變。
+- 不改窗口長度、不加濾波、不改增益/authority/slew/凍結邏輯。回滾固件 d22e0917… bin 先留備份。
+
+### 26.3 主機重放驗證門（TDD RED→GREEN）
+
+- 新測試 `tools/test_h_velocity_estimator.py`：源碼斷言 PI 誤差不經 `CC_H_CUT_VMAX` 鉗制（RED：現行 `e_v` 用鉗制後 `v_along`）；模型重放 speed-acc 捕獲巡航窗，修後 PI 所見 H 偏差中位逐腿型在 ±2% 內、V 偏差不變（同門檻）；cut 鉗制仍存在且只作用於 cut 路徑。
+- 全量主機測試零新失敗（已知預存失敗除外並明標）。
+
+### 26.4 板測 ABAB 與採納判定（寫死）
+
+- 燒錄修復固件（記 SHA），smoke 讀回默認 kp_v0.0028/ki_v0.0074、H/T 增益 0、mask=3。
+- ABAB 12 批 panel+Chi50，共同配置 `htrim:450`、`ttrim:100`、`hadv:450`、`tgate:1`、`vscale:1.0`、`piform:0`、`pien:3`，V 增益用默認兩臂相同；A 臂 `kp_h:0`、`ki_h:0`，B 臂 `kp_h:0.016`、`ki_h:0.012`。逐命令驗回顯、`pid:1` 回讀。每批中繼健康檢查、TF rotate，逐腿巡航誤差（V/H，口徑 §25.1）+V 平滑/落點/spread/BMS 電壓入 `legs.csv` 標來源 `h-est`。電壓 ≤42.0 V 即停。
+- 採納判定（AGENTS.md §12）：B 臂 H 巡航 |誤差%| 合併中位優於 A 且安全門全過（V 延遲 ≤500 ms、停頓 0、CV ≤0.15、jerk ≤950、落點容差、無計分段 WARN/FAULT）→ 採納 kp_h=0.016/ki_h=0.012 為固件默認（改默認重燒 smoke 讀回）；無改善 → H 增益保持 0，報告劑量/機制結論。逐腿型數字並列，單腿型惡化明標。
+- V 複核：兩臂 V 巡航誤差對照 §25 B 臂口徑，估計器改動致 V 惡化即停下回報、不採納估計器改動並回滾 d22e0917…。Kill 規則不變，觸發即置中性停步匯報。
+- 收尾：變量置中性回讀（trim/hadv/tgate=0、vscale=1.000、piform=0，增益保持採納後默認），靜止輸出 0，記錄座標/電壓/TF 段/固件 SHA，不關機。結論限當日電壓 bin 空載，帶載/電壓回落須複核。
