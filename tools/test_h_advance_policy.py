@@ -2,7 +2,9 @@
 """H reference-advance policy test (2026-12-11, Refs #4; spec Sec.17).
 
 RED-first: runtime variable h_advance_ms (setter Actuator_Set_H_Advance,
-clamp 0..800, default 0 = current firmware behaviour), command hadv:.
+clamp 0..800, default 450 adopted 2026-12-14 spec Sec.35;
+harness asserts adopted defaults then zeroes trim+hadv for
+the mechanism baseline), command hadv:.
 Rule: hadv is added to eff_lead[1] AFTER extend is computed (hadv does
 NOT enter extend), geometry-gated to V-up AND H terminal leg >=1400
 counts (full cap-zone traversal). Pinned consequences at
@@ -39,6 +41,7 @@ int main(void){
   const float cd[][3]={{863,23,336},{88,26,128},{89,4594,128}};
   const float ce[3]={4010,23,336};
   printf("trim0_h=%.0f trim0_t=%.0f hadv0=%.0f\n",Actuator_Get_Lead_Trim_H(),Actuator_Get_Lead_Trim_T(),Actuator_Get_H_Advance());
+  Actuator_Set_Lead_Trim_H(0); Actuator_Set_Lead_Trim_T(0); Actuator_Set_H_Advance(0);
   show("panelUp0",ps,pu,4,50); show("panelDn0",pe,pd,4,50);
   show("chiUp0",cs,cu,3,50); show("chiDn0",ce,cd,3,50);
   Actuator_Set_Lead_Trim_H(450); Actuator_Set_Lead_Trim_T(100);
@@ -100,8 +103,10 @@ class HAdvancePolicyTest(unittest.TestCase):
         self.assertTrue(abs(got - want) <= tol,
                         f"{row}.{key}={got} want {want}+-{tol}")
 
-    def test_default_zero_and_clamps(self):
-        self.assertEqual(float(self.r["trim0_h=0"]["hadv0"]), 0)
+    def test_adopted_defaults_and_clamps(self):
+        # Sec.35: defaults htrim=450/ttrim=100/hadv=450 (was 0).
+        self.assertEqual(float(self.r["trim0_h=450"]["trim0_t"]), 100)
+        self.assertEqual(float(self.r["trim0_h=450"]["hadv0"]), 450)
         self.assertIn("hadv1=450", self.r)
         self.assertIn("hadv_hi=800", self.r)
         self.assertIn("hadv_lo=0", self.r)

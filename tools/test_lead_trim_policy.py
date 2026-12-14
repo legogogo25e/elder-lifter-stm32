@@ -4,7 +4,9 @@
 RED-first: extracts the PHASE BLOCK from Actuator_Control.c and checks
 the runtime lead-trim variables lead_trim_h_ms / lead_trim_t_ms
 (setters Actuator_Set_Lead_Trim_H/T, clamps H -200..800, T -200..400,
-default 0/0 = current firmware behaviour).
+default 450/100 adopted 2026-12-14 spec Sec.35; harness
+asserts adopted defaults then zeroes trim+hadv for the
+mechanism baseline below).
 
 Rule under test: after the iterative lead solve and the existing
 geometry-gated trim, eff_lead[1] += lead_trim_h_ms and
@@ -47,6 +49,7 @@ int main(void){
   const float cd[][3]={{863,23,336},{88,26,128},{89,4594,128}};
   const float ce[3]={4010,23,336};
   printf("trim0_h=%.0f trim0_t=%.0f\n",Actuator_Get_Lead_Trim_H(),Actuator_Get_Lead_Trim_T());
+  Actuator_Set_Lead_Trim_H(0); Actuator_Set_Lead_Trim_T(0); Actuator_Set_H_Advance(0);
   show("panelUp0",ps,pu,4,50); show("panelDn0",pe,pd,4,50);
   show("chiUp0",cs,cu,3,50); show("chiDn0",ce,cd,3,50);
   Actuator_Set_Lead_Trim_H(450); Actuator_Set_Lead_Trim_T(100);
@@ -97,11 +100,11 @@ class LeadTrimPolicyTest(unittest.TestCase):
         self.assertTrue(abs(got - want) <= tol,
                         f"{row}.{key}={got} want {want}+-{tol}")
 
-    def test_default_zero_and_clamps(self):
-        self.near("trim0_h=0", "trim0_h", 0, 0) if False else None
-        # rows keyed by first token; trim lines are "trim0_h=0 trim0_t=0"
-        self.assertIn("trim0_h=0", self.r)
-        self.assertEqual(float(self.r["trim0_h=0"]["trim0_t"]), 0)
+    def test_adopted_defaults_and_clamps(self):
+        # Sec.35: power-on defaults htrim=450/ttrim=100 (was 0/0);
+        # harness zeroes them after this print for mechanism rows.
+        self.assertIn("trim0_h=450", self.r)
+        self.assertEqual(float(self.r["trim0_h=450"]["trim0_t"]), 100)
         self.assertEqual(float(self.r["trim1_h=450"]["trim1_t"]), 100)
         self.assertEqual(float(self.r["clamp_hi_h=800"]["clamp_hi_t"]), 400)
         self.assertEqual(float(self.r["clamp_lo_h=-200"]["clamp_lo_t"]), -200)

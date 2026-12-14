@@ -98,28 +98,30 @@ void Actuator_Set_Ti_Axis(uint8_t axis, float value);
 void Actuator_Set_Kp_ISA_All(float value);
 void Actuator_Set_Ti_All(float value);
 /* Runtime lead trim (spec 2026-12-11 Sec.16): additive lead shift
-   ms for H/T after the iterative solve; default 0/0 = current
-   behaviour; setters clamp H -200..800, T -200..400. */
+   ms for H/T after the iterative solve; default 450/100
+   adopted 2026-12-14 (Sec.35); setters clamp H -200..800,
+   T -200..400. */
 float Actuator_Get_Lead_Trim_H(void);
 void Actuator_Set_Lead_Trim_H(float value);
 float Actuator_Get_Lead_Trim_T(void);
 void Actuator_Set_Lead_Trim_T(float value);
 /* Runtime gated T reference delay (spec 2026-12-11 Sec.33): extra T
    lead ms (negative=delay) only for long-phase geometry
-   dv>=8000 and t_raw>=9000; default 0 = current behaviour;
-   setter clamps -800..0. */
+   dv>=8000 and t_raw>=9000; default -400 adopted
+   2026-12-14 (Sec.34); setter clamps -800..0. */
 float Actuator_Get_T_Gated_Trim(void);
 void Actuator_Set_T_Gated_Trim(float value);
 float Actuator_Get_H_Gated_Trim(void);
 void Actuator_Set_H_Gated_Trim(float value);
 /* Runtime H reference advance (spec 2026-12-11 Sec.17): extra H
    lead ms applied after extend (not into extend), gated to V-up
-   with H terminal leg >=1400 counts; default 0 = current
-   behaviour; setter clamps 0..800. */
+   with H terminal leg >=1400 counts; default 450 adopted
+   2026-12-14 (Sec.35); setter clamps 0..800. */
 float Actuator_Get_H_Advance(void);
 void Actuator_Set_H_Advance(float value);
-/* t_done_gate (spec 2026-12-11 Sec.19, revised Sec.21): default 0
-   = current behaviour; setter clamps 0..1. tgate=1 non-terminal
+/* t_done_gate (spec 2026-12-11 Sec.19, revised Sec.21):
+   default 1 adopted 2026-12-14 (Sec.35); setter clamps
+   0..1. tgate=1 non-terminal
    T stall holds (no done/budget/boost), terminal unchanged. */
 float Actuator_Get_T_Done_Gate(void);
 void Actuator_Set_T_Done_Gate(float value);

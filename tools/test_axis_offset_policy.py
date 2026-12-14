@@ -67,33 +67,33 @@ class AxisOffsetPolicyTest(unittest.TestCase):
 
     def test_chi_up50_trim_applied(self):
         self.near("chiUp50", "leadV", -416, 1)
-        self.near("chiUp50", "leadH", -1275, 100)
-        self.near("chiUp50", "leadT", -252, 100)
+        self.near("chiUp50", "leadH", -825, 100)  # -1275+450 htrim default (Sec.35)
+        self.near("chiUp50", "leadT", -152, 100)  # -252+100 ttrim default (Sec.35)
         self.near("chiUp50", "t_phase", 5079, 60)  # extend stays 0
         self.near("chiUp50", "axisV", 5495, 60)    # t_phase + 416
         self.near("chiUp50", "vV", 714, 25)        # V cruise ~8% slower
 
     def test_chi_up100_and_30_trim_applied(self):
         self.near("chiUp100", "leadV", -416, 1)
-        self.near("chiUp100", "leadT", 467, 150)
+        self.near("chiUp100", "leadT", 567, 150)  # +100 ttrim default
         self.near("chiUp30", "leadV", -416, 1)
-        self.near("chiUp30", "leadT", -1054, 120)
+        self.near("chiUp30", "leadT", -954, 120)  # +100 ttrim default
         # leadH: pre-change -1463 included the v3 H comp (+228 at
         # 30% / H- tier 0); no-comp solve -1691, minus trim 68,
         # plus ~-10 off-feedback -> -1769.
-        self.near("chiUp30", "leadH", -1769, 100)
+        self.near("chiUp30", "leadH", -1319, 100)  # -1769+450 htrim default
 
     def test_gate_off_geometries_unchanged(self):
         # Gate off: leadV stays 0 and leads equal the formal base
         # (v3 removal does not touch these geometries: comp gate was
         # off there too). Values from test_phase_policy.py.
         self.near("panelUp50", "leadV", 0, 1)
-        self.near("panelUp50", "leadH", 1726, 80)
-        self.near("panelUp50", "t_phase", 14421, 120)
+        self.near("panelUp50", "leadH", 2626, 80)  # +450 htrim +450 hadv defaults
+        self.near("panelUp50", "t_phase", 14871, 120)  # extend +450 htrim
         self.near("panelDn50", "leadV", 0, 1)
-        self.near("panelDn50", "leadH", 3094, 80)
+        self.near("panelDn50", "leadH", 3544, 80)  # +450 htrim
         self.near("chiDn50", "leadV", 0, 1)
-        self.near("chiDn50", "leadH", 3455, 80)
+        self.near("chiDn50", "leadH", 3905, 80)  # +450 htrim
         self.near("smallUp50", "leadV", 0, 1)
 
 if __name__ == "__main__":

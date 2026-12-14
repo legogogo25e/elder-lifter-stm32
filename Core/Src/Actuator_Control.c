@@ -1180,7 +1180,9 @@ static float ph_clamp_wp(int i, float v){
    axis-offset alignment correction for the residual settle offsets
    measured after the gated trim below (H late +302..+601 ms median
    across geometries at 49.15-49.75 V; offline decomposition of 168
-   legs, spec Sec.15). Default 0/0 = current behaviour exactly;
+   legs, spec Sec.15). Default 450/100 adopted 2026-12-14
+   (spec Sec.35: experiment common config burned as power-on
+   default; runtime override retained);
    positive = lead increases = axis reference completes earlier
    (or phase extends, delaying the other axes -- relative shift is
    the same). Applied after the iterative solve and the gated trim
@@ -1200,8 +1202,8 @@ static float ph_clamp_wp(int i, float v){
 #ifndef CC_LEAD_TRIM_T_MAX
 #define CC_LEAD_TRIM_T_MAX 400.0f
 #endif
-static float cc_lead_trim_h_ms = 0.0f;
-static float cc_lead_trim_t_ms = 0.0f;
+static float cc_lead_trim_h_ms = 450.0f;
+static float cc_lead_trim_t_ms = 100.0f;
 float Actuator_Get_Lead_Trim_H(void){ return cc_lead_trim_h_ms; }
 void Actuator_Set_Lead_Trim_H(float v){
   cc_lead_trim_h_ms=b1_clamp(v,CC_LEAD_TRIM_H_MIN,CC_LEAD_TRIM_H_MAX);
@@ -1216,7 +1218,8 @@ void Actuator_Set_Lead_Trim_T(float v){
    hurts Chi down (Sec.24). tgtrim is added to T eff lead only for
    long-phase geometry (dv>=8000 counts AND t_raw>=9000 ms: panel
    class dv=12080/t_raw~12766; Chi dv=3921/t_raw~5079, Siu/Moon/
-   Small all outside). Default 0 = current behaviour exactly;
+   Small all outside). Default -400 adopted 2026-12-14 (Sec.34
+   joint ABAB with hgtrim);
    setter clamp -800..0 (delay only, never advance). Runtime:
    debug `tgtrim:` (+ `?` read, `pid:1`). */
 static float cc_t_gated_trim_ms = -400.0f;
@@ -1230,8 +1233,9 @@ void Actuator_Set_T_Gated_Trim(float v){
    long phases, hadv450 adds on panel up). hgtrim is added to H eff
    lead only for the same long-phase geometry as tgtrim
    (dv>=8000 counts AND t_raw>=9000 ms, panel class only).
-   Default 0 = current behaviour exactly; setter clamp -800..0
-   (delay only, never advance). Runtime: debug `hgtrim:`
+   Default -400 adopted 2026-12-14 (Sec.34 joint ABAB);
+   setter clamp -800..0 (delay only, never advance).
+   Runtime: debug `hgtrim:`
    (+ `?` read, `pid:1`). */
 static float cc_h_gated_trim_ms = -400.0f;
 float Actuator_Get_H_Gated_Trim(void){ return cc_h_gated_trim_ms; }
@@ -1248,14 +1252,15 @@ void Actuator_Set_H_Gated_Trim(float v){
    and vH rises: the H reference itself advances. Geometry-gated to
    V-up AND H terminal leg >= 1400 counts (full cap-zone traversal);
    ungated it would make H earliest in Chi-up/panel-down/Chi-down,
-   which already pass. Default 0 = current behaviour exactly;
+   which already pass. Default 450 adopted 2026-12-14
+   (spec Sec.35);
    setter clamp 0..800 is a typo guard. Runtime: debug `hadv:`
    (+ `?` read, `pid:1`). Dose 450 ms: vH 900->~933, zone entry
    ~390 ms earlier, terminal traversal cap-bound unchanged. */
 #ifndef CC_H_ADVANCE_MAX
 #define CC_H_ADVANCE_MAX 800.0f
 #endif
-static float cc_h_advance_ms = 0.0f;
+static float cc_h_advance_ms = 450.0f;
 float Actuator_Get_H_Advance(void){ return cc_h_advance_ms; }
 void Actuator_Set_H_Advance(float v){
   cc_h_advance_ms=b1_clamp(v,0.0f,CC_H_ADVANCE_MAX);
@@ -1268,10 +1273,11 @@ void Actuator_Set_H_Advance(float v){
    tgate=1: the T stall/still path may latch done only when
    terminal-eligible (ph_terminal_eligible, same predicate as
    terminal cut); otherwise it falls through to REDRIVE and keeps
-   following the reference. Default 0 = current behaviour exactly;
+   following the reference. Default 1 adopted 2026-12-14
+   (spec Sec.35, revised HOLD policy Sec.21);
    setter clamp 0..1 is a typo guard. Runtime: debug `tgate:`
    (+ `?` read, `pid:1`). */
-static float cc_t_done_gate = 0.0f;
+static float cc_t_done_gate = 1.0f;
 float Actuator_Get_T_Done_Gate(void){ return cc_t_done_gate; }
 void Actuator_Set_T_Done_Gate(float v){
   cc_t_done_gate=b1_clamp(v,0.0f,1.0f);

@@ -121,27 +121,31 @@ class PhasePolicyTest(unittest.TestCase):
 
     def test_panel_up_lead_extension(self):
         # Generic lead formula (tools/replay_lead.py): panel H
-        # terminal leg 5403 -> full cap zone, leadH ~1726 (2126-400 hgtrim adopted default, spec Sec.34).
+        # terminal leg 5403 -> full cap zone. leadH 2626 = 2126
+        # -400 hgtrim (Sec.34) +450 htrim +450 hadv adopted
+        # defaults (Sec.35); t_phase extends by htrim only
+        # (hadv post-extend), vH 933 = hadv-advanced H ref.
         self.near("panelUp50", "t_raw", 12696, 30)
-        self.near("panelUp50", "leadH", 1726, 80)
-        self.near("panelUp50", "t_phase", 14421, 120)
-        self.near("panelUp50", "vV", 838, 12)
-        self.near("panelUp50", "vH", 900, 5)   # H ref at cap in its window
+        self.near("panelUp50", "leadH", 2626, 80)
+        self.near("panelUp50", "t_phase", 14871, 120)
+        self.near("panelUp50", "vV", 812, 12)
+        self.near("panelUp50", "vH", 933, 5)
         self.assertEqual(self.r["panelUp50"]["degen"], "0")
 
     def test_panel_down_and_chi(self):
-        self.near("panelDn50", "leadH", 3094, 80)
+        self.near("panelDn50", "leadH", 3544, 80)  # 3094+450 htrim (hadv gated off down)
         self.near("chiUp50", "t_raw", 5079, 30)
         # Chi up H terminal leg 0: no cap delay, H is delayed
         # (negative lead), phase not extended. Axis-offset trim
         # (2026-12-10, supersedes the v3 start/stop comp):
-        # no-comp solve ~-1216, minus trim 68 -> ~-1284.
-        self.near("chiUp50", "leadH", -1284, 100)
+        # no-comp solve ~-1216, minus trim 68 -> ~-1284, plus
+        # adopted htrim default 450 (Sec.35) -> ~-834.
+        self.near("chiUp50", "leadH", -834, 100)
         self.near("chiUp50", "t_phase", 5079, 60)
         # Axis-offset trim lengthens the V reference by 416 ms:
         # vV 772 -> ~714 (constant-speed slowdown, spec section 4.2).
         self.near("chiUp50", "vV", 714, 25)
-        self.near("chiDn50", "leadH", 3455, 80)  # terminal leg 4568
+        self.near("chiDn50", "leadH", 3905, 80)  # 3455+450 htrim; terminal leg 4568
 
     def test_degenerate_d4(self):
         self.assertEqual(self.r["smallDn50"]["degen"], "1")  # Traw 1.56 s
@@ -151,7 +155,7 @@ class PhasePolicyTest(unittest.TestCase):
 
     def test_anchor_tau_and_ref(self):
         # H reaches 0 at tau ~6.69 s (RED section 3, raw window).
-        self.near("panelUp", "tauHwp2", 6692, 60)
+        self.near("panelUp", "tauHwp2", 6455, 60)  # hadv-advanced H ref (Sec.35 default)
 
     def test_frozen_params_retained(self):
         for token in ("CC_V_DOWN_LOW 14.0f", "CC_H_POS_LOW 13.0f",

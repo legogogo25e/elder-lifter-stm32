@@ -2,7 +2,8 @@
 """T done-gate policy test (2026-12-11, Refs #4; spec Sec.19).
 
 RED-first: runtime variable t_done_gate (setter Actuator_Set_T_Done_Gate,
-clamp 0..1, default 0 = current firmware behaviour), command tgate:.
+clamp 0..1, default 1 adopted 2026-12-14 spec Sec.35),
+command tgate:.
 Rule: cc_t_done_allowed(terminal_eligible) decides whether the T
 stall/still path may latch b1_done. Diagnosis (spec Sec.19.1): on
 panel-up, T creeping through the final-target tolerance band
@@ -93,9 +94,11 @@ class TDoneGatePolicy(unittest.TestCase):
     def setUpClass(cls):
         cls.v = run_harness()
 
-    def test_default_off_current_behaviour(self):
-        self.assertEqual(self.v["gate0"], 0)
-        self.assertEqual(self.v["allow_nonterm0"], 1)
+    def test_adopted_default_on(self):
+        # Sec.35: power-on default tgate=1 (was 0): non-terminal
+        # done blocked, terminal allowed, before any setter call.
+        self.assertEqual(self.v["gate0"], 1)
+        self.assertEqual(self.v["allow_nonterm0"], 0)
         self.assertEqual(self.v["allow_term0"], 1)
 
     def test_gate_on_blocks_nonterminal_done(self):
