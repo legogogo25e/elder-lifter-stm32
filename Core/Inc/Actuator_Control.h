@@ -48,6 +48,14 @@ void Actuator_Set_Destep(float value);
    clamped 0-0.9 by the setter. */
 float Actuator_Get_Outlp(void);
 void Actuator_Set_Outlp(float value);
+/* T cutoff staircase immunity (spec Sec.32): tcut default 0=off,
+   clamped 0-1; tff_up/tff_down defaults 1.000, clamped 0.50-1.10. */
+float Actuator_Get_Tcut(void);
+void Actuator_Set_Tcut(float value);
+float Actuator_Get_Tff_Up(void);
+void Actuator_Set_Tff_Up(float value);
+float Actuator_Get_Tff_Down(void);
+void Actuator_Set_Tff_Down(float value);
 /* Axis indices for per-axis velocity-PI gains (spec Sec.22).
    Note: distinct from Motor ids VER_MOTOR=1/HOR_MOTOR=2/TILT_MOTOR=3. */
 #ifndef AXIS_V

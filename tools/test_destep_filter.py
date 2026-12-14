@@ -101,12 +101,13 @@ class TestSource(unittest.TestCase):
             self.assertIn(name, HDR)
 
     def test_applied_vh_position_p_only(self):
-        # pos_p helper used at V P term and H/T phase+seg P term,
-        # but T must fall back to raw gated inside the helper (i>1)
+        # pos_p helper used at V P term and H/T phase+seg P term;
+        # T falls back to raw gated unless tcut on (spec Sec.32
+        # extends the filter to T err_along under the tcut switch)
         self.assertIn("cc_destep_pos", SRC)
         m = re.search(r"static float cc_destep_pos\(int i\)\{[^}]*\}", SRC, re.S)
         self.assertIsNotNone(m, "cc_destep_pos helper missing")
-        self.assertIn("i>1", m.group(0))
+        self.assertIn("i==2 && cc_tcut<=0.0f", m.group(0))
         self.assertIn("gl_gated[i]", m.group(0))
         # V P term and phase err_along consume the helper
         self.assertRegex(SRC, r"err=ref-cc_destep_pos\(i\)")

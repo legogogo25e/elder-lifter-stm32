@@ -687,6 +687,41 @@ void Actuator_Set_Tslew(float v){
   if(v>CC_T_SLEW_MAX) v=CC_T_SLEW_MAX;
   cc_t_slew=v;
 }
+/* T cutoff staircase immunity (spec Sec.32, Refs #4): cruise
+   err_along median -4.9 counts puts the err<-5 anti-hard-end
+   cutoff at the distribution median, and required mean duty
+   (Chi up 28.9 / down 20.1) is below the feedforward-minus-P
+   floor, so the bang-bang cutoff is forced speed regulation
+   (duty 40<->0-8 pulsing). cc_tcut default 0=off tick-equivalent.
+   tcut=1: (i) T err_along eats the alpha-beta filtered position
+   (destep extended to T below; terminal cap/cut/done/stall keep
+   raw gated), (ii) cutoff threshold -5 -> -8 (3 counts at T max
+   80 counts/s = 37 ms < 1 tick protection delay), (iii) phase T
+   cruise feedforward scaled per direction cc_tff_up/cc_tff_down
+   (defaults 1.000, clamp 0.50-1.10; candidates 0.72/0.64 from
+   required mean duty). Seg-path T feedforward unscaled.
+   Debug tcut:/tff_up:/tff_down: + ? reads, pid:1 print. */
+static float cc_tcut = 1.0f; /* adopted default 2026-12-14 ABAB, spec Sec.32 */
+float Actuator_Get_Tcut(void){ return cc_tcut; }
+void Actuator_Set_Tcut(float v){
+  if(v<0.0f) v=0.0f;
+  if(v>1.0f) v=1.0f;
+  cc_tcut=v;
+}
+static float cc_tff_up = 0.72f; /* adopted */
+float Actuator_Get_Tff_Up(void){ return cc_tff_up; }
+void Actuator_Set_Tff_Up(float v){
+  if(v<0.50f) v=0.50f;
+  if(v>1.10f) v=1.10f;
+  cc_tff_up=v;
+}
+static float cc_tff_down = 0.64f; /* adopted */
+float Actuator_Get_Tff_Down(void){ return cc_tff_down; }
+void Actuator_Set_Tff_Down(float v){
+  if(v<0.50f) v=0.50f;
+  if(v>1.10f) v=1.10f;
+  cc_tff_down=v;
+}
 /* Feedback de-step estimate (spec Sec.29, Refs #4): H duty 3.3 Hz
    sawtooth source is the position P term (0.05) eating the encoder
    staircase gated position; the V/H velocity estimate is already a
@@ -715,11 +750,11 @@ void Actuator_Set_Destep(float v){
   if(v>1.0f) v=1.0f;
   cc_destep=v;
 }
-static float cc_destep_x[2], cc_destep_v[2];
-static uint32_t cc_destep_tick[2];
-static uint8_t cc_destep_valid[2];
+static float cc_destep_x[3], cc_destep_v[3];
+static uint32_t cc_destep_tick[3];
+static uint8_t cc_destep_valid[3];
 static void cc_destep_update(uint32_t now){
-  for(int i=0;i<2;i++){
+  for(int i=0;i<3;i++){
     if(!gl_accepted[i]) continue;
     float dt_s=(float)(now-cc_destep_tick[i])/1000.0f;
     if(!cc_destep_valid[i] || dt_s>0.5f || dt_s<0.01f ||
@@ -735,7 +770,7 @@ static void cc_destep_update(uint32_t now){
     cc_destep_tick[i]=now;
   }
 }
-static float cc_destep_pos(int i){ if(i>1 || cc_destep<=0.0f || !cc_destep_valid[i]) return gl_gated[i]; return gl_gated[i]+cc_destep*(cc_destep_x[i]-gl_gated[i]); }
+static float cc_destep_pos(int i){ if((i==2 && cc_tcut<=0.0f) || cc_destep<=0.0f || !cc_destep_valid[i]) return gl_gated[i]; return gl_gated[i]+cc_destep*(cc_destep_x[i]-gl_gated[i]); }
 /* V/H output low-pass (spec Sec.30, Refs #4): first-order
    y=a*y+(1-a)*x on the FINAL signed V/H duty in b1_axis_duty,
    downstream of feedforward/position-P/PI/boost/terminal cap/
@@ -1937,7 +1972,7 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   b1_cruise_duty[0]=b1_clamp((8+plan.speed[0]*0.03f)*((ph_dir[0]>=0)?cc_vff_up:cc_vff_down),12,95);
   b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0;
   b1_cruise_duty[1]=b1_clamp(15+plan.speed[1]*0.045f,18,95);
-  b1_cruise_duty[2]=b1_clamp(CC_T_FF_BASE+plan.speed[2]*CC_T_FF_K,0,95);
+  b1_cruise_duty[2]=b1_clamp((CC_T_FF_BASE+plan.speed[2]*CC_T_FF_K)*(cc_tcut>0.0f?(ph_dir[2]>=0?cc_tff_up:cc_tff_down):1.0f),0,95);
   gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset(); cc_vel_pi_reset();
   ph_active=1;
   current_state=SYSTEM_MOVING;
@@ -2198,7 +2233,7 @@ static float b1_axis_duty(int i, float progress){
       } } }
   else if(ph_active){ float err_along=(ph_ref[i]-cc_destep_pos(i))*dir; duty=b1_cruise_duty[i]+b1_clamp(err_along*0.05f,-10,10);
     if(i==2){
-      if(err_along<-5.0f) duty=0; /* panelE TF1654: T pressed into 379 hard end at duty 26 while ref flat at 369, then -80 could not reverse; wait earlier */
+      if(err_along<(cc_tcut>0.0f?-8.0f:-5.0f)) duty=0; /* panelE TF1654: T pressed into 379 hard end at duty 26 while ref flat at 369, then -80 could not reverse; wait earlier */
       else if(duty>0 && fabsf(gl_gated[i]-ph_leg_start_pos[i])<20.0f && HAL_GetTick()-ph_leg_start_tick[i]<2000 && duty<CC_PH_T_LEG_FLOOR) duty=CC_PH_T_LEG_FLOOR;
     } }
   else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-cc_destep_pos(i); duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
@@ -2678,6 +2713,7 @@ void Show_PID(void)
 	printf("tslew=%.1f\n", Actuator_Get_Tslew());
 	printf("destep=%.3f\n", Actuator_Get_Destep());
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
+	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
 	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate());
 }

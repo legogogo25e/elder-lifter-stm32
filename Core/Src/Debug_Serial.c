@@ -379,6 +379,39 @@ float temp_float;
 			printf("set outlp %.3f \n", Actuator_Get_Outlp());
 			return len;
 		}
+		if((len>=5)&&(strncmp((char*)rx_data,"tcut?",5)==0))
+		{
+			printf("tcut %.0f \n", Actuator_Get_Tcut());
+			return len;
+		}
+		if(Extract_Keyword("tcut:",&temp_float, rx_data))
+		{
+			Actuator_Set_Tcut(temp_float);
+			printf("set tcut %.0f \n", Actuator_Get_Tcut());
+			return len;
+		}
+		if((len>=7)&&(strncmp((char*)rx_data,"tff_up?",7)==0))
+		{
+			printf("tff_up %.3f \n", Actuator_Get_Tff_Up());
+			return len;
+		}
+		if(Extract_Keyword("tff_up:",&temp_float, rx_data))
+		{
+			Actuator_Set_Tff_Up(temp_float);
+			printf("set tff_up %.3f \n", Actuator_Get_Tff_Up());
+			return len;
+		}
+		if((len>=9)&&(strncmp((char*)rx_data,"tff_down?",9)==0))
+		{
+			printf("tff_down %.3f \n", Actuator_Get_Tff_Down());
+			return len;
+		}
+		if(Extract_Keyword("tff_down:",&temp_float, rx_data))
+		{
+			Actuator_Set_Tff_Down(temp_float);
+			printf("set tff_down %.3f \n", Actuator_Get_Tff_Down());
+			return len;
+		}
 		if((len>=7)&&(strncmp((char*)rx_data,"vscale?",7)==0))
 		{
 			printf("voltage_scale %.3f \n", Actuator_Get_Voltage_Scale());
