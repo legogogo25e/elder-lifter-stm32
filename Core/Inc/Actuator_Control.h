@@ -113,6 +113,8 @@ float Actuator_Get_T_Gated_Trim(void);
 void Actuator_Set_T_Gated_Trim(float value);
 float Actuator_Get_H_Gated_Trim(void);
 void Actuator_Set_H_Gated_Trim(float value);
+float Actuator_Get_T_Cut_Rem(void);
+void Actuator_Set_T_Cut_Rem(float value);
 /* Runtime H reference advance (spec 2026-12-11 Sec.17): extra H
    lead ms applied after extend (not into extend), gated to V-up
    with H terminal leg >=1400 counts; default 450 adopted

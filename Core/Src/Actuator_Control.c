@@ -1242,6 +1242,24 @@ float Actuator_Get_H_Gated_Trim(void){ return cc_h_gated_trim_ms; }
 void Actuator_Set_H_Gated_Trim(float v){
   cc_h_gated_trim_ms=b1_clamp(v,-800.0f,0.0f);
 }
+/* Runtime gated fixed-rem T terminal cut (2026-12-14, spec Sec.36,
+   Refs #4): panel T-V left tail is a cut-threshold lottery -- the
+   T cut condition rem<=v*0.15+3 uses single-tick v (b1_vel=dx10),
+   BM increment quantisation makes v jump 20/30/40/50 and the
+   threshold 6-10.5 counts; early-cut legs (cut rem>=7, Tlag<=10)
+   settle T-V -546..-847 while coast after cut is median 3 counts.
+   tcutrem>0 inside the same long-phase gate as tgtrim/hgtrim
+   (dv>=8000 AND t_raw>=9000, panel class only) replaces the T cut
+   threshold with fixed rem_along<=tcutrem; outside the gate and
+   at tcutrem=0 (off) the formula is tick-equivalent. Default 4
+   adopted 2026-12-14 (Sec.36 ABAB: panel T-V IQR 267->105 ms,
+   early-cut subgroup 2->0 legs, Chi/safety protection passed).
+   Setter clamp 0..8. Runtime: debug `tcutrem:` (+ `?`, `pid:1`). */
+static float cc_t_cut_rem = 4.0f; /* adopted default 2026-12-14 ABAB, spec Sec.36 */
+float Actuator_Get_T_Cut_Rem(void){ return cc_t_cut_rem; }
+void Actuator_Set_T_Cut_Rem(float v){
+  cc_t_cut_rem=b1_clamp(v,0.0f,8.0f);
+}
 /* Runtime H reference advance (2026-12-11, spec Sec.17, Refs #4):
    panel-up H settle is bound by the terminal cap-zone traversal
    (4.36-4.66 s, cap-bound on every BM sample; zone entry identical
@@ -2194,7 +2212,11 @@ static float b1_axis_duty(int i, float progress){
   if(i==1 && v_along>CC_H_CUT_VMAX) v_along=CC_H_CUT_VMAX;
   float coast_t=(i==0)?(dir>0?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T):((i==1)?((dir>0)?CC_H_POS_COAST_T:CC_H_NEG_COAST_T):0.15f);
   float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS):3);
-  if(!b1_cut[i] && ph_terminal_eligible(i,dir,rem_along) && (i!=2 || v_along<=220) && rem_along<=v_along*coast_t+bias && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
+  float cut_thresh=v_along*coast_t+bias;
+  /* Sec.36: gated fixed-rem T cut replaces the v-lottery threshold
+     only for T inside the long-phase geometry; else formula. */
+  if(i==2 && cc_t_cut_rem>0.0f && ph_active && ph_plan.dv>=8000.0f && ph_plan.t_raw_ms>=9000.0f) cut_thresh=cc_t_cut_rem;
+  if(!b1_cut[i] && ph_terminal_eligible(i,dir,rem_along) && (i!=2 || v_along<=220) && rem_along<=cut_thresh && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
   /* I5 blind-zone predictive cut (V only, spec 2026-12-08, RED
      849f80d): age>2 means the gated position is frozen; continuing
      to drive on the frozen rem near the target pushed the true
@@ -2749,5 +2771,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem());
 }

@@ -33,7 +33,12 @@ class I5BlindPolicyTest(unittest.TestCase):
                         "V settle must freeze while age>2")
 
     def test_normal_cut_freshness_retained(self):
-        self.assertTrue("rem_along<=v_along*coast_t+bias && gl_age[i]<=2" in SRC,
+        # Sec.36: threshold factored into cut_thresh (formula is the
+        # default; gated fixed-rem T cut may replace it). The age<=2
+        # freshness gate on the normal cut must remain.
+        self.assertTrue("float cut_thresh=v_along*coast_t+bias;" in SRC,
+                        "normal cut formula threshold must remain")
+        self.assertTrue("rem_along<=cut_thresh && gl_age[i]<=2" in SRC,
                         "normal cut age<=2 gate must remain")
 
     def test_ht_and_fault_paths_retained(self):

@@ -728,6 +728,20 @@ float temp_float;
 			printf("set hgtrim %.0f \n", Actuator_Get_H_Gated_Trim());
 			return len;
 		}
+		if((len>=8)&&(strncmp((char*)rx_data,"tcutrem?",8)==0))
+		{
+			printf("tcutrem %.0f \n", Actuator_Get_T_Cut_Rem());
+			return len;
+		}
+		if(Extract_Keyword("tcutrem:",&temp_float, rx_data))
+		{
+			/* tcutrem (spec 2026-12-14 Sec.36): gated fixed-rem
+			   T terminal cut counts, long-phase geometry only;
+			   default 0=off, setter clamps 0..8. */
+			Actuator_Set_T_Cut_Rem(temp_float);
+			printf("set tcutrem %.0f \n", Actuator_Get_T_Cut_Rem());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);
