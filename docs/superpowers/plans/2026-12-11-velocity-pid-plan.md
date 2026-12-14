@@ -230,7 +230,7 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 ## 18. 每軸獨立 Kp／Ki 實施執行（2026-12-14，用戶批准；預註冊見 spec §22）
 
 1. **預註冊先行**：spec §22＋本節 commit+push+遠端下載逐字節 diff 核對一致後才改代碼。開工核板狀態（Geek 在線與否、TF 段、靜止／輸出），不假設上一輪關機狀態延續。
-2. **TDD RED**：寫 `tools/test_velocity_pi_per_axis_gains.py`（spec §22.2 判據全覆蓋：陣列默認全 0、逐軸鉗制、廣播、逐軸命令不串軸、pid:1 逐軸打印、計算路徑源碼斷言、標準型逐軸換算、默認全 0 等價模型、單軸隔離、T 強制 0），先跑確認 RED 並存證據，再實施 `Actuator_Control.c/.h`＋`Debug_Serial.c` 至 GREEN；同步更新既有 `tools/test_velocity_pi_gains.py`／`test_velocity_pi_form.py` 中共用一對斷言為新結構（不削弱，報告逐項說明）。
+2. **TDD RED**：寫 `tools/test_velocity_pi_per_axis_gains.py`（spec §22.2 判據全覆蓋：陣列默認全 0、逐軸鉗制、廣播、逐軸命令不串軸（kp_v 只改 V）、舊 kpv: 等廢止不識別、pid:1 逐軸打印、計算路徑源碼斷言、標準型逐軸換算、默認全 0 等價模型、單軸隔離、T 強制 0），先跑確認 RED 並存證據，再實施 `Actuator_Control.c/.h`＋`Debug_Serial.c` 至 GREEN；同步更新既有 `tools/test_velocity_pi_gains.py`／`test_velocity_pi_form.py` 中共用一對斷言為新結構（不削弱，報告逐項說明）。
 3. **全量 host 測試**：跑全部 `tools/test_*.py`，報總數／通過／預存失敗清單（以實測為準）；新增失敗停修。改後核 diff 與行尾，不整檔翻轉。
 4. **編譯**：`Debug/` make all（裸 make 是 clean 不用）後手動 objcopy，記 SHA-256／大小；回滾固件 `6c7bbda2…` 身份說明保留。
 5. **板上 smoke（條件式）**：Geek 離線→不燒錄，報告寫明固件待用戶開機後燒錄+smoke。在線且靜止、輸出 0→燒錄（swd.connect→stm32.flash_file 帶 sha256，staging 失敗先 flash_begin，輪詢 flash_status done，swd.disconnect），重發 debug:1／actuator_debug:1，smoke 只讀回：默認三軸全 0→逐軸寫不同值讀回不串軸→廣播三軸一致→全恢復 0＋中性變量核對；不跑軌跡；TF 段號入報告。非靜止／輸出非零／FAULT/WARN 即停步不燒。

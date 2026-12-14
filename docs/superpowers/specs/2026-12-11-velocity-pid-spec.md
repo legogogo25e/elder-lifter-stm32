@@ -641,16 +641,16 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 
 ### 22.1 設計（寫死）
 
-- 並聯型：`cc_kp_v[3]`／`cc_ki_v[3]`，默認全 0，逐軸 setter 鉗制 0–0.5（原鉗制不變）；`cc_vel_pi_output(i,...)` 用該軸自己的 `cc_kp_v[i]`／`cc_ki_v[i]`。單位不變：Kp_v duty/(counts/s)，Ki_v duty/(counts/s·s)，中性值 0。
-- 標準型同樣逐軸：`cc_kp_isa[3]`（鉗制 0–2.0）／`cc_pi_ti[3]`（0–60 s，0=積分關），`piform:1` 時用該軸自己的 Kp_ISA/Ti 與 K_axis（K_V=34、K_H=21）換算 `kp_eff=Kp_ISA[i]/K_axis`、`ki_eff=Kp_ISA[i]/(K_axis*Ti[i])`。兩型等價關係逐軸保持：同軸對應增益下 tick-identical。
-- API：逐軸 getter/setter 帶 axis 參數（axis 鉗制 0..2）；廣播 setter 保留舊簽名語義、寫三軸，供舊命令與舊腳本使用。
-- 命令向後兼容：`kpv:`／`kiv:`／`kpisa:`／`piti:` 廣播寫三軸（舊腳本不破）；新增逐軸寫 `kpv0:`/`kpv1:`/`kpv2:`、`kiv0:`/`kiv1:`/`kiv2:`、`kpisa0:`/`kpisa1:`/`kpisa2:`、`piti0:`/`piti1:`/`piti2:`。讀取：`kpv?`／`kiv?`／`kpisa?`／`piti?` 打印三軸值；逐軸讀 `kpv0?` 等同理（共 12 條）。`pid:1` 打印逐軸 Kp/Ki、逐軸 Kp_ISA/Ti、form、enable mask。解析順序：逐軸命令（較長前綴）先於廣播命令匹配，確保 `kpv0:` 不被 `kpv:` 誤吃、`kpv?` 不誤觸發寫入（`Extract_Keyword` 為前綴匹配，`kpv:` 與 `kpv0:` 第 4 字元不同、本不互吃，順序仍按長前綴優先寫死並以 host 測試斷言）。
+- 並聯型：`cc_kp_axis[3]`／`cc_ki_axis[3]`（軸常數 `AXIS_V=0`/`AXIS_H=1`/`AXIS_T=2`，與 Motor id 1/2/3 區分），默認全 0，逐軸 setter 鉗制 0–0.5（原鉗制不變）；`cc_vel_pi_output(i,...)` 用該軸自己的 `cc_kp_axis[i]`／`cc_ki_axis[i]`。單位不變：kp duty/(counts/s)，ki duty/(counts/s·s)，中性值 0。
+- 標準型同樣逐軸：`cc_kp_isa_axis[3]`（鉗制 0–2.0）／`cc_ti_axis[3]`（0–60 s，0=積分關），`piform:1` 時用該軸自己的 kpisa/ti 與 K_axis（K_V=34、K_H=21）換算 `kp_eff=kpisa[i]/K_axis`、`ki_eff=kpisa[i]/(K_axis*ti[i])`。兩型等價關係逐軸保持：同軸對應增益下 tick-identical。
+- API：逐軸 getter/setter 帶 axis 參數（axis 鉗制 0..2）；廣播 setter（`Actuator_Set_Kp_All` 等）寫三軸。
+- **命名（2026-12-14 09:31 HKT 用戶修訂，取代原數字後綴方案）**：用戶原話「为什么不是kp_v, ki_v, kp_h, ki_h, kp_t, ki_t?这样更直观吧」。逐軸寫：`kp_v:`/`kp_h:`/`kp_t:`、`ki_v:`/`ki_h:`/`ki_t:`、`kpisa_v:`/`kpisa_h:`/`kpisa_t:`、`ti_v:`/`ti_h:`/`ti_t:`；廣播寫三軸：`kp_all:`/`ki_all:`/`kpisa_all:`/`ti_all:`。讀取：逐軸 `kp_v?` 等；廣播 `kp_all?` 等打印三軸（標籤 `kp_v=… kp_h=… kp_t=…`）。`pid:1` 打印標籤 `kp_v/ki_v/kp_h/ki_h/kp_t/ki_t` 及 `kpisa_*/ti_*`、form、enable mask，一眼對應軸。**舊命令 `kpv:`／`kiv:`／`kpisa:`／`piti:` 廢止**：`kp_v` 的 v 現在指 V 軸（舊 Kp_v 的 v 指 velocity），保留 `kpv:` 廣播會混淆、靜默改義最危險；舊腳本發 `kpv:` 將不被識別、不改任何增益（host 測試斷言）。repo 內 tools/ 腳本與測試引用一併更新；docs 歷史報告不改（歷史記錄）。
 - 不變項：enable mask 語義與默認（2，只開 H）、authority 上限（V ±6、H/T ±10 duty）、slew 1 duty/tick、積分器鉗制 ±5 duty、起步窗凍結、終端 cap/cut 凍結、條件積分、T 強制 0（T 增益可存可讀、但 PI 輸出恆 0，無速度估計器）、`voltage_scale=1.0`、`htrim`/`ttrim`/`hadv`/`tgate` 默認 0、兩型增益獨立儲存（切 form 不改寫另一型、不重置積分器）。代碼範圍 `Actuator_Control.c/.h`＋`Debug_Serial.c` 命令解析；行尾先查、改後核 diff，不整檔翻轉。
 
 ### 22.2 等價性判據（核心驗收，寫死）
 
-1. 默認三軸增益全 0（兩型皆然）時 PI 輸出恆 0，行為與現行固件逐 tick 等價（模型層 host 測試＋源碼斷言計算路徑用 `cc_kp_v[axis]`／`cc_kp_isa[axis]`）。
-2. 只給一軸非零增益不影響他軸輸出（模型層）；逐軸命令寫入不串軸（源碼斷言＋板上 smoke 讀回，如板在線）。
+1. 默認三軸增益全 0（兩型皆然）時 PI 輸出恆 0，行為與現行固件逐 tick 等價（模型層 host 測試＋源碼斷言計算路徑用 `cc_kp_axis[i]`／`cc_kp_isa_axis[i]`）。
+2. 只給一軸非零增益不影響他軸輸出（模型層）；逐軸命令寫入不串軸（`kp_v:` 只改 V、kp_h/kp_t 不變；源碼斷言＋板上 smoke 讀回，如板在線）；舊命令 `kpv:` 等不被識別、不改任何增益。
 3. 廣播命令寫三軸一致；逐軸 setter 鉗制與舊鉗制相同數值。
 4. 標準型逐軸換算與並聯型逐軸等價（模型層對應增益 tick-identical，沿 §11 映射）。
 5. 既有 host 測試中斷言「共用一對」的用例更新為新結構，不得削弱斷言；逐項在報告說明改了哪條、為什麼。

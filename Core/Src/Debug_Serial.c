@@ -339,34 +339,101 @@ float temp_float;
 			printf("set voltage_scale %.3f \n", Actuator_Get_Voltage_Scale());
 			return len;
 		}
-		if((len>=4)&&(strncmp((char*)rx_data,"kpv?",4)==0))
+		/* Per-axis velocity-PI gains (spec Sec.22, 2026-12-14):
+		   kp_v:/ki_v: = V, kp_h:/ki_h: = H, kp_t:/ki_t: = T;
+		   kp_all:/ki_all: broadcast writes all three axes.
+		   Old kpv:/kiv: abolished (kp_v now means V-axis Kp).
+		   Per-axis prefixes match before broadcast. Defaults
+		   all 0.0 (neutral), setters clamp 0-0.5, RAW units
+		   Kp duty/(counts/s), Ki duty/(counts/s*s). */
+		if((len>=5)&&(strncmp((char*)rx_data,"kp_v?",5)==0))
 		{
-			printf("Kp_v %.3f \n", Actuator_Get_Kp_V());
+			printf("kp_v %.4f \n", Actuator_Get_Kp_Axis(AXIS_V));
 			return len;
 		}
-		if(Extract_Keyword("kpv:",&temp_float, rx_data))
+		if(Extract_Keyword("kp_v:",&temp_float, rx_data))
 		{
-			/* Kp_v (spec 2026-12-11 Sec. 2.6): velocity-PI proportional
-			   gain, default 0.0, setter clamps 0-0.5. RAW units
-			   duty/(counts/s); 0.0 is the neutral value (pure
-			   feedforward), NOT 1.0. Tuning changes only this value,
-			   never the formula. */
-			Actuator_Set_Kp_V(temp_float);
-			printf("set Kp_v %.3f \n", Actuator_Get_Kp_V());
+			Actuator_Set_Kp_Axis(AXIS_V, temp_float);
+			printf("set kp_v %.4f \n", Actuator_Get_Kp_Axis(AXIS_V));
 			return len;
 		}
-		if((len>=4)&&(strncmp((char*)rx_data,"kiv?",4)==0))
+		if((len>=5)&&(strncmp((char*)rx_data,"kp_h?",5)==0))
 		{
-			printf("Ki_v %.3f \n", Actuator_Get_Ki_V());
+			printf("kp_h %.4f \n", Actuator_Get_Kp_Axis(AXIS_H));
 			return len;
 		}
-		if(Extract_Keyword("kiv:",&temp_float, rx_data))
+		if(Extract_Keyword("kp_h:",&temp_float, rx_data))
 		{
-			/* Ki_v (spec 2026-12-11 Sec. 2.6): velocity-PI integral gain,
-			   default 0.0, setter clamps 0-0.5. RAW units
-			   duty/(counts/s*s). */
-			Actuator_Set_Ki_V(temp_float);
-			printf("set Ki_v %.3f \n", Actuator_Get_Ki_V());
+			Actuator_Set_Kp_Axis(AXIS_H, temp_float);
+			printf("set kp_h %.4f \n", Actuator_Get_Kp_Axis(AXIS_H));
+			return len;
+		}
+		if((len>=5)&&(strncmp((char*)rx_data,"kp_t?",5)==0))
+		{
+			printf("kp_t %.4f \n", Actuator_Get_Kp_Axis(AXIS_T));
+			return len;
+		}
+		if(Extract_Keyword("kp_t:",&temp_float, rx_data))
+		{
+			Actuator_Set_Kp_Axis(AXIS_T, temp_float);
+			printf("set kp_t %.4f \n", Actuator_Get_Kp_Axis(AXIS_T));
+			return len;
+		}
+		if((len>=7)&&(strncmp((char*)rx_data,"kp_all?",7)==0))
+		{
+			printf("kp_v=%.4f kp_h=%.4f kp_t=%.4f \n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T));
+			return len;
+		}
+		if(Extract_Keyword("kp_all:",&temp_float, rx_data))
+		{
+			/* kp_all broadcast (Sec.22): writes V/H/T; neutral 0.0, NOT 1.0. */
+			Actuator_Set_Kp_All(temp_float);
+			printf("set kp_v=%.4f kp_h=%.4f kp_t=%.4f \n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T));
+			return len;
+		}
+		if((len>=5)&&(strncmp((char*)rx_data,"ki_v?",5)==0))
+		{
+			printf("ki_v %.4f \n", Actuator_Get_Ki_Axis(AXIS_V));
+			return len;
+		}
+		if(Extract_Keyword("ki_v:",&temp_float, rx_data))
+		{
+			Actuator_Set_Ki_Axis(AXIS_V, temp_float);
+			printf("set ki_v %.4f \n", Actuator_Get_Ki_Axis(AXIS_V));
+			return len;
+		}
+		if((len>=5)&&(strncmp((char*)rx_data,"ki_h?",5)==0))
+		{
+			printf("ki_h %.4f \n", Actuator_Get_Ki_Axis(AXIS_H));
+			return len;
+		}
+		if(Extract_Keyword("ki_h:",&temp_float, rx_data))
+		{
+			Actuator_Set_Ki_Axis(AXIS_H, temp_float);
+			printf("set ki_h %.4f \n", Actuator_Get_Ki_Axis(AXIS_H));
+			return len;
+		}
+		if((len>=5)&&(strncmp((char*)rx_data,"ki_t?",5)==0))
+		{
+			printf("ki_t %.4f \n", Actuator_Get_Ki_Axis(AXIS_T));
+			return len;
+		}
+		if(Extract_Keyword("ki_t:",&temp_float, rx_data))
+		{
+			Actuator_Set_Ki_Axis(AXIS_T, temp_float);
+			printf("set ki_t %.4f \n", Actuator_Get_Ki_Axis(AXIS_T));
+			return len;
+		}
+		if((len>=7)&&(strncmp((char*)rx_data,"ki_all?",7)==0))
+		{
+			printf("ki_v=%.4f ki_h=%.4f ki_t=%.4f \n", Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_T));
+			return len;
+		}
+		if(Extract_Keyword("ki_all:",&temp_float, rx_data))
+		{
+			/* ki_all broadcast (Sec.22): writes V/H/T. */
+			Actuator_Set_Ki_All(temp_float);
+			printf("set ki_v=%.4f ki_h=%.4f ki_t=%.4f \n", Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_T));
 			return len;
 		}
 		if((len>=5)&&(strncmp((char*)rx_data,"pien?",5)==0))
@@ -398,32 +465,99 @@ float temp_float;
 			printf("set pi_form %d (0=parallel 1=standard) \n", (int)Actuator_Get_Vel_PI_Form());
 			return len;
 		}
-		if((len>=6)&&(strncmp((char*)rx_data,"kpisa?",6)==0))
+		/* Per-axis standard-form gains (spec Sec.22): kpisa_v:/
+		   ti_v: = V, kpisa_h:/ti_h: = H, kpisa_t:/ti_t: = T;
+		   kpisa_all:/ti_all: broadcast. Old kpisa:/piti: abolished.
+		   Kp_ISA clamp 0-2.0 (1.0 real gain, NOT neutral),
+		   Ti clamp 0-60 s (0 = integral off). */
+		if((len>=8)&&(strncmp((char*)rx_data,"kpisa_v?",8)==0))
 		{
-			printf("Kp_ISA %.3f \n", Actuator_Get_Kp_ISA());
+			printf("kpisa_v %.4f \n", Actuator_Get_Kp_ISA_Axis(AXIS_V));
 			return len;
 		}
-		if(Extract_Keyword("kpisa:",&temp_float, rx_data))
+		if(Extract_Keyword("kpisa_v:",&temp_float, rx_data))
 		{
-			/* Kp_ISA (spec Sec.11): standard-form gain, dimensionless,
-			   setter clamps 0-2.0 so 1.0 is settable; 1.0 is a real
-			   gain (parallel ~0.048 H), NOT neutral. Neutral is 0. */
-			Actuator_Set_Kp_ISA(temp_float);
-			printf("set Kp_ISA %.3f \n", Actuator_Get_Kp_ISA());
+			Actuator_Set_Kp_ISA_Axis(AXIS_V, temp_float);
+			printf("set kpisa_v %.4f \n", Actuator_Get_Kp_ISA_Axis(AXIS_V));
 			return len;
 		}
-		if((len>=5)&&(strncmp((char*)rx_data,"piti?",5)==0))
+		if((len>=8)&&(strncmp((char*)rx_data,"kpisa_h?",8)==0))
 		{
-			printf("Ti %.3f \n", Actuator_Get_PI_Ti());
+			printf("kpisa_h %.4f \n", Actuator_Get_Kp_ISA_Axis(AXIS_H));
 			return len;
 		}
-		if(Extract_Keyword("piti:",&temp_float, rx_data))
+		if(Extract_Keyword("kpisa_h:",&temp_float, rx_data))
 		{
-			/* Ti (spec Sec.11): standard-form integral time, seconds,
-			   setter clamps 0-60; 0 = integral off. Ki mapping:
-			   Ki_v = Kp_ISA/(K_axis*Ti). */
-			Actuator_Set_PI_Ti(temp_float);
-			printf("set Ti %.3f \n", Actuator_Get_PI_Ti());
+			Actuator_Set_Kp_ISA_Axis(AXIS_H, temp_float);
+			printf("set kpisa_h %.4f \n", Actuator_Get_Kp_ISA_Axis(AXIS_H));
+			return len;
+		}
+		if((len>=8)&&(strncmp((char*)rx_data,"kpisa_t?",8)==0))
+		{
+			printf("kpisa_t %.4f \n", Actuator_Get_Kp_ISA_Axis(AXIS_T));
+			return len;
+		}
+		if(Extract_Keyword("kpisa_t:",&temp_float, rx_data))
+		{
+			Actuator_Set_Kp_ISA_Axis(AXIS_T, temp_float);
+			printf("set kpisa_t %.4f \n", Actuator_Get_Kp_ISA_Axis(AXIS_T));
+			return len;
+		}
+		if((len>=10)&&(strncmp((char*)rx_data,"kpisa_all?",10)==0))
+		{
+			printf("kpisa_v=%.4f kpisa_h=%.4f kpisa_t=%.4f \n", Actuator_Get_Kp_ISA_Axis(AXIS_V), Actuator_Get_Kp_ISA_Axis(AXIS_H), Actuator_Get_Kp_ISA_Axis(AXIS_T));
+			return len;
+		}
+		if(Extract_Keyword("kpisa_all:",&temp_float, rx_data))
+		{
+			/* kpisa_all broadcast (Sec.22): writes V/H/T; neutral is 0. */
+			Actuator_Set_Kp_ISA_All(temp_float);
+			printf("set kpisa_v=%.4f kpisa_h=%.4f kpisa_t=%.4f \n", Actuator_Get_Kp_ISA_Axis(AXIS_V), Actuator_Get_Kp_ISA_Axis(AXIS_H), Actuator_Get_Kp_ISA_Axis(AXIS_T));
+			return len;
+		}
+		if((len>=5)&&(strncmp((char*)rx_data,"ti_v?",5)==0))
+		{
+			printf("ti_v %.4f \n", Actuator_Get_Ti_Axis(AXIS_V));
+			return len;
+		}
+		if(Extract_Keyword("ti_v:",&temp_float, rx_data))
+		{
+			Actuator_Set_Ti_Axis(AXIS_V, temp_float);
+			printf("set ti_v %.4f \n", Actuator_Get_Ti_Axis(AXIS_V));
+			return len;
+		}
+		if((len>=5)&&(strncmp((char*)rx_data,"ti_h?",5)==0))
+		{
+			printf("ti_h %.4f \n", Actuator_Get_Ti_Axis(AXIS_H));
+			return len;
+		}
+		if(Extract_Keyword("ti_h:",&temp_float, rx_data))
+		{
+			Actuator_Set_Ti_Axis(AXIS_H, temp_float);
+			printf("set ti_h %.4f \n", Actuator_Get_Ti_Axis(AXIS_H));
+			return len;
+		}
+		if((len>=5)&&(strncmp((char*)rx_data,"ti_t?",5)==0))
+		{
+			printf("ti_t %.4f \n", Actuator_Get_Ti_Axis(AXIS_T));
+			return len;
+		}
+		if(Extract_Keyword("ti_t:",&temp_float, rx_data))
+		{
+			Actuator_Set_Ti_Axis(AXIS_T, temp_float);
+			printf("set ti_t %.4f \n", Actuator_Get_Ti_Axis(AXIS_T));
+			return len;
+		}
+		if((len>=7)&&(strncmp((char*)rx_data,"ti_all?",7)==0))
+		{
+			printf("ti_v=%.4f ti_h=%.4f ti_t=%.4f \n", Actuator_Get_Ti_Axis(AXIS_V), Actuator_Get_Ti_Axis(AXIS_H), Actuator_Get_Ti_Axis(AXIS_T));
+			return len;
+		}
+		if(Extract_Keyword("ti_all:",&temp_float, rx_data))
+		{
+			/* ti_all broadcast (Sec.22): writes V/H/T; ki=kpisa/(K_axis*ti). */
+			Actuator_Set_Ti_All(temp_float);
+			printf("set ti_v=%.4f ti_h=%.4f ti_t=%.4f \n", Actuator_Get_Ti_Axis(AXIS_V), Actuator_Get_Ti_Axis(AXIS_H), Actuator_Get_Ti_Axis(AXIS_T));
 			return len;
 		}
 		if((len>=6)&&(strncmp((char*)rx_data,"htrim?",6)==0))
@@ -499,7 +633,8 @@ float temp_float;
 		{
 			Show_PID();
 			printf("pi_en V=%d H=%d T=%d (mask=%d)\n", (int)((Actuator_Get_Vel_PI_En_Mask()>>0)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>1)&1), (int)((Actuator_Get_Vel_PI_En_Mask()>>2)&1), (int)Actuator_Get_Vel_PI_En_Mask());
-			printf("pi_form %d Kp_ISA=%.3f Ti=%.3f\n", (int)Actuator_Get_Vel_PI_Form(), Actuator_Get_Kp_ISA(), Actuator_Get_PI_Ti());
+			printf("pi_form %d (0=parallel 1=standard)\n", (int)Actuator_Get_Vel_PI_Form());
+			printf("kpisa_v=%.4f ti_v=%.4f kpisa_h=%.4f ti_h=%.4f kpisa_t=%.4f ti_t=%.4f\n", Actuator_Get_Kp_ISA_Axis(AXIS_V), Actuator_Get_Ti_Axis(AXIS_V), Actuator_Get_Kp_ISA_Axis(AXIS_H), Actuator_Get_Ti_Axis(AXIS_H), Actuator_Get_Kp_ISA_Axis(AXIS_T), Actuator_Get_Ti_Axis(AXIS_T));
 		}
 	//	if(Extract_Keyword("job:",&temp_float, rx_data))
 	//	{

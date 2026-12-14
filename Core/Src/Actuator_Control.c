@@ -643,9 +643,15 @@ void Actuator_Set_Voltage_Scale(float v){
   if(v>CC_VOLTAGE_SCALE_MAX) v=CC_VOLTAGE_SCALE_MAX;
   cc_voltage_scale=v;
 }
-/* Velocity-PI gains (spec 2026-12-11 Sec. 2.1/2.2/2.6, Refs #4): shared
-   Kp_v / Ki_v pair, default 0.0, settable via debug `kpv:` / `kiv:`
-   (setters clamp 0-0.5) and readable via `kpv?` / `kiv?` / `pid:1`.
+/* Velocity-PI gains (spec 2026-12-11 Sec. 2.1/2.2/2.6, per-axis
+   Sec.22 2026-12-14, Refs #4): per-axis kp/ki arrays (kp_v/kp_h/kp_t, ki_v/ki_h/ki_t)
+   (index 0=V, 1=H, 2=T), defaults all 0.0, settable via debug
+   `kp_all:` / `ki_all:` (broadcast, writes all three axes) or per-axis
+   `kp_v:`..`kp_t:` / `ki_v:`..`ki_t:` (setters clamp 0-0.5),
+   readable via `kp_all?` / `ki_all?` (three axes), `kp_v?` etc, `pid:1`.
+   Defaults all 0 => PI output identically 0 on every axis,
+   tick-equivalent to the shared-pair firmware. T gains are stored
+   but never act (no windowed estimate, output forced 0).
    Units are RAW, not normalized: Kp_v duty/(counts/s), Ki_v
    duty/(counts/s*s). Plant DC gain K is ~13-16 counts/s per duty, so
    the modulus-optimum Kp_v is ~0.05; Kp=1.0 is ~20x that (a 10
@@ -657,10 +663,9 @@ void Actuator_Set_Voltage_Scale(float v){
    tuning changes only these values, never the formula. The 0-0.5
    setter clamp is a typo guard (~10x the modulus-optimum Kp), not a
    tuning endorsement; Stage 0 MO recomputation stays the authority
-   for any non-zero value. Shared pair (not per-axis gains): Stage 1
-   decided on a per-axis ENABLE (cc_vel_pi_en, default H only -- see
-   below) instead of splitting the gains, because a non-zero shared
-   gain would otherwise also activate the V/T PI paths below. */
+   for any non-zero value. Per-axis gains (Sec.22) sit alongside the
+   per-axis ENABLE (cc_vel_pi_en, default H only -- see below): an
+   axis acts only when enabled AND its own gain is non-zero. */
 #ifndef CC_VEL_PI_KP_MIN
 #define CC_VEL_PI_KP_MIN 0.0f
 #endif
@@ -679,24 +684,31 @@ void Actuator_Set_Voltage_Scale(float v){
 #ifndef CC_VEL_PI_SLEW
 #define CC_VEL_PI_SLEW 1.0f
 #endif
-static float cc_kp_v = 0.0f;
-static float cc_ki_v = 0.0f;
-float Actuator_Get_Kp_V(void){ return cc_kp_v; }
-void Actuator_Set_Kp_V(float v){
+static float cc_kp_axis[3]={0.0f,0.0f,0.0f};
+static float cc_ki_axis[3]={0.0f,0.0f,0.0f};
+float Actuator_Get_Kp_Axis(uint8_t axis){ if(axis>2) axis=2; return cc_kp_axis[axis]; }
+void Actuator_Set_Kp_Axis(uint8_t axis, float v){
+  if(axis>2) axis=2;
   if(v<CC_VEL_PI_KP_MIN) v=CC_VEL_PI_KP_MIN;
   if(v>CC_VEL_PI_KP_MAX) v=CC_VEL_PI_KP_MAX;
-  cc_kp_v=v;
+  cc_kp_axis[axis]=v;
 }
-float Actuator_Get_Ki_V(void){ return cc_ki_v; }
-void Actuator_Set_Ki_V(float v){
+float Actuator_Get_Ki_Axis(uint8_t axis){ if(axis>2) axis=2; return cc_ki_axis[axis]; }
+void Actuator_Set_Ki_Axis(uint8_t axis, float v){
+  if(axis>2) axis=2;
   if(v<CC_VEL_PI_KI_MIN) v=CC_VEL_PI_KI_MIN;
   if(v>CC_VEL_PI_KI_MAX) v=CC_VEL_PI_KI_MAX;
-  cc_ki_v=v;
+  cc_ki_axis[axis]=v;
 }
+/* Broadcast setters (Sec.22): kp_all:/ki_all: write all three axes.
+   Old kpv:/kiv: commands are abolished (kp_v now means V-axis Kp;
+   keeping kpv: as broadcast would silently change meaning). */
+void Actuator_Set_Kp_All(float v){ for(int k=0;k<3;k++) Actuator_Set_Kp_Axis((uint8_t)k,v); }
+void Actuator_Set_Ki_All(float v){ for(int k=0;k<3;k++) Actuator_Set_Ki_Axis((uint8_t)k,v); }
 /* Per-axis velocity-PI enable (spec 2026-12-11 Sec. 2.6, Stage 1,
-   Refs #4): the shared Kp_v/Ki_v pair acts only on enabled axes.
+   Refs #4): each axis's own kp/ki acts only when enabled.
    Default {0,1,0} (V off, H on, T off), i.e. mask 2 (bit0 V, bit1 H,
-   bit2 T) -- the approved Stage 1 configuration. With Kp_v=Ki_v=0
+   bit2 T) -- the approved Stage 1 configuration. With all gains 0
    the enable state is behaviourally inert, so the default is safe
    and survives reboot with no commands. Runtime switch: debug
    `pien:<mask>` (setter clamps 0-7), readable via `pien?` / `pid:1`.
@@ -724,10 +736,15 @@ void Actuator_Set_Vel_PI_En_Mask(uint8_t mask){
    0, K_T unused. Kp_ISA=1.0 is a real gain (parallel ~0.048 H /
    ~0.029 V), NOT neutral; neutral is gain 0 in both forms. Setter
    scales: Kp_ISA 0-2.0 (must admit 1.0), Ti 0-60 s with Ti=0 =
-   integral off; parallel Kp_v/Ki_v scale 0-0.5 unchanged. Gains of
+   integral off; parallel kp/ki scale 0-0.5 unchanged. Gains of
    the two forms are stored independently; switching form does not
-   rewrite the other form's gains nor reset the integrator. Runtime:
-   debug `piform:0/1`, `kpisa:`, `piti:` (+ `?` reads, `pid:1`). */
+   rewrite the other form's gains nor reset the integrator. Per-axis
+   since Sec.22 (2026-12-14): cc_kp_isa_axis[3]/cc_ti_axis[3], index
+   0=V, 1=H, 2=T, defaults all 0; mapping uses the axis's own
+   Kp_ISA/Ti, so the two forms stay tick-identical per axis at
+   corresponding gains. Runtime: debug `piform:0/1`, `kpisa_all:` /
+   `ti_all:` (broadcast) or `kpisa_v:`..`kpisa_t:` / `ti_v:`..`ti_t:`
+   (+ `?` reads, `pid:1`). */
 #ifndef CC_VEL_PI_K_V
 #define CC_VEL_PI_K_V 34.0f
 #endif
@@ -741,22 +758,28 @@ void Actuator_Set_Vel_PI_En_Mask(uint8_t mask){
 #define CC_VEL_PI_TI_MAX 60.0f
 #endif
 static uint8_t cc_vel_pi_form = 0;
-static float cc_kp_isa = 0.0f;
-static float cc_pi_ti = 0.0f;
+static float cc_kp_isa_axis[3]={0.0f,0.0f,0.0f};
+static float cc_ti_axis[3]={0.0f,0.0f,0.0f};
 uint8_t Actuator_Get_Vel_PI_Form(void){ return cc_vel_pi_form; }
 void Actuator_Set_Vel_PI_Form(uint8_t form){ cc_vel_pi_form=form?1:0; }
-float Actuator_Get_Kp_ISA(void){ return cc_kp_isa; }
-void Actuator_Set_Kp_ISA(float v){
+float Actuator_Get_Kp_ISA_Axis(uint8_t axis){ if(axis>2) axis=2; return cc_kp_isa_axis[axis]; }
+void Actuator_Set_Kp_ISA_Axis(uint8_t axis, float v){
+  if(axis>2) axis=2;
   if(v<0.0f) v=0.0f;
   if(v>CC_VEL_PI_KP_ISA_MAX) v=CC_VEL_PI_KP_ISA_MAX;
-  cc_kp_isa=v;
+  cc_kp_isa_axis[axis]=v;
 }
-float Actuator_Get_PI_Ti(void){ return cc_pi_ti; }
-void Actuator_Set_PI_Ti(float v){
+float Actuator_Get_Ti_Axis(uint8_t axis){ if(axis>2) axis=2; return cc_ti_axis[axis]; }
+void Actuator_Set_Ti_Axis(uint8_t axis, float v){
+  if(axis>2) axis=2;
   if(v<0.0f) v=0.0f;
   if(v>CC_VEL_PI_TI_MAX) v=CC_VEL_PI_TI_MAX;
-  cc_pi_ti=v;
+  cc_ti_axis[axis]=v;
 }
+/* Broadcast setters (Sec.22): kpisa_all:/ti_all: write all three
+   axes. Old kpisa:/piti: commands are abolished. */
+void Actuator_Set_Kp_ISA_All(float v){ for(int k=0;k<3;k++) Actuator_Set_Kp_ISA_Axis((uint8_t)k,v); }
+void Actuator_Set_Ti_All(float v){ for(int k=0;k<3;k++) Actuator_Set_Ti_Axis((uint8_t)k,v); }
 static void cc_vel_pi_reset(void); /* defined before b1_axis_duty */
 static float cc_v_hist_pos[4];
 static uint32_t cc_v_hist_tick[4];
@@ -1897,16 +1920,18 @@ static float cc_vel_pi_output(int i, float e_v, float duty_ff, uint8_t frozen){
   if(cc_vel_pi_prev_window[i]){ cc_vel_pi_int[i]=0.0f; cc_vel_pi_prev_window[i]=0; } /* window exit: integrator starts from 0 */
   if(frozen){ cc_vel_pi_prev[i]=0.0f; return 0.0f; }
   if(e_v*cc_vel_pi_int[i]<0.0f) cc_vel_pi_int[i]=0.0f; /* error reversed: clear integrator */
-  /* Effective gains by form (spec Sec.11): standard form maps
-     Kp_v=Kp_ISA/K_axis, Ki_v=Kp_ISA/(K_axis*Ti) (Ti=0: integral
-     off); parallel form uses Kp_v/Ki_v directly. Everything below
-     (conditional integration, clamps, slew) is shared, so at
-     corresponding gains the forms are tick-identical. */
-  float kp_eff=cc_kp_v, ki_eff=cc_ki_v;
+  /* Effective gains by form (spec Sec.11, per-axis Sec.22): this
+     axis's own gains only. Standard form maps
+     kp[i]=kpisa[i]/K_axis, ki[i]=kpisa[i]/(K_axis*ti[i]) (Ti=0:
+     integral off); parallel form uses kp[i]/ki[i] directly.
+     Everything below (conditional integration, clamps, slew) is
+     shared, so at corresponding gains the forms are tick-identical
+     per axis. All gains 0 (defaults) => output identically 0. */
+  float kp_eff=cc_kp_axis[i], ki_eff=cc_ki_axis[i];
   if(cc_vel_pi_form){
     float k_axis=(i==0)?CC_VEL_PI_K_V:CC_VEL_PI_K_H;
-    kp_eff=cc_kp_isa/k_axis;
-    ki_eff=(cc_pi_ti>0.0f)?cc_kp_isa/(k_axis*cc_pi_ti):0.0f;
+    kp_eff=cc_kp_isa_axis[i]/k_axis;
+    ki_eff=(cc_ti_axis[i]>0.0f)?cc_kp_isa_axis[i]/(k_axis*cc_ti_axis[i]):0.0f;
   }
   float int_before=cc_vel_pi_int[i];
   float dt_s=gl_dt_ms/1000.0f;
@@ -2511,6 +2536,6 @@ void Show_PID(void)
 //	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.position_pid.kp, vertical_actuator.position_pid.ki, vertical_actuator.position_pid.kd);
 	printf("Vkp=%.3f, Vki=%.3f, Vkd=%.3f\n",vertical_actuator.speed_pid.kp, vertical_actuator.speed_pid.ki, vertical_actuator.speed_pid.kd);
 	printf("voltage_scale=%.3f\n", Actuator_Get_Voltage_Scale());
-	printf("Kp_v=%.3f, Ki_v=%.3f\n", Actuator_Get_Kp_V(), Actuator_Get_Ki_V());
+	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
 	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate());
 }

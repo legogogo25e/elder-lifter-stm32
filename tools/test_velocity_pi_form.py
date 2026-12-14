@@ -210,8 +210,8 @@ class TestSourceFormSwitch(unittest.TestCase):
         self.assertIn("Actuator_Set_Vel_PI_Form", HDR)
 
     def test_kp_isa_and_ti_accessors(self):
-        for name in ("Actuator_Get_Kp_ISA", "Actuator_Set_Kp_ISA",
-                     "Actuator_Get_PI_Ti", "Actuator_Set_PI_Ti"):
+        for name in ("Actuator_Get_Kp_ISA_Axis", "Actuator_Set_Kp_ISA_All",
+                     "Actuator_Get_Ti_Axis", "Actuator_Set_Ti_All"):
             self.assertIn(name, SRC)
             self.assertIn(name, HDR)
 
@@ -229,17 +229,23 @@ class TestSourceFormSwitch(unittest.TestCase):
         body = SRC[SRC.index("static float cc_vel_pi_output"):]
         body = body[:body.index("\n}\n")]
         self.assertIn("cc_vel_pi_form", body)
-        self.assertRegex(body, r"cc_kp_isa\s*/\s*k_axis")
-        self.assertRegex(body, r"cc_kp_isa\s*/\s*\(\s*k_axis\s*\*\s*cc_pi_ti\s*\)")
+        # Per-axis since spec Sec.22: axis's own Kp_ISA/Ti.
+        self.assertRegex(body, r"cc_kp_isa_axis\[i\]\s*/\s*k_axis")
+        self.assertRegex(body, r"cc_kp_isa_axis\[i\]\s*/\s*\(\s*k_axis\s*\*\s*cc_ti_axis\[i\]\s*\)")
 
     def test_parallel_setter_scale_unchanged(self):
         self.assertRegex(SRC, r"#define\s+CC_VEL_PI_KP_MAX\s+0\.5f")
         self.assertRegex(SRC, r"#define\s+CC_VEL_PI_KI_MAX\s+0\.5f")
 
     def test_debug_commands(self):
-        for cmd in ('"piform?"', '"piform:"', '"kpisa?"', '"kpisa:"',
-                    '"piti?"', '"piti:"'):
+        for cmd in ('"piform?"', '"piform:"',
+                    '"kpisa_v:"', '"kpisa_h:"', '"kpisa_t:"', '"kpisa_all:"',
+                    '"ti_v:"', '"ti_h:"', '"ti_t:"', '"ti_all:"',
+                    '"kpisa_v?"', '"kpisa_all?"', '"ti_v?"', '"ti_all?"'):
             self.assertIn(cmd, DBG)
+        # Old shared commands abolished (spec Sec.22 naming revision).
+        for cmd in ('"kpisa:"', '"piti:"', '"kpisa?"', '"piti?"'):
+            self.assertNotIn(cmd, DBG)
 
     def test_pid_print_includes_form(self):
         pid = DBG[DBG.index('"pid:"'):]
@@ -247,8 +253,9 @@ class TestSourceFormSwitch(unittest.TestCase):
 
     def test_defaults_parallel_zero_gain(self):
         self.assertRegex(SRC, r"cc_vel_pi_form\s*=\s*0")
-        self.assertRegex(SRC, r"cc_kp_isa\s*=\s*0\.0f")
-        self.assertRegex(SRC, r"cc_pi_ti\s*=\s*0\.0f")
+        # Per-axis arrays since spec Sec.22, defaults all zero.
+        self.assertRegex(SRC, r"cc_kp_isa_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
+        self.assertRegex(SRC, r"cc_ti_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
 
 
 if __name__ == "__main__":

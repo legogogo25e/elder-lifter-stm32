@@ -2,8 +2,10 @@
 """Velocity-PI gains test (spec 2026-12-11 §2.1/§2.2/§2.6, Refs #4).
 
 Scope of THIS task only: land the velocity-PI gains `Kp_v` / `Ki_v` as
-tunable variables (default 0.0, shared pair, settable via debug `kpv:` /
-`kiv:`, readable via `kpv?` / `kiv?` / `pid:1`) plus the fixed PI law.
+tunable variables (default 0.0; per-axis arrays since spec Sec.22,
+2026-12-14, settable via debug `kp_v:`/`kp_h:`/`kp_t:` or broadcast
+`kp_all:` (ki likewise), readable via `kp_v?` / `kp_all?` / `pid:1`; old
+`kpv:`/`kiv:` abolished 2026-12-14) plus the fixed PI law.
 NOT gain tuning, NOT Stage 1/2/3 rollout, NOT L4/final, NOT loaded test.
 
 Units (RAW, not normalized -- this is the point of the task):
@@ -295,41 +297,46 @@ class SourceTest(unittest.TestCase):
         return SRC[start:SRC.index("static float b1_axis_duty", start)]
 
     def test_gain_variables_default_0_0(self):
-        self.assertRegex(SRC, r"cc_kp_v\s*=\s*0\.0f")
-        self.assertRegex(SRC, r"cc_ki_v\s*=\s*0\.0f")
+        # Per-axis since spec Sec.22 (2026-12-14): arrays, all zero.
+        self.assertRegex(SRC, r"cc_kp_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
+        self.assertRegex(SRC, r"cc_ki_axis\[3\]\s*=\s*\{0\.0f,\s*0\.0f,\s*0\.0f\}")
 
     def test_getter_setter_declared(self):
-        self.assertIn("Actuator_Get_Kp_V", HDR)
-        self.assertIn("Actuator_Set_Kp_V", HDR)
-        self.assertIn("Actuator_Get_Ki_V", HDR)
-        self.assertIn("Actuator_Set_Ki_V", HDR)
-        self.assertIn("Actuator_Get_Kp_V", SRC)
-        self.assertIn("Actuator_Set_Kp_V", SRC)
-        self.assertIn("Actuator_Get_Ki_V", SRC)
-        self.assertIn("Actuator_Set_Ki_V", SRC)
+        # Per-axis API + broadcast setters since spec Sec.22 naming
+        # revision (2026-12-14): kp_v/kp_h/kp_t, kp_all; old kpv:
+        # abolished.
+        for name in ("Actuator_Get_Kp_Axis", "Actuator_Set_Kp_Axis",
+                     "Actuator_Get_Ki_Axis", "Actuator_Set_Ki_Axis",
+                     "Actuator_Set_Kp_All", "Actuator_Set_Ki_All"):
+            self.assertIn(name, HDR)
+            self.assertIn(name, SRC)
 
     def test_setter_clamps_0_to_05(self):
         self.assertRegex(SRC, r"CC_VEL_PI_KP_MAX|0\.5f")
         self.assertIn("0.5f", SRC)
 
-    def test_debug_commands_kpv_kiv(self):
-        self.assertIn('"kpv:"', DBG)
-        self.assertIn('"kiv:"', DBG)
-        self.assertIn('"kpv?"', DBG)
-        self.assertIn('"kiv?"', DBG)
-        self.assertIn("Actuator_Set_Kp_V", DBG)
-        self.assertIn("Actuator_Set_Ki_V", DBG)
-        self.assertIn("Actuator_Get_Kp_V", DBG)
-        self.assertIn("Actuator_Get_Ki_V", DBG)
+    def test_debug_commands_kp_ki_per_axis(self):
+        for cmd in ('"kp_v:"', '"kp_h:"', '"kp_t:"', '"kp_all:"',
+                    '"ki_v:"', '"ki_h:"', '"ki_t:"', '"ki_all:"',
+                    '"kp_v?"', '"kp_all?"', '"ki_v?"', '"ki_all?"'):
+            self.assertIn(cmd, DBG)
+        # Old shared-pair commands abolished (kp_v now = V-axis Kp).
+        for cmd in ('"kpv:"', '"kiv:"', '"kpv?"', '"kiv?"'):
+            self.assertNotIn(cmd, DBG)
+        self.assertIn("Actuator_Set_Kp_All", DBG)
+        self.assertIn("Actuator_Set_Ki_All", DBG)
+        self.assertIn("Actuator_Get_Kp_Axis", DBG)
+        self.assertIn("Actuator_Get_Ki_Axis", DBG)
 
     def test_pid_print_shows_gains(self):
-        self.assertRegex(SRC, r"Kp_v\s*=\s*%\.3f")
-        self.assertRegex(SRC, r"Ki_v\s*=\s*%\.3f")
+        # Per-axis print since spec Sec.22: kp_v=.. ki_v=.. kp_h=.. (%.4f
+        # so 0.0014-scale gains stay readable on readback).
+        self.assertRegex(SRC, r"kp_v=%\.4f ki_v=%\.4f kp_h=%\.4f ki_h=%\.4f kp_t=%\.4f ki_t=%\.4f")
 
     def test_pi_law_proportional_plus_integral(self):
         fn = self._pi_fn()
-        self.assertIn("cc_kp_v", fn)
-        self.assertIn("cc_ki_v", fn)
+        self.assertIn("cc_kp_axis[i]", fn)
+        self.assertIn("cc_ki_axis[i]", fn)
         self.assertIn("cc_vel_pi_int", fn)
         self.assertRegex(fn, r"e_v")
 
