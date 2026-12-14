@@ -241,3 +241,10 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 1. **離線預算先行**：396 腿數據集全查，基線配置偏移分解＋單軸 authority 平移＋劑量網格模擬（腳本/輸出存證據 `velocity-pi-per-axis-simultaneous-2026-12-14/`）；預測改善 <50 ms 即停、不上板（spec §23.1 停止規則）。
 2. **預算結果（2026-12-14）**：觸發停止規則——合併基線最佳劑量為零、敏感性最佳為零、最近 A 臂過擬合最佳 +58 ms < 採納門 100 ms；綁定項 T 早到不可由 V/H PI 移動。ABAB 板測不執行，逐軸 PI 同場整定不立項，PI 線結案（設施保留）。
 3. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-velocity-pi-per-axis-simultaneous.md`（預算數字、劑量模擬表、板探測狀態、未測項），commit（Refs #4）+push+遠端逐字節 diff＋issue #4 留言；板置中性不關機，增益全 0、mask=2。後續 T 延後方向另行立項裁決。
+
+## 20. T 參考延後（ttrim 負步進）執行（2026-12-14，用戶批准；預註冊見 spec §24）
+
+1. **離線預算先行**：396 腿全查，T 停穩延後 Δ 模擬兩口徑（合併基線/最近 A 臂）四腿型（腳本/輸出存證據 `t-reference-delay-2026-12-14/`）；停跑規則：最佳預測改善 <50 ms 或下行預測惡化 >100 ms 不硬跑。預算結果：Δ=100（ttrim 100→0）不觸發停跑，Δ=200 觸發下行規則，B 臂劑量定 ttrim=0。
+2. **預註冊先行**：spec §24＋本節 commit+push+遠端下載逐字節 diff 核對一致後才上板。開工核板狀態（Geek/中繼/TF 段/座標/輸出/變量/電壓），不假設上一輪狀態。
+3. **A/B**：ABAB 12 批（A ttrim100，B ttrim0；兩臂 htrim450/hadv450/tgate1、增益全 0、mask=2、vscale=1.0、piform=0），每批 panel+Chi50 4 計分腿，逐腿 BMS 入 `legs.csv` 全字段（來源 `t-ref-delay`）、每批中繼健康與 TF rotate、中文進度寫證據 `progress.md`；主判據 panel/Chi50 上行 spread 中位（最後入帶）對 500 門及 B−A，採納規則與 kill 照 spec §24.3。電壓 ≤42.0 V 即停。
+4. **交付**：中文報告 `docs/superpowers/measurements/2026-12-14-t-reference-delay-ttrim.md`（符號語義、預算、逐批逐腿表雙口徑、劑量反應、裁決、未測項），證據存 `t-reference-delay-2026-12-14/`，commit（Refs #4）+push+遠端逐字節 diff＋issue #4 留言；收尾板置中性回讀、不關機，停步匯報。L4/final/帶載不跑，TF 全量不拉。
