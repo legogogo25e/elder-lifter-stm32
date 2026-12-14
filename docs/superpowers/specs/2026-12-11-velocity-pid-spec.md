@@ -933,3 +933,24 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 主判據：panel 合併 spread 中位 B vs A（逐方向並列）；保護門：Chi50 合併 spread 中位惡化 ≤100 ms（門控應使 Chi 逐腿不變，惡化即門控失效證據）、安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點 V±100/H±30/T±20、無計分段 WARN/FAULT）。**採納（§12）：panel 中位改善且保護門全過 → 燒默認 tgtrim=−400（或 Step2 勝出劑量）重燒 smoke panel+Chi50 一批複核；無改善或保護門未過保持默認 0。**
 - Step 2 條件式（寫死觸發）：B panel 中位改善但 T−V 中位仍早於 H−V 中位 ≥150 ms（T 仍綁定）→ tgtrim=−650 ABAB 8 批（B vs C）同判據判定；B 後 T 已不綁定（H 地板）或無改善不跑 Step 2。
 - Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（trim/hadv/tgate=0，tgtrim 保持採納後默認或 0），記錄座標/電壓/TF 段，不關機。結論限實測電壓空載；H 早到地板為已知殘余，另行立項。
+
+## 34. 幾何門控 H 延後（與 T 門控聯判）：預註冊（2026-12-14 22:24 HKT 用戶批准立項；離線聯合預算先行，改代碼前寫死）
+
+**一句話：tgtrim ABAB（§33）已把 panel T−V 中位由 −598.5 延後至 −22 ms、T 早到消除，但 H−V 中位 −603.5 ms 成綁定地板，panel spread 653.5→701.5 ms 無改善不採納；本項加幾何門控 runtime `hgtrim`（默認 0=關=現行 tick 等效），同 §33 長相位門（dv≥8000 且 t_raw≥9000）時把 hgtrim 加到 H eff lead，B 臂聯合劑量 hgtrim=−400＋tgtrim=−400（A 雙關），ABAB 聯判，panel 改善且 Chi 不惡化即聯合燒默認（§12）。**
+
+### 34.1 機制與離線聯合預算（改代碼前已跑，證據 `h-gated-trim-2026-12-14/budget.py`＋`budget.txt`）
+
+- 符號（代碼核實 `ph_plan_compute`）：eff lead 正值=該軸參考提前完成。`eff[1]=clamp(lead[1]+(gated?trim_ms[1]:0)+cc_lead_trim_h_ms,-2000,5200)`，htrim450 全域加提前；hadv450 在 extend 後、僅 V 上行且 H 終端腿 ≥1400 時再加 eff[1]（panel 上中、panel 下/Chi 不中）。現行實驗配置下 panel 兩方向 H 均早到約 550–750 ms（htrim 對長行程過提前為主，上行再疊 hadv）。
+- 實現路徑選最小改動：新增 `hgtrim` 同 §33 幾何門加到 eff[1]（extend 重算前，與 tgtrim 對稱），不改 htrim/hadv 語義（Chi 劑量已驗證，不波及）。鉗制 −800..0 只延後。
+- 聯合預算（t-gtrim B 臂 panel 12 腿，tgtrim=−400 已生效，H 停穩延後 d）：spread 中位 d=0→701.5、300→401.5、400→301.5、500→251、550→201（最優）、600→222.5、700→274.5。逐方向 d=500：上 176、下 401。A 臂加 T 延後 576（實測）＋H 延後 500 預算中位 212.5，兩臂口徑一致。
+- 劑量：hgtrim=−400。lead→停穩增益不確定：tgtrim 實測 1.44（−400→+576）；hadv450 曾令 cap 區入口約 390 ms 提前（增益約 0.87）。按增益 1.0–1.44 估 H 停穩延後 400–576 ms，預算 panel spread 中位約 200–300 ms，H−V 中位 −603.5→約 −200..−30。劑量過頭風險低（H−V 延後後仍 ≤0 量級）。
+- Chi 保護：幾何門外（dv=3921/t_raw≈5079），hgtrim/tgtrim 均不作用，Chi 逐腿應不變；惡化即門控失效證據。
+
+### 34.2 實施與板測 ABAB（寫死）
+
+- Runtime 變量：`hgtrim`（ms，默認 0=關，鉗制 −800..0）；命令 `hgtrim:`/`hgtrim?`，`pid:1` 打印。作用點 `ph_plan_compute` eff[1]：`eff[1]=clamp(lead[1]+(gated?trim_ms[1]:0)+cc_lead_trim_h_ms+(long_phase?cc_h_gated_trim_ms:0),-2000,5200)`，long_phase 同 §33；extend 規則不變，hadv 後加不變。hgtrim=0 tick 等效現行。只改 Actuator_Control.c/.h＋Debug_Serial.c 命令擴展；終端 cap/cut/done/stall/tgate 不動。
+- TDD：`tools/test_h_gated_trim.py`（門控邊界四象限、Chi 幾何不中/panel 中、默認 0 等效、鉗制、命令/pid 源碼斷言、作用點斷言）RED→GREEN，全量主機零新失敗。編譯記 SHA/大小，回滾 bin 923ddb67… 保留；SWD 燒錄 smoke 讀回 hgtrim=0、tgtrim=0 及採納默認。
+- ABAB 12 批 panel+Chi50，共同配置 htrim450/ttrim100/hadv450/tgate1/vscale1.0/piform0＋採納默認；A `hgtrim:0`＋`tgtrim:0`（雙關），B `hgtrim:-400`＋`tgtrim:-400`（雙開聯判）。逐命令驗回顯、pid:1 回讀；中繼健康檢查（BM 缺口>200 ms/缺 SCORE 整批重跑）、TF rotate 備份不拉全量。逐腿記 spread（最後入帶主口徑）/H−V/T−V/V 平滑/落點/卡頓/BMS 電壓/TF 段，入 legs.csv 來源 `h-gtrim`。電壓 ≤42.0 V 即停。
+- 主判據：panel 合併 spread 中位 B vs A（逐方向並列）；保護門：Chi50 合併 spread 中位惡化 ≤100 ms、安全門全過（V 延遲≤500 ms、停頓 0、CV≤0.15、jerk≤950、落點 V±100/H±30/T±20、無計分段 WARN/FAULT）。**採納（§12）：panel 中位改善且保護門全過 → 聯合劑量燒默認（hgtrim/tgtrim 採納值）重燒 smoke panel+Chi50 一批複核；無改善或保護門未過保持默認 0。**
+- Step 2 條件式（寫死觸發）：B panel 中位改善但 H−V 中位仍早於 T−V 與 0 中較早者 ≥150 ms（H 仍綁定）→ hgtrim=−550（tgtrim 不變）ABAB 8 批 B vs C 同判據；B 後 H 不再綁定或無改善不跑。
+- Kill 不變：任一安全門惡化/計分段 WARN/FAULT/落點超容差即停，置中性回報。收尾置中性（htrim/ttrim/hadv/tgate=0，hgtrim/tgtrim 保持採納後默認或 0），記錄座標/電壓/TF 段，不關機。結論限實測電壓空載；定默認配置（htrim/hadv/tgate 燒默認與否）待本項後另行裁決。

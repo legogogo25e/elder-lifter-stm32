@@ -318,3 +318,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **TDD**：runtime `tgtrim` 默認 0（關=現行，鉗制 −800..0），長相位門控加到 T eff lead；`tools/test_t_gated_trim.py` RED→GREEN（門控邊界合成），全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認。
 4. **ABAB**：12 批 panel+Chi50（A tgtrim0，B tgtrim−400；共同配置 htrim450/ttrim100/hadv450/tgate1＋採納默認），逐腿 spread/T−V/H−V/V 平滑/落點/卡頓/電壓入 legs.csv 來源 `t-gtrim`；Step 2 條件式 tgtrim−650 ABAB 8 批（觸發照 spec §33.2）；採納判定與 kill 照 spec §33.2（§12 panel 改善且 Chi 惡化≤100 ms 即燒默認 smoke 複核）。
 5. **交付**：報告 `docs/superpowers/measurements/2026-12-14-t-gated-trim.md`，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
+
+## 30. 幾何門控 H 延後（與 T 門控聯判）執行（2026-12-14 22:24 HKT 用戶批准立項；預註冊見 spec §34）
+
+1. **離線聯合預算先行**：t-gtrim B 臂 panel H 延後預算最優約 550 ms（spread 中位 701.5→201）；hgtrim 劑量 −400 與 tgtrim −400 聯合（證據 `h-gated-trim-2026-12-14/budget.py`＋`budget.txt`）。
+2. **預註冊先行**：spec §34＋本節 commit+push+遠端逐字節 diff 後才改代碼。回滾 bin 923ddb67… 保留。
+3. **TDD**：runtime `hgtrim` 默認 0（關=現行，鉗制 −800..0），同 §33 長相位門加到 H eff lead；`tools/test_h_gated_trim.py` RED→GREEN（門控邊界合成），全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認。
+4. **ABAB**：12 批 panel+Chi50（A hgtrim0+tgtrim0 雙關，B hgtrim−400+tgtrim−400 雙開；共同配置 htrim450/ttrim100/hadv450/tgate1＋採納默認），逐腿 spread/H−V/T−V/V 平滑/落點/卡頓/電壓入 legs.csv 來源 `h-gtrim`；Step 2 條件式 hgtrim−550 ABAB 8 批（觸發照 spec §34.2）；採納判定與 kill 照 spec §34.2（§12 panel 改善且 Chi 惡化≤100 ms 即聯合燒默認 smoke 複核）。
+5. **交付**：報告 `docs/superpowers/measurements/2026-12-14-h-gated-trim.md`，commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
