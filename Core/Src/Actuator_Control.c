@@ -1260,6 +1260,25 @@ float Actuator_Get_T_Cut_Rem(void){ return cc_t_cut_rem; }
 void Actuator_Set_T_Cut_Rem(float v){
   cc_t_cut_rem=b1_clamp(v,0.0f,8.0f);
 }
+/* Runtime short-dv V-down terminal eligibility + cut bias
+   (2026-12-15, spec Sec.37, Refs #4): Chi down final leg 88->89
+   reverses ph_final_dir to +1, so the down approach (dir<0) is
+   never terminal-eligible: cap/cut stay off, V is driven to the
+   hard bottom 0 (landing err -89, stall DONE), home then judges
+   |89-0|<=100 already-there and the next up starts from V=0 with
+   start delay 500-601 ms (start 80-153: <=400, 251/251 legs).
+   vdownbias>0 inside the gate (phase, V, dir<0, ph_plan.dv<6000:
+   Chi class 3922, panel 12080 outside; rem_along in [-100,2000])
+   grants terminal eligibility (cap/cut/blind-cut same path) and
+   adds to the V-down cut bias. Default 10 adopted 2026-12-15
+   (0=off tick-equivalent, retained as runtime override);
+   setter clamp 0..120. Runtime: debug `vdownbias:` (+ `?`,
+   `pid:1`). */
+static float cc_v_down_bias = 10.0f; /* adopted default 2026-12-15 ABAB, spec Sec.37: 2nd-round Chi50 up delay median 601->350 ms, over-gate 6/6->0/6, start V 0->107-155, down err -89->+22, down/panel spread medians not worsened, safety gates pass, 50.31-50.53 V no-load */
+float Actuator_Get_V_Down_Bias(void){ return cc_v_down_bias; }
+void Actuator_Set_V_Down_Bias(float v){
+  cc_v_down_bias=b1_clamp(v,0.0f,120.0f);
+}
 /* Runtime H reference advance (2026-12-11, spec Sec.17, Refs #4):
    panel-up H settle is bound by the terminal cap-zone traversal
    (4.36-4.66 s, cap-bound on every BM sample; zone entry identical
@@ -2071,6 +2090,10 @@ static void ph_update_ref(uint32_t now){
    and drove to the 0 limit because cap/cut were leg-gated). */
 static uint8_t ph_terminal_eligible(int i, float dir, float rem_along){
   if(!ph_active) return 1;
+  /* Sec.37: gated short-dv V-down eligibility (final-leg direction
+     reversal otherwise blocks cap/cut for the whole approach). */
+  if(i==0 && dir<0 && cc_v_down_bias>0.0f && ph_plan.dv<6000.0f
+     && rem_along>=-100.0f && rem_along<=2000.0f) return 1;
   if(ph_final_leg[i]) return 1;
   if((int)dir!=ph_final_dir[i]) return 0;
   if((gl_gated[i]-ph_final_leg_start[i])*(float)ph_final_dir[i]<0) return 0;
@@ -2212,6 +2235,9 @@ static float b1_axis_duty(int i, float progress){
   if(i==1 && v_along>CC_H_CUT_VMAX) v_along=CC_H_CUT_VMAX;
   float coast_t=(i==0)?(dir>0?CC_V_UP_COAST_T:CC_V_DOWN_COAST_T):((i==1)?((dir>0)?CC_H_POS_COAST_T:CC_H_NEG_COAST_T):0.15f);
   float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS):3);
+  /* Sec.37: gated V-down extra cut bias (same gate as eligibility;
+     outside the gate and at 0 the formula is tick-equivalent). */
+  if(i==0 && dir<0 && cc_v_down_bias>0.0f && ph_active && ph_plan.dv<6000.0f) bias+=cc_v_down_bias;
   float cut_thresh=v_along*coast_t+bias;
   /* Sec.36: gated fixed-rem T cut replaces the v-lottery threshold
      only for T inside the long-phase geometry; else formula. */
@@ -2771,5 +2797,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias());
 }

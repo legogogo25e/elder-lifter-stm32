@@ -742,6 +742,20 @@ float temp_float;
 			printf("set tcutrem %.0f \n", Actuator_Get_T_Cut_Rem());
 			return len;
 		}
+		if((len>=10)&&(strncmp((char*)rx_data,"vdownbias?",10)==0))
+		{
+			printf("vdownbias %.0f \n", Actuator_Get_V_Down_Bias());
+			return len;
+		}
+		if(Extract_Keyword("vdownbias:",&temp_float, rx_data))
+		{
+			/* vdownbias (spec Sec.37): gated short-dv V-down
+			   terminal eligibility + cut bias counts;
+			   default 0=off, setter clamps 0..120. */
+			Actuator_Set_V_Down_Bias(temp_float);
+			printf("set vdownbias %.0f \n", Actuator_Get_V_Down_Bias());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);
