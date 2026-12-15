@@ -1261,6 +1261,35 @@ float Actuator_Get_H_Delay(void){ return cc_h_delay_ms; }
 void Actuator_Set_H_Delay(float v){
   cc_h_delay_ms=b1_clamp(v,-600.0f,0.0f);
 }
+/* Runtime hdelay dose selector (2026-12-15, spec Sec.41, Refs #4):
+   0 = Sec.38 cliff gate (dv<6000 AND H path>=4000 AND pct>=50,
+   dose=cc_h_delay_ms, tick-equivalent adopted behaviour);
+   1 = continuous dose scaling with geometry/speed features only
+   (AGENTS Sec.13): dose = clamp(cc_h_delay_ms * scale * f_path *
+   f_long * f_pct, -1500, 0), scale = 1 + (slope/300)*max(0,
+   dv-3921) with slope 0.10 (V up) / 0.30 (V down) ms per count
+   (H-early deepens with dv, direction-asymmetric; offline 1460
+   legs, current-default holdout H-V Moon -500/-1052, Siu
+   -652/-1753 outside the cliff), f_path=ramp(H path,2000,3500),
+   f_long=1-ramp(dv,8500,11500) (long-phase hgtrim class tapers
+   to 0, no double delay), f_pct=ramp(pct,30,50). Chi50/100,
+   panel, revchi and Chi30 doses are identical to the cliff gate.
+   Setter clamp 0..1. Runtime: debug `hdelaycont:` (+ `?`,
+   `pid:1`). */
+static float cc_h_delay_cont = 0.0f;
+float Actuator_Get_H_Delay_Cont(void){ return cc_h_delay_cont; }
+void Actuator_Set_H_Delay_Cont(float v){
+  cc_h_delay_cont=b1_clamp(v,0.0f,1.0f);
+}
+/* Runtime down-slope multiplier for continuous hdelay (spec
+   Sec.41 Step 2): scales the V-down slope 0.30 only; default
+   1.0 = Step 1 dose, Step 2 candidate 1.4. Setter clamp
+   0.5..2.0. Runtime: debug `hdelaydn:` (+ `?`, `pid:1`). */
+static float cc_h_delay_dn = 1.0f;
+float Actuator_Get_H_Delay_Dn(void){ return cc_h_delay_dn; }
+void Actuator_Set_H_Delay_Dn(float v){
+  cc_h_delay_dn=b1_clamp(v,0.5f,2.0f);
+}
 /* Runtime speed/geometry-gated T reference delay (2026-12-15,
    spec Sec.39, Refs #4): Chi100 up spread 851-852 ms reproduced
    4 runs (T-V -851/-852, H-V -642..-652); planner recompute
@@ -1577,10 +1606,19 @@ static uint8_t ph_plan_compute(const float start[3], const float wp[][3],
     /* H reference advance (spec Sec.17): after extend, gated. */
     if(term_dir[0]>0 && legdist[1]>=1400.0f)
       eff[1]=b1_clamp(eff[1]+cc_h_advance_ms,-2000.0f,5200.0f);
-    /* Gated H delay (spec Sec.38): after extend, mid-dv
-       long-H-path >=50% class only; V/T unchanged. */
-    if(out->dv<6000.0f && out->path[1]>=4000.0f && pct>=50.0f)
+    /* Gated H delay (spec Sec.38 cliff / Sec.41 continuous):
+       after extend; V/T unchanged. */
+    if(cc_h_delay_cont>0.5f){
+      float slope=(term_dir[0]>0)?0.10f:(0.30f*cc_h_delay_dn);
+      float scale=1.0f+(slope/300.0f)*((out->dv>3921.0f)?(out->dv-3921.0f):0.0f);
+      float f_path=b1_clamp((out->path[1]-2000.0f)/1500.0f,0.0f,1.0f);
+      float f_long=1.0f-b1_clamp((out->dv-8500.0f)/3000.0f,0.0f,1.0f);
+      float f_pct=b1_clamp((pct-30.0f)/20.0f,0.0f,1.0f);
+      float dose=b1_clamp(cc_h_delay_ms*scale*f_path*f_long*f_pct,-1500.0f,0.0f);
+      eff[1]=b1_clamp(eff[1]+dose,-2000.0f,5200.0f);
+    }else if(out->dv<6000.0f && out->path[1]>=4000.0f && pct>=50.0f){
       eff[1]=b1_clamp(eff[1]+cc_h_delay_ms,-2000.0f,5200.0f);
+    }
     /* Speed/geometry-gated T delay (spec Sec.39): after extend,
        V-up mid-dv long-H/T-path >50% class only; V/H unchanged. */
     if(term_dir[0]>0 && out->dv<6000.0f && out->path[1]>=4000.0f &&
@@ -2865,5 +2903,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f tdelay=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_T_Delay());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f hdelaycont=%.0f hdelaydn=%.2f tdelay=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_H_Delay_Cont(), Actuator_Get_H_Delay_Dn(), Actuator_Get_T_Delay());
 }

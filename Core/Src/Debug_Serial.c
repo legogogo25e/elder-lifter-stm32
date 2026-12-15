@@ -770,6 +770,33 @@ float temp_float;
 			printf("set vdownmech %.0f \n", Actuator_Get_V_Down_Mech());
 			return len;
 		}
+		if((len>=9)&&(strncmp((char*)rx_data,"hdelaydn?",9)==0))
+		{
+			printf("hdelaydn %.2f \n", Actuator_Get_H_Delay_Dn());
+			return len;
+		}
+		if(Extract_Keyword("hdelaydn:",&temp_float, rx_data))
+		{
+			/* hdelaydn (spec Sec.41 Step 2): continuous hdelay
+			   down-slope multiplier; setter clamps 0.5..2.0. */
+			Actuator_Set_H_Delay_Dn(temp_float);
+			printf("set hdelaydn %.2f \n", Actuator_Get_H_Delay_Dn());
+			return len;
+		}
+		if((len>=11)&&(strncmp((char*)rx_data,"hdelaycont?",11)==0))
+		{
+			printf("hdelaycont %.0f \n", Actuator_Get_H_Delay_Cont());
+			return len;
+		}
+		if(Extract_Keyword("hdelaycont:",&temp_float, rx_data))
+		{
+			/* hdelaycont (spec Sec.41): hdelay dose selector,
+			   0=Sec.38 cliff gate, 1=continuous geometry/speed
+			   scaling; setter clamps 0..1. */
+			Actuator_Set_H_Delay_Cont(temp_float);
+			printf("set hdelaycont %.0f \n", Actuator_Get_H_Delay_Cont());
+			return len;
+		}
 		if((len>=7)&&(strncmp((char*)rx_data,"hdelay?",7)==0))
 		{
 			printf("hdelay %.0f \n", Actuator_Get_H_Delay());

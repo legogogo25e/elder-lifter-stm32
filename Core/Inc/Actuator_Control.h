@@ -121,6 +121,10 @@ float Actuator_Get_V_Down_Mech(void);
 void Actuator_Set_V_Down_Mech(float value);
 float Actuator_Get_H_Delay(void);
 void Actuator_Set_H_Delay(float value);
+float Actuator_Get_H_Delay_Cont(void);
+void Actuator_Set_H_Delay_Cont(float value);
+float Actuator_Get_H_Delay_Dn(void);
+void Actuator_Set_H_Delay_Dn(float value);
 float Actuator_Get_T_Delay(void);
 void Actuator_Set_T_Delay(float value);
 /* Runtime H reference advance (spec 2026-12-11 Sec.17): extra H
