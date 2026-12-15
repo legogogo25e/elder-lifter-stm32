@@ -375,3 +375,9 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - 實施：runtime `hdelaycont` 默認 0=懸崖門等效現行，1=連續化；TDD RED→GREEN、全量主機、燒錄 smoke（默認/clamp/pid 讀回）。
 - ABAB 12 批：每批 Chi50＋Moon＋Siu＋panel＋Small，A 懸崖門 B 連續化；主判 Moon/Siu |H−V| 改善＋Chi50 非劣，保護 panel/Small/V 平滑，Step 2 斜率觸發寫死 spec §41.2。
 - 判定：§12 採納燒默認 hdelaycont=1＋純默認複核，或不採納還原 e85ba863…；報告 measurements/2026-12-15-hdelay-continuous.md，legs.csv 來源 `hdelay-continuous`，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言，板置中性不關機。
+## 38. axis_trim 劑量縮放泛化修復執行（2026-12-15 用戶拍板泛化修復三項全做之③；預註冊見 spec §42）
+
+- 離線：1660 腿，現行默認基線（①B+複核＋②A，n=170）panel H−V 上 -295/下 -346、Moon 上 -500/-500、Siu 上 -652/-1652、Chi50 劑量等同；縮放 f=clamp(3921/dv,0.30,1)×clamp(50/pct,0.5,1)，extend 後 delta 作用 H/T trim（V trim 不縮放），預測 panel H+304/T+68、Moon 上 +141/+216、Siu 上 +190/+290；err_h 協變量預測惡化 8–11 counts（②耦合 0.06/ms）。
+- 實施：runtime `trimscale` 默認 0=固定劑量等效現行，1=f、2=f²（Step 2）；TDD RED→GREEN、全量主機、燒錄 smoke（默認/clamp/pid 讀回）。
+- ABAB 12 批：每批 panel＋Chi50＋Moon＋Siu，A trimscale:0 B trimscale:1；主判 panel 合併 |H−V| 改善 ≥100＋Chi50 非劣（劑量等同），留出保護 Moon/Siu |H−V|/|T−V| 改善 ≥50＋err_h 惡化 ≤30，Step 2 觸發寫死 spec §42.2。
+- 判定：§12 採納燒默認＋純默認複核，或不採納還原 e85ba863…；③報告 measurements/2026-12-15-axis-trim-scaling.md＋三項總報告 measurements/2026-12-15-generalization-fixes-summary.md＋留出複跑 Siu/Moon/revchi 各 2 輪純默認對照審計期，legs.csv 來源 `axis-trim-scaling`，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言，板置中性不關機。
