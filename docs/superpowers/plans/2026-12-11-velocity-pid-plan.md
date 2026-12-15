@@ -362,3 +362,10 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - 預註冊 spec §39/plan §35 先 commit+push+issue #4 留言，再 TDD `tools/test_t_delay.py` RED→GREEN、全量主機、編譯記 SHA、SWD 燒錄 smoke（clamp/默認讀回，回滾 f1ee76a5…）。
 - ABAB 12 批（6/臂）Chi100+Chi50+panel 各一輪/批，A tdelay:0/B −600，中繼計分、TF rotate/批、BMS/批、legs.csv 來源 `chi100-lead-scale`；Step 2 條件劑量 −900/−300 觸發寫死於 spec §39.2。
 - 判定 §12：主判 Chi100 上行 spread/T−V 中位改善＋保護 Chi50/panel/V 平滑全過→燒默認+複核批；否則保持 0 還原。報告中文逐腿/段號/固件 SHA＋三項總報告，commit+issue #4+push+遠端逐字節核對，板中性不關機。
+
+## 36. vdownbias 機制門泛化修復執行（2026-12-15 用戶拍板泛化修復三項全做之①；預註冊見 spec §40）
+
+- 離線：1330 腿＋留出捕獲，機制門（V 下行∧終端腿 delta≥−100）命中矩陣新增 Siu/Moon 下、只放棄 small 下（正常資格覆蓋），panel 兩門皆外。
+- 實施：runtime `vdownmech` 默認 0=舊 dv 門等效現行，1=機制門；TDD RED→GREEN、全量主機、燒錄 smoke（默認/clamp/pid 讀回）。
+- ABAB 12 批：每批 Chi50×2＋Moon＋Siu＋panel，A 舊門 B 機制門，劑量同為 10；主判 Moon/Siu 下 err_v 向 0＋Chi50 非劣，保護 V 平滑/落點/panel；Step 2 劑量觸發寫死 spec §40.2。
+- 判定：§12 採納燒默認 vdownmech=1＋純默認複核，或不採納還原 f1ee76a5…；報告 measurements/2026-12-15-vdownbias-mechanism-gate.md，legs.csv 來源 `vdownbias-mechanism-gate`，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言，板置中性不關機。
