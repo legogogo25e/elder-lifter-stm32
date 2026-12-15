@@ -369,3 +369,9 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - 實施：runtime `vdownmech` 默認 0=舊 dv 門等效現行，1=機制門；TDD RED→GREEN、全量主機、燒錄 smoke（默認/clamp/pid 讀回）。
 - ABAB 12 批：每批 Chi50×2＋Moon＋Siu＋panel，A 舊門 B 機制門，劑量同為 10；主判 Moon/Siu 下 err_v 向 0＋Chi50 非劣，保護 V 平滑/落點/panel；Step 2 劑量觸發寫死 spec §40.2。
 - 判定：§12 採納燒默認 vdownmech=1＋純默認複核，或不採納還原 f1ee76a5…；報告 measurements/2026-12-15-vdownbias-mechanism-gate.md，legs.csv 來源 `vdownbias-mechanism-gate`，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言，板置中性不關機。
+## 37. hdelay 去懸崖連續化泛化修復執行（2026-12-15 用戶拍板泛化修復三項全做之②；預註冊見 spec §41）
+
+- 離線：1460 腿，①後現行默認基線 Moon H−V 上 −500／下 −1052、Siu 上 −652／下 −1753（懸崖門劑量 0），H 早到隨 dv 加深、方向不對稱，劑量增益 0.85 預算；連續函數 dose=clamp(hdelay×scale(dv,方向)×ramp(pathH)×長相位退坡×ramp(pct),−1500,0)，Chi/panel/revchi/Chi30 劑量等同現行。
+- 實施：runtime `hdelaycont` 默認 0=懸崖門等效現行，1=連續化；TDD RED→GREEN、全量主機、燒錄 smoke（默認/clamp/pid 讀回）。
+- ABAB 12 批：每批 Chi50＋Moon＋Siu＋panel＋Small，A 懸崖門 B 連續化；主判 Moon/Siu |H−V| 改善＋Chi50 非劣，保護 panel/Small/V 平滑，Step 2 斜率觸發寫死 spec §41.2。
+- 判定：§12 採納燒默認 hdelaycont=1＋純默認複核，或不採納還原 e85ba863…；報告 measurements/2026-12-15-hdelay-continuous.md，legs.csv 來源 `hdelay-continuous`，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言，板置中性不關機。
