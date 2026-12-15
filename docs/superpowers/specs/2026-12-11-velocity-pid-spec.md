@@ -1042,3 +1042,24 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - Step 2 條件劑量（觸發寫死，至多一輪 8 批 4/臂，同批設計）：B 臂 Chi50 H−V 中位 >+150（過頭）→劑量 −150；B 臂 H−V 中位 <−250 且 spread 中位改善 <50（不足）→劑量 −450。Step 2 主/保護判據同上（A 仍 0），採納判定以 Step 2 為準；未觸發不跑。
 - 採納（§12 逐軸有改善即採納、安全門不變）：主判＋保護全過→劑量燒默認重燒 smoke＋複核批（Chi50＋panel＋Small 各一輪，純默認不下配置命令）；任一未過→不採納，hdelay 保持 0 並還原開機默認狀態。收尾置中性 127/4585/128 不關機、實驗配置還原默認、記錄座標/電壓/TF 段、relay session open。結論限實測電壓空載，電壓敏感性明標：Chi 偏移跨 50.2–51.5 V 穩定、panel/Small 電壓漂移未治，帶載/低壓須複核（§12 不阻塞採納）。
 - Kill：任一腿 jerk>950、停頓>0、落點超容差、過衝反向、計分段 WARN/FAULT、電壓 ≤42.0 V 即停該臂、置中性、記錄並按不採納方向匯報（異常不自行改劑量，Step 2 觸發條件除外）。
+
+## 39. Chi100 提前量縮放：速度/幾何門控 T 參考延後（tdelay）：預註冊（2026-12-15 用戶拍板三項全做之③；離線診斷先行，改代碼前寫死）
+
+**一句話：Chi100 上行 spread 851–852 ms 四跑逐值復現（T−V −851/−852×3、H−V −642..−652，50.19–50.88 V），②hdelay=−300 同門受惠後 H−V 預期約 −400，綁定項為 T 早到。本項加 runtime `tdelay`（默認 0=關=tick 等效現行，鉗制 −900..0，只延後）：門控 V 上行且 dv<6000 且 H 路徑 ≥4000 且 T 路徑 ≥150 且 pct>50（Chi100 上行 dv=3921/H 路徑 4571/T 路徑 208 中門；Chi50/30 pct 門外、Chi100 下行方向門外、panel dv=12080 門外、Small H 路徑 2500 門外，不硬編碼軌跡名），在 extend 計算後加到 eff[2]（hdelay 同位置，V/H 參考與 t_phase 零改動，V 平滑第一不交易）。B 臂劑量 −600 ms，預測 T 停穩延後 480–864 ms（增益 0.8–1.44）、Chi100 上行 spread 中位由 852 降至約 401–414 ms（H 地板約 −400 綁定）。**
+
+### 39.1 離線診斷（1240 腿，證據 hidden_files/chi100-lead-scale-2026-12-15/offline.py/.txt＋計劃器 host 複算）
+
+- 速度分檔（全歷史中位）：Chi30 上 T−V +400.5/H−V +407（n=4）、Chi50 上 0/0（n=302，全歷史混配置；L4 四跑 T−V 中位 +152、②A 臂 −200）、Chi100 上 −852/−646（n=4，sd 約 0.5/4 ms，系統性非散布）；下行 Chi30 −404/−502、Chi50 −100/−203.5、Chi100 −249.5/−252（下行非綁定，rerun4 195 過門）。T−V 隨 pct 單調由晚轉早，符號穩定。
+- 機制分解（計劃器複算 Chi 上行）：pct 30/50/100 時 t_raw=8311/5079/2689 ms（H 路徑 4571 除以 H 巡航上限 550/900/1700），leadT=−954/−152/+567，axisT=9265/5231/3593 ms，vT=22.5/39.8/57.9 counts/s。T 規劃上限 80 counts/s 永不隨 pct 縮放、extend 軟上限 pathT/50=4160 ms 只保 t_phase，leadT 轉正後 axisT 被壓到軟上限以下、vT 衝到 57.9——T 參考相對 V 過提前為主因。ttrim=100 全檔同加、量級只 100 ms，非主因；tgtrim 長相位門（dv≥8000 且 t_raw≥9000）Chi100（dv=3921、t_raw=2689）門外，從未作用於此群。全域 ttrim 下調會傷 Chi50 下行（§24/§33 已證），故速度/幾何/方向門控，不疊全域劑量。
+- 劑量預算（②hdelay H 移位 +245 ms 實測增益 0.82 為基線，T 移位增益取 0.8/1.0/1.44 三檔，tgtrim panel 實測增益 1.44 為上界）：tdelay −300→spread 中位 612/552/420；−450→492/402/401；−600→401/401/414（T−V −372/−252/+12）；−750→401/401/630（高增益過頭）。−600 三檔增益全落約 401–414，且 axisT 3593→4193 ms、vT 57.9→49.6 counts/s 恰回軟上限 50，機制劑量與預算劑量一致，選 B=−600。
+- 風險：①T 參考變慢令 T 落點/終端 cut 移位，err_t 現 Chi100 上 −7（容差 ±20）須監控；②增益若 >1.44 T 轉晚到綁定（Step 2 條件劑量兜底）；③門內未知幾何未測，採納結論限 Chi 類幾何實測；④Chi100 下行方向門外，spread 下行維持 hdelay 基線。
+
+### 39.2 實施與板測 ABAB（寫死）
+
+- Runtime 變量：`tdelay`（ms，默認 0=關，鉗制 −900..0）；命令 `tdelay:`/`tdelay?`，`pid:1` 打印。作用點：`ph_plan_compute` extend 計算後、hdelay 同段，門控 `term_dir[0]>0 && out->dv<6000 && out->path[1]>=4000 && out->path[2]>=150 && pct>50` 時 eff[2]+=tdelay（鉗制 −1700..1700 同 eff 界）。tdelay=0 tick 等效現行。只改 Actuator_Control.c/.h＋Debug_Serial.c 命令擴展；cap/cut/done/stall/tgate/extend/V/H 參考不動。
+- TDD：`tools/test_t_delay.py`（門內 Chi100 上行命中、Chi50/30/Chi100 下行/panel/Small 門外、邊界象限、默認 0 等效、鉗制、extend 後作用點源碼斷言、命令/pid 斷言）RED→GREEN，全量主機零新失敗（慢速項按前例）。編譯（Arm GNU 13.3.1，Debug/ make all＋手動 objcopy）記 SHA/大小，回滾 bin f1ee76a5…（113,924 B，hdelay=−300 採納固件）保留；SWD 燒錄 smoke：debug:1/actuator_debug:1 獨立發送、pid:1 讀回 tdelay=0＋全部開機默認（含 hdelay=−300）、clamp 讀回（+300→0、−2000→−900 後歸零）。
+- ABAB 12 批交替 A/B（6/臂），共同配置純開機默認，A `tdelay:0`、B `tdelay:-600`，逐批驗回顯＋pid:1 回讀。每批 Chi100（100/100）＋Chi50（50/50）＋panel（50/50）各一輪整軌 repeat（6 腿/批、72 腿總），segment-per-test（每批 log.rotate、段號記錄）、中繼計分（最後入帶主口徑、首次入帶並列）、BM 運動缺口>200 ms／缺 SCORE 整輪作廢重跑、BMS 逐批記錄。逐腿入 legs.csv 新來源 `chi100-lead-scale`，notes 標臂別。電壓 ≤42.0 V 即停。
+- 主判（Chi100 上行 n=6 腿/臂）：spread 中位 B<A（改善 ≥50 ms 計實質改善）且 T−V 中位 B 向 0 移動（|T−V| 中位 B<A）、T−V 中位不越 +200。保護判據：Chi50＋panel 合併 spread 中位 B 惡化 ≤100 ms（門外逐腿不應變）、Chi100 下行 spread 中位惡化 ≤100 ms、V 平滑四門（delay≤500/停頓 0/CV≤0.15/jerk≤950）逐腿全過、落點 V±100/H±30/T±20、停後無反向、無計分段 WARN/FAULT。H 側以 hdelay=−300 基線複核（Chi100 上行 H−V 兩臂應同約 −400、Chi50 H−V 中位維持②水準），不另疊 H 劑量。
+- Step 2 條件劑量（觸發寫死，至多一輪 8 批 4/臂，同批設計）：B 臂 Chi100 上行 T−V 中位 <−450 且 spread 中位改善 <50（不足）→劑量 −900；B 臂 T−V 中位 >+200（過頭）→劑量 −300。Step 2 主/保護判據同上（對照臂仍 0），採納判定以 Step 2 為準；未觸發不跑。
+- 採納（§12 逐軸有改善即採納、安全門不變）：主判＋保護全過→劑量燒默認重燒 smoke＋複核批（Chi100＋Chi50＋panel 各一輪，純默認不下配置命令）；任一未過→不採納，tdelay 保持 0 並還原開機默認固件狀態。收尾置中性不關機、實驗配置還原默認、記錄座標/電壓/TF 段、relay session open。結論限實測電壓空載，帶載/低壓須複核（§12 不阻塞採納）。另出三項總報告 `docs/superpowers/measurements/2026-12-15-three-item-summary.md` 一併 commit/push/issue 留言。
+- Kill：任一腿 jerk>950、停頓>0、落點超容差、過衝反向、計分段 WARN/FAULT、電壓 ≤42.0 V 即停該臂、置中性、記錄並按不採納方向匯報（異常不自行改劑量，Step 2 觸發條件除外）。

@@ -356,3 +356,9 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - 預註冊 spec §38/plan §34 先 commit+push+issue #4 留言，再 TDD `tools/test_h_delay.py` RED→GREEN、全量主機、編譯記 SHA、SWD 燒錄 smoke（clamp/默認讀回）。
 - ABAB 12 批（6/臂）Chi50+panel+Small 各一輪/批，A hdelay:0/B −300，中繼計分、TF rotate/輪、BMS/批、legs.csv 來源 `small-chi-h-align`；Step 2 條件劑量 −150/−450 觸發寫死於 spec §38.2。
 - 判定 §12：主判 Chi50 spread/|H−V| 中位改善＋保護 panel/Small/V 平滑全過→燒默認+複核批；否則保持 0 還原。報告中文逐腿/段號/固件 SHA，commit+issue #4+push+遠端逐字節核對，板中性不關機。
+
+## 35. Chi100 提前量縮放執行（2026-12-15 用戶拍板三項全做之③；預註冊見 spec §39）
+- 離線：1240 腿速度分檔（offline.py）→Chi100 上行 T−V −852 系統性、計劃器複算 leadT +567/vT 57.9 機制、預算 B tdelay=−600（extend 後、門控 V 上行+dv<6000+H 路徑≥4000+T 路徑≥150+pct>50）。
+- 預註冊 spec §39/plan §35 先 commit+push+issue #4 留言，再 TDD `tools/test_t_delay.py` RED→GREEN、全量主機、編譯記 SHA、SWD 燒錄 smoke（clamp/默認讀回，回滾 f1ee76a5…）。
+- ABAB 12 批（6/臂）Chi100+Chi50+panel 各一輪/批，A tdelay:0/B −600，中繼計分、TF rotate/批、BMS/批、legs.csv 來源 `chi100-lead-scale`；Step 2 條件劑量 −900/−300 觸發寫死於 spec §39.2。
+- 判定 §12：主判 Chi100 上行 spread/T−V 中位改善＋保護 Chi50/panel/V 平滑全過→燒默認+複核批；否則保持 0 還原。報告中文逐腿/段號/固件 SHA＋三項總報告，commit+issue #4+push+遠端逐字節核對，板中性不關機。
