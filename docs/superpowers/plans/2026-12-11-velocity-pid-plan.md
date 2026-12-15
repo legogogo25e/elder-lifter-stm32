@@ -350,3 +350,9 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **TDD**：runtime `vdownbias` 默認 0（關=tick 等效，鉗制 0..120），門控相位內 V 下行且 dv<6000 授予 terminal 資格、cut 閾值加 bias；`tools/test_v_down_bias.py` RED→GREEN，全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認＋clamp。
 4. **ABAB**：12 批交替（A vdownbias0，B vdownbias10；純開機默認共同配置），每批 Chi50 連跑兩輪（計分第二輪上行）＋panel 一輪保護，segment-per-test、中繼計分、BM 缺口作廢重跑；逐腿入 legs.csv 來源 `chi50-start-delay` 標第二輪口徑；Step 2 條件劑量（5 或 40，觸發照 spec §37.2 寫死，8 批）；採納判定與 kill 照 spec §37.2（§12 主判＋中介量＋保護全過燒默認複核，否則還原默認固件）。
 5. **交付**：報告 `docs/superpowers/measurements/2026-12-15-chi50-start-delay.md`（中文逐批逐腿表、log 段號、固件 SHA、抽查/全查、未測項），commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；tools/__pycache__/ 不入庫；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
+
+## 34. Small/Chi H 對齊執行（2026-12-15 用戶拍板三項全做之②；預註冊見 spec §38）
+- 離線：1162 腿分解（offline1-4.py）→Chi50 系統性早到入門、Small 散布證偽門外、panel 電壓漂移門外、Chi30 pct 門外；劑量預算 d≈200 停穩移位、B 劑量 hdelay=−300（extend 後）。
+- 預註冊 spec §38/plan §34 先 commit+push+issue #4 留言，再 TDD `tools/test_h_delay.py` RED→GREEN、全量主機、編譯記 SHA、SWD 燒錄 smoke（clamp/默認讀回）。
+- ABAB 12 批（6/臂）Chi50+panel+Small 各一輪/批，A hdelay:0/B −300，中繼計分、TF rotate/輪、BMS/批、legs.csv 來源 `small-chi-h-align`；Step 2 條件劑量 −150/−450 觸發寫死於 spec §38.2。
+- 判定 §12：主判 Chi50 spread/|H−V| 中位改善＋保護 panel/Small/V 平滑全過→燒默認+複核批；否則保持 0 還原。報告中文逐腿/段號/固件 SHA，commit+issue #4+push+遠端逐字節核對，板中性不關機。
