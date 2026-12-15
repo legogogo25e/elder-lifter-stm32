@@ -1316,6 +1316,20 @@ float Actuator_Get_V_Down_Bias(void){ return cc_v_down_bias; }
 void Actuator_Set_V_Down_Bias(float v){
   cc_v_down_bias=b1_clamp(v,0.0f,120.0f);
 }
+/* Runtime vdownbias gate selector (2026-12-15, spec Sec.40, Refs #4):
+   0 = Sec.37 dv<6000 cliff gate (tick-equivalent adopted behaviour);
+   1 = mechanism gate: V-down approach whose V final-leg delta
+   (target - ph_final_leg_start[0]) >= -100 counts (reversed / zero /
+   sub-tolerance final leg), where normal terminal eligibility is
+   absent during approach regardless of dv (holdout Moon dv=6224 /
+   Siu dv=7788 final-leg delta 0 reproduced hard-bottom landing
+   err -90/-94 under the cliff gate). Dose unchanged. Setter clamp
+   0..1. Runtime: debug `vdownmech:` (+ `?`, `pid:1`). */
+static float cc_v_down_mech = 1.0f; /* adopted default 2026-12-15 ABAB spec Sec.40: Moon/Siu down err_v median -92->+43.5, hard-bottom 12/12->0/12, CUT rem median -46->+91, Chi50/panel non-inferior, 49.19-49.44 V no-load */
+float Actuator_Get_V_Down_Mech(void){ return cc_v_down_mech; }
+void Actuator_Set_V_Down_Mech(float v){
+  cc_v_down_mech=b1_clamp(v,0.0f,1.0f);
+}
 /* Runtime H reference advance (2026-12-11, spec Sec.17, Refs #4):
    panel-up H settle is bound by the terminal cap-zone traversal
    (4.36-4.66 s, cap-bound on every BM sample; zone entry identical
@@ -2134,11 +2148,19 @@ static void ph_update_ref(uint32_t now){
    in the final direction with small rem (panel1 down: V ahead of
    reference reached the target before the reference final leg
    and drove to the 0 limit because cap/cut were leg-gated). */
+/* Sec.37/40 shared vdownbias gate (eligibility + cut bias sites):
+   gate type by cc_v_down_mech; rem window checked by caller for
+   eligibility, bias site is rem-independent as in Sec.37. */
+static uint8_t cc_v_down_gate_open(void){
+  if(cc_v_down_mech>=0.5f)
+    return (vertical_actuator.target_position-ph_final_leg_start[0]>=-100.0f)?1:0;
+  return (ph_plan.dv<6000.0f)?1:0;
+}
 static uint8_t ph_terminal_eligible(int i, float dir, float rem_along){
   if(!ph_active) return 1;
-  /* Sec.37: gated short-dv V-down eligibility (final-leg direction
-     reversal otherwise blocks cap/cut for the whole approach). */
-  if(i==0 && dir<0 && cc_v_down_bias>0.0f && ph_plan.dv<6000.0f
+  /* Sec.37/40: gated V-down eligibility (final-leg reversal / zero
+     leg otherwise blocks cap/cut for the whole approach). */
+  if(i==0 && dir<0 && cc_v_down_bias>0.0f && cc_v_down_gate_open()
      && rem_along>=-100.0f && rem_along<=2000.0f) return 1;
   if(ph_final_leg[i]) return 1;
   if((int)dir!=ph_final_dir[i]) return 0;
@@ -2283,7 +2305,7 @@ static float b1_axis_duty(int i, float progress){
   float bias=(i==0)?(dir>0?CC_V_UP_BIAS:CC_V_DOWN_BIAS*cc_v_scale()):((i==1)?((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS):3);
   /* Sec.37: gated V-down extra cut bias (same gate as eligibility;
      outside the gate and at 0 the formula is tick-equivalent). */
-  if(i==0 && dir<0 && cc_v_down_bias>0.0f && ph_active && ph_plan.dv<6000.0f) bias+=cc_v_down_bias;
+  if(i==0 && dir<0 && cc_v_down_bias>0.0f && ph_active && cc_v_down_gate_open()) bias+=cc_v_down_bias;
   float cut_thresh=v_along*coast_t+bias;
   /* Sec.36: gated fixed-rem T cut replaces the v-lottery threshold
      only for T inside the long-phase geometry; else formula. */
@@ -2843,5 +2865,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f hdelay=%.0f tdelay=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_H_Delay(), Actuator_Get_T_Delay());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f tdelay=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_T_Delay());
 }

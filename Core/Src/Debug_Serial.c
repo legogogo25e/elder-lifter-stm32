@@ -756,6 +756,20 @@ float temp_float;
 			printf("set vdownbias %.0f \n", Actuator_Get_V_Down_Bias());
 			return len;
 		}
+		if((len>=10)&&(strncmp((char*)rx_data,"vdownmech?",10)==0))
+		{
+			printf("vdownmech %.0f \n", Actuator_Get_V_Down_Mech());
+			return len;
+		}
+		if(Extract_Keyword("vdownmech:",&temp_float, rx_data))
+		{
+			/* vdownmech (spec Sec.40): vdownbias gate selector,
+			   0=dv<6000 cliff gate, 1=mechanism gate
+			   (final-leg delta>=-100); setter clamps 0..1. */
+			Actuator_Set_V_Down_Mech(temp_float);
+			printf("set vdownmech %.0f \n", Actuator_Get_V_Down_Mech());
+			return len;
+		}
 		if((len>=7)&&(strncmp((char*)rx_data,"hdelay?",7)==0))
 		{
 			printf("hdelay %.0f \n", Actuator_Get_H_Delay());

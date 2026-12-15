@@ -86,7 +86,10 @@ class TestSource(unittest.TestCase):
     def test_eligibility_gate_site(self):
         elig = SRC.split("static uint8_t ph_terminal_eligible")[1][:900]
         self.assertIn("cc_v_down_bias>0.0f", elig)
-        self.assertIn("ph_plan.dv<6000.0f", elig)
+        # Sec.40: gate predicate factored into cc_v_down_gate_open
+        # (old dv<6000 cliff retained as vdownmech=0 mode)
+        self.assertIn("cc_v_down_gate_open()", elig)
+        self.assertIn("ph_plan.dv<6000.0f", SRC)
         self.assertIn("i==0", elig)
         self.assertIn("dir<0", elig)
 

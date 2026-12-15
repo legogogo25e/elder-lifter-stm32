@@ -117,6 +117,8 @@ float Actuator_Get_T_Cut_Rem(void);
 void Actuator_Set_T_Cut_Rem(float value);
 float Actuator_Get_V_Down_Bias(void);
 void Actuator_Set_V_Down_Bias(float value);
+float Actuator_Get_V_Down_Mech(void);
+void Actuator_Set_V_Down_Mech(float value);
 float Actuator_Get_H_Delay(void);
 void Actuator_Set_H_Delay(float value);
 float Actuator_Get_T_Delay(void);
