@@ -783,6 +783,19 @@ float temp_float;
 			printf("set hdelaydn %.2f \n", Actuator_Get_H_Delay_Dn());
 			return len;
 		}
+		if((len>=10)&&(strncmp((char*)rx_data,"trimscale?",10)==0))
+		{
+			printf("trimscale %.0f \n", Actuator_Get_Trim_Scale());
+			return len;
+		}
+		if(Extract_Keyword("trimscale:",&temp_float, rx_data))
+		{
+			/* trimscale (spec Sec.42): axis_trim dose scaling
+			   selector, 0=fixed dose, 1=f, 2=f*f; clamp 0..2. */
+			Actuator_Set_Trim_Scale(temp_float);
+			printf("set trimscale %.0f \n", Actuator_Get_Trim_Scale());
+			return len;
+		}
 		if((len>=11)&&(strncmp((char*)rx_data,"hdelaycont?",11)==0))
 		{
 			printf("hdelaycont %.0f \n", Actuator_Get_H_Delay_Cont());

@@ -124,7 +124,7 @@ class HAdvancePolicyTest(unittest.TestCase):
         self.near("panelUpB", "axisH", self.val("panelUpA", "axisH") - 450, 2)
         self.near("panelUpB", "axisV", self.val("panelUpA", "axisV"), 2)
         self.near("panelUpB", "axisT", self.val("panelUpA", "axisT"), 2)
-        self.near("panelUpB", "vH", 933, 5)
+        self.near("panelUpB", "vH", 910, 5)  # trimscale=1 default (Sec.42) lengthens axisH
         self.near("panelUpB", "vV", self.val("panelUpA", "vV"), 2)
 
     def test_other_geometries_gated_off(self):

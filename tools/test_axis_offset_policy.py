@@ -75,7 +75,7 @@ class AxisOffsetPolicyTest(unittest.TestCase):
 
     def test_chi_up100_and_30_trim_applied(self):
         self.near("chiUp100", "leadV", -416, 1)
-        self.near("chiUp100", "leadT", 567, 150)  # +100 ttrim default
+        self.near("chiUp100", "leadT", 275, 150)  # trimscale=1 adopted (Sec.42): pct100 f=0.5, T trim 584->292
         self.near("chiUp30", "leadV", -416, 1)
         self.near("chiUp30", "leadT", -954, 120)  # +100 ttrim default
         # leadH: pre-change -1463 included the v3 H comp (+228 at
@@ -88,10 +88,10 @@ class AxisOffsetPolicyTest(unittest.TestCase):
         # (v3 removal does not touch these geometries: comp gate was
         # off there too). Values from test_phase_policy.py.
         self.near("panelUp50", "leadV", 0, 1)
-        self.near("panelUp50", "leadH", 2626, 80)  # +450 htrim +450 hadv defaults
+        self.near("panelUp50", "leadH", 2322, 80)  # trimscale=1 (Sec.42): htrim 450->146, +450 hadv
         self.near("panelUp50", "t_phase", 14871, 120)  # extend +450 htrim
         self.near("panelDn50", "leadV", 0, 1)
-        self.near("panelDn50", "leadH", 3544, 80)  # +450 htrim
+        self.near("panelDn50", "leadH", 3240, 80)  # +146 scaled htrim (Sec.42)
         self.near("chiDn50", "leadV", 0, 1)
         self.near("chiDn50", "leadH", 3605, 80)  # +450 htrim-300 hdelay (Sec.38)
         self.near("smallUp50", "leadV", 0, 1)

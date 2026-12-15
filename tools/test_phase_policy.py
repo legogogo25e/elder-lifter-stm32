@@ -126,14 +126,14 @@ class PhasePolicyTest(unittest.TestCase):
         # defaults (Sec.35); t_phase extends by htrim only
         # (hadv post-extend), vH 933 = hadv-advanced H ref.
         self.near("panelUp50", "t_raw", 12696, 30)
-        self.near("panelUp50", "leadH", 2626, 80)
+        self.near("panelUp50", "leadH", 2322, 80)  # trimscale=1 (Sec.42): htrim 450->146
         self.near("panelUp50", "t_phase", 14871, 120)
         self.near("panelUp50", "vV", 812, 12)
-        self.near("panelUp50", "vH", 933, 5)
+        self.near("panelUp50", "vH", 910, 5)  # trimscale=1 axisH lengthened
         self.assertEqual(self.r["panelUp50"]["degen"], "0")
 
     def test_panel_down_and_chi(self):
-        self.near("panelDn50", "leadH", 3544, 80)  # 3094+450 htrim (hadv gated off down)
+        self.near("panelDn50", "leadH", 3240, 80)  # 3094+146 scaled htrim (Sec.42, hadv gated off down)
         self.near("chiUp50", "t_raw", 5079, 30)
         # Chi up H terminal leg 0: no cap delay, H is delayed
         # (negative lead), phase not extended. Axis-offset trim
@@ -156,7 +156,7 @@ class PhasePolicyTest(unittest.TestCase):
 
     def test_anchor_tau_and_ref(self):
         # H reaches 0 at tau ~6.69 s (RED section 3, raw window).
-        self.near("panelUp", "tauHwp2", 6455, 60)  # hadv-advanced H ref (Sec.35 default)
+        self.near("panelUp", "tauHwp2", 6615, 60)  # hadv + trimscale=1 (Sec.42) H ref
 
     def test_frozen_params_retained(self):
         for token in ("CC_V_DOWN_LOW 14.0f", "CC_H_POS_LOW 13.0f",

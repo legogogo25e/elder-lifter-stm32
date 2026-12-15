@@ -125,18 +125,21 @@ class LeadTrimPolicyTest(unittest.TestCase):
         self.near("chiUp1", "axisT", self.val("chiUp0", "axisT") - 100, 2)
 
     def test_panel_up_trim_extends_phase(self):
-        self.near("panelUp1", "leadH", self.val("panelUp0", "leadH") + 450, 2)
+        # trimscale=1 adopted (Sec.42): panel f=0.325, eff htrim
+        # 450->146 post-extend; extend still computed pre-scale.
+        self.near("panelUp1", "leadH", self.val("panelUp0", "leadH") + 146, 2)
         self.near("panelUp1", "extend", self.val("panelUp0", "extend") + 450, 2)
         self.near("panelUp1", "t_phase", self.val("panelUp0", "t_phase") + 450, 2)
-        self.near("panelUp1", "axisH", self.val("panelUp0", "axisH"), 2)
+        self.near("panelUp1", "axisH", self.val("panelUp0", "axisH") + 304, 2)
         self.near("panelUp1", "axisV", self.val("panelUp0", "axisV") + 450, 2)
-        self.near("panelUp1", "axisT", self.val("panelUp0", "axisT") + 350, 2)
+        self.near("panelUp1", "axisT", self.val("panelUp0", "axisT") + 418, 2)  # ttrim 100->32 scaled
         self.assertLess(self.val("panelUp1", "vV"), self.val("panelUp0", "vV"))
 
     def test_down_geometries_relative_shift(self):
-        for row in ("panelDn", "chiDn"):
-            self.near(row + "1", "leadH", self.val(row + "0", "leadH") + 450, 2)
-            self.near(row + "1", "leadT", self.val(row + "0", "leadT") + 100, 2)
+        # trimscale=1 (Sec.42): panel f=0.325 scaled, Chi f=1 full dose
+        for row, dh, dt in (("panelDn", 146, 32), ("chiDn", 450, 100)):
+            self.near(row + "1", "leadH", self.val(row + "0", "leadH") + dh, 2)
+            self.near(row + "1", "leadT", self.val(row + "0", "leadT") + dt, 2)
 
 
 if __name__ == "__main__":

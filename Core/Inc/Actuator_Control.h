@@ -127,6 +127,8 @@ float Actuator_Get_H_Delay_Dn(void);
 void Actuator_Set_H_Delay_Dn(float value);
 float Actuator_Get_T_Delay(void);
 void Actuator_Set_T_Delay(float value);
+float Actuator_Get_Trim_Scale(void);
+void Actuator_Set_Trim_Scale(float value);
 /* Runtime H reference advance (spec 2026-12-11 Sec.17): extra H
    lead ms applied after extend (not into extend), gated to V-up
    with H terminal leg >=1400 counts; default 450 adopted
