@@ -1242,6 +1242,25 @@ float Actuator_Get_H_Gated_Trim(void){ return cc_h_gated_trim_ms; }
 void Actuator_Set_H_Gated_Trim(float v){
   cc_h_gated_trim_ms=b1_clamp(v,-800.0f,0.0f);
 }
+/* Runtime gated H reference delay, mid-dv long-H-path class
+   (2026-12-15, spec Sec.38, Refs #4): Chi50 H settles early
+   systematically across 50.2-51.5 V (up H-V modal -292 ms, down
+   median ~-450 ms; htrim450 calibrated at 49.15-49.75 V
+   over-advances this class), while Small is scatter-dominated
+   (fixed dose falsified offline), panel up is late and
+   voltage-drifting, Chi30 up is late. hdelay is added to H eff
+   lead AFTER extend is computed (hadv position) only for
+   dv<6000 AND H path>=4000 AND pct>=50, so V/T references and
+   t_phase are tick-unchanged (V smoothness first; pre-extend
+   placement would shrink extend and speed the V reference on
+   Chi down). Default -300 adopted 2026-12-15 (0=off tick-equivalent, retained as runtime override); setter clamp
+   -600..0 (delay only). Runtime: debug `hdelay:` (+ `?`,
+   `pid:1`). */
+static float cc_h_delay_ms = -300.0f; /* adopted default 2026-12-15 ABAB, spec Sec.38: Chi50 spread median 401->278 ms, |H-V| median 295->100, panel/Small protection passed, safety gates pass, 49.95-50.15 V no-load */
+float Actuator_Get_H_Delay(void){ return cc_h_delay_ms; }
+void Actuator_Set_H_Delay(float v){
+  cc_h_delay_ms=b1_clamp(v,-600.0f,0.0f);
+}
 /* Runtime gated fixed-rem T terminal cut (2026-12-14, spec Sec.36,
    Refs #4): panel T-V left tail is a cut-threshold lottery -- the
    T cut condition rem<=v*0.15+3 uses single-tick v (b1_vel=dx10),
@@ -1526,6 +1545,10 @@ static uint8_t ph_plan_compute(const float start[3], const float wp[][3],
     /* H reference advance (spec Sec.17): after extend, gated. */
     if(term_dir[0]>0 && legdist[1]>=1400.0f)
       eff[1]=b1_clamp(eff[1]+cc_h_advance_ms,-2000.0f,5200.0f);
+    /* Gated H delay (spec Sec.38): after extend, mid-dv
+       long-H-path >=50% class only; V/T unchanged. */
+    if(out->dv<6000.0f && out->path[1]>=4000.0f && pct>=50.0f)
+      eff[1]=b1_clamp(eff[1]+cc_h_delay_ms,-2000.0f,5200.0f);
     out->lead_ms[0]=eff[0];
     out->lead_ms[1]=eff[1];
     out->lead_ms[2]=eff[2];
@@ -2797,5 +2820,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f hdelay=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_H_Delay());
 }

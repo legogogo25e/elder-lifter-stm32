@@ -67,7 +67,7 @@ class AxisOffsetPolicyTest(unittest.TestCase):
 
     def test_chi_up50_trim_applied(self):
         self.near("chiUp50", "leadV", -416, 1)
-        self.near("chiUp50", "leadH", -825, 100)  # -1275+450 htrim default (Sec.35)
+        self.near("chiUp50", "leadH", -1125, 100)  # -1275+450 htrim-300 hdelay defaults (Sec.35/38)
         self.near("chiUp50", "leadT", -152, 100)  # -252+100 ttrim default (Sec.35)
         self.near("chiUp50", "t_phase", 5079, 60)  # extend stays 0
         self.near("chiUp50", "axisV", 5495, 60)    # t_phase + 416
@@ -93,7 +93,7 @@ class AxisOffsetPolicyTest(unittest.TestCase):
         self.near("panelDn50", "leadV", 0, 1)
         self.near("panelDn50", "leadH", 3544, 80)  # +450 htrim
         self.near("chiDn50", "leadV", 0, 1)
-        self.near("chiDn50", "leadH", 3905, 80)  # +450 htrim
+        self.near("chiDn50", "leadH", 3605, 80)  # +450 htrim-300 hdelay (Sec.38)
         self.near("smallUp50", "leadV", 0, 1)
 
 if __name__ == "__main__":

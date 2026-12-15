@@ -139,13 +139,14 @@ class PhasePolicyTest(unittest.TestCase):
         # (negative lead), phase not extended. Axis-offset trim
         # (2026-12-10, supersedes the v3 start/stop comp):
         # no-comp solve ~-1216, minus trim 68 -> ~-1284, plus
-        # adopted htrim default 450 (Sec.35) -> ~-834.
-        self.near("chiUp50", "leadH", -834, 100)
+        # adopted htrim default 450 (Sec.35) -> ~-834, plus adopted
+        # hdelay default -300 (Sec.38) -> ~-1134.
+        self.near("chiUp50", "leadH", -1134, 100)
         self.near("chiUp50", "t_phase", 5079, 60)
         # Axis-offset trim lengthens the V reference by 416 ms:
         # vV 772 -> ~714 (constant-speed slowdown, spec section 4.2).
         self.near("chiUp50", "vV", 714, 25)
-        self.near("chiDn50", "leadH", 3905, 80)  # 3455+450 htrim; terminal leg 4568
+        self.near("chiDn50", "leadH", 3605, 80)  # 3455+450 htrim-300 hdelay (Sec.38); terminal leg 4568
 
     def test_degenerate_d4(self):
         self.assertEqual(self.r["smallDn50"]["degen"], "1")  # Traw 1.56 s

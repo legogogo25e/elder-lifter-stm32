@@ -756,6 +756,20 @@ float temp_float;
 			printf("set vdownbias %.0f \n", Actuator_Get_V_Down_Bias());
 			return len;
 		}
+		if((len>=7)&&(strncmp((char*)rx_data,"hdelay?",7)==0))
+		{
+			printf("hdelay %.0f \n", Actuator_Get_H_Delay());
+			return len;
+		}
+		if(Extract_Keyword("hdelay:",&temp_float, rx_data))
+		{
+			/* hdelay (spec Sec.38): gated H reference delay ms,
+			   mid-dv long-H-path >=50% class only; default 0=off,
+			   setter clamps -600..0. */
+			Actuator_Set_H_Delay(temp_float);
+			printf("set hdelay %.0f \n", Actuator_Get_H_Delay());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);

@@ -113,8 +113,8 @@ class LeadTrimPolicyTest(unittest.TestCase):
         self.near("panelUp0", "leadH", 1726, 80)
         self.near("panelUp0", "t_phase", 14421, 120)
         self.near("chiUp0", "leadV", -416, 1)
-        self.near("chiUp0", "leadH", -1284, 100)
-        self.near("chiDn0", "leadH", 3455, 80)
+        self.near("chiUp0", "leadH", -1584, 100)  # -1284-300 hdelay default (Sec.38)
+        self.near("chiDn0", "leadH", 3155, 80)  # 3455-300 hdelay default (Sec.38)
 
     def test_chi_up_trim_pure_h_t_shift(self):
         self.near("chiUp1", "leadH", self.val("chiUp0", "leadH") + 450, 2)
