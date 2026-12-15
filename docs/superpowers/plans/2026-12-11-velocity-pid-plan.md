@@ -342,3 +342,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 3. **TDD**：runtime `tcutrem` 默認 0（關=現行公式，鉗制 0..8），長相位門（dv≥8000 且 t_raw≥9000）內 T cut 閾值改固定 rem，門外不變；`tools/test_t_cutrem.py` RED→GREEN（門內/門外/默認等效/鉗制/命令 pid），全量主機零新失敗；編譯記 SHA（Arm 13.3.1 入 PATH，大小異常即停）、SWD 燒錄 smoke 讀回 tcutrem=0＋全部開機默認。
 4. **ABAB**：12 批 panel+Chi50 交替（A tcutrem0，B tcutrem4；純開機默認共同配置），逐腿 spread/T−V/H−V/cut rem/err_t/V 平滑/落點/卡頓/電壓入 legs.csv 來源 `t-cutrem`；主判 panel T−V IQR 收窄≥20%＋左尾 min≥−650＋|中位|不增且不越+200＋B 早 cut 子群 0 腿，保護 Chi 惡化≤100 ms＋安全門＋無新增 HOLD/REDRIVE/WARN/FAULT；採納與 kill 照 spec §36.2（§12 全過燒默認 4 複核 1 批，否則保持 0；n=6/臂邊界標不確定性）。
 5. **交付**：證據續加 `t-scatter-2026-12-14/`，報告草稿段落更新 report-section.md（中文逐腿表＋判定），commit 代碼+測試+spec/plan Refs #4+push+遠端逐字節 diff＋issue #4 留言；tools/__pycache__/ 不入庫；置中性不關機，tcutrem 保持判定後默認。L4/final/帶載不跑，TF 全量不拉。
+
+## 33. Chi50 上行起步延遲修復執行（2026-12-15 用戶批准立項；預註冊見 spec §37）
+
+1. **離線診斷＋實碼核查先行**：起點 V=0⇔delay 500–601（9/9）、80–153⇔≤400（251/251）；實碼核 Chi 下行最終腿 88→89 方向反轉令 terminal cap/cut 不合資格、V 驅到硬底 stall DONE，單調 bias 無效，修復須門控授予資格＋bias（證據 `chi50-start-delay-2026-12-15/diagnosis.md`）。
+2. **預註冊先行**：spec §37＋本節 commit+push+遠端逐字節 diff 後才改代碼。回滾 bin 38fa5005…（113,012 B）保留。
+3. **TDD**：runtime `vdownbias` 默認 0（關=tick 等效，鉗制 0..120），門控相位內 V 下行且 dv<6000 授予 terminal 資格、cut 閾值加 bias；`tools/test_v_down_bias.py` RED→GREEN，全量主機零新失敗；編譯記 SHA、SWD 燒錄 smoke 讀回默認＋clamp。
+4. **ABAB**：12 批交替（A vdownbias0，B vdownbias10；純開機默認共同配置），每批 Chi50 連跑兩輪（計分第二輪上行）＋panel 一輪保護，segment-per-test、中繼計分、BM 缺口作廢重跑；逐腿入 legs.csv 來源 `chi50-start-delay` 標第二輪口徑；Step 2 條件劑量（5 或 40，觸發照 spec §37.2 寫死，8 批）；採納判定與 kill 照 spec §37.2（§12 主判＋中介量＋保護全過燒默認複核，否則還原默認固件）。
+5. **交付**：報告 `docs/superpowers/measurements/2026-12-15-chi50-start-delay.md`（中文逐批逐腿表、log 段號、固件 SHA、抽查/全查、未測項），commit Refs #4+push+遠端逐字節 diff＋issue #4 留言；tools/__pycache__/ 不入庫；置中性不關機。L4/final/帶載不跑，TF 全量不拉。
