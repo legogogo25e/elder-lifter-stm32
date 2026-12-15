@@ -770,6 +770,20 @@ float temp_float;
 			printf("set hdelay %.0f \n", Actuator_Get_H_Delay());
 			return len;
 		}
+		if((len>=7)&&(strncmp((char*)rx_data,"tdelay?",7)==0))
+		{
+			printf("tdelay %.0f \n", Actuator_Get_T_Delay());
+			return len;
+		}
+		if(Extract_Keyword("tdelay:",&temp_float, rx_data))
+		{
+			/* tdelay (spec Sec.39): speed/geometry-gated T
+			   reference delay ms, V-up >50% class only;
+			   default 0=off, setter clamps -900..0. */
+			Actuator_Set_T_Delay(temp_float);
+			printf("set tdelay %.0f \n", Actuator_Get_T_Delay());
+			return len;
+		}
 		if(Extract_Keyword("vkp:",&temp_float, rx_data))
 		{
 			printf("set vertical kp %.1f \n",temp_float);
