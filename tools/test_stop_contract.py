@@ -186,6 +186,8 @@ class TestStopWiring(unittest.TestCase):
 
     def test_motor_last_defense(self):
         self.assertIn("Actuator_Output_Authorized", MOTOR)
+        pwm = MOTOR[MOTOR.index("void Motor_PWM_output"):]
+        self.assertIn("Actuator_Output_Authorized(LATCH_MOTOR", pwm)
         self.assertIn("Actuator_Output_Authorized", HDR)
 
     def test_panel_opcode6_real_stop_opcode2_gated(self):

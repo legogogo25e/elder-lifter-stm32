@@ -264,6 +264,12 @@ int8_t Motor_Get_Output(uint8_t motor_id)
 
 void Motor_PWM_output(uint16_t pwm1, uint16_t pwm2, uint16_t pwm3, uint16_t pwm4)
 {
+    /* Sec.51: direct PWM API gated per channel (CCR1=TILT,
+       CCR2=VER, CCR3=LATCH, CCR4=HOR); unauthorized -> 0. */
+    if(!Actuator_Output_Authorized(TILT_MOTOR, pwm1?1:0)) pwm1=0;
+    if(!Actuator_Output_Authorized(VER_MOTOR, pwm2?1:0)) pwm2=0;
+    if(!Actuator_Output_Authorized(LATCH_MOTOR, pwm3?1:0)) pwm3=0;
+    if(!Actuator_Output_Authorized(HOR_MOTOR, pwm4?1:0)) pwm4=0;
     TIM3->CCR1 = TIM3->ARR*pwm1/100;
     TIM3->CCR2 = TIM3->ARR*pwm2/100;
     TIM3->CCR3 = TIM3->ARR*pwm3/100;
