@@ -1400,3 +1400,42 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 ### 52.3 回歸集（寫死，假 PASS 或已知 FAIL 降級即停並報告）
 
 完整 PASS、已知 FAIL（落點/spread/delay 超門）、只有截斷（無 fin）→INCONCLUSIVE、先硬違規再截斷→FAIL 保留、缺第三軸 settle→INCONCLUSIVE、真單軸 vacuous→可 PASS 且明示、CV 19 樣本→INCONCLUSIVE／20 樣本→可判、跨窗 pause→FAIL、hold 有段缺樣本→INCONCLUSIVE、home 卡停未開始 up→home_result 明示＋整輪 INCONCLUSIVE。
+
+## 53. Freshness 量測鏈（第 1 項，只觀測）：預註冊（2026-12-16 晚全修第 1 項派工；實施前寫死）
+
+**一句話：基線 HEAD 384c7c4、板上固件 a4784c2e（停車契約板測 PASS，TF3232）、板靜止約 508/973/198 輸出 0 約 46.92 V、掛載 30 kg（用戶 2026-12-16 22:39 提供；最高負載 80 kg 本項不測，掛點/姿態未記錄；此前帶載結論 hfloor 門檻 20–21、ABAB、停車驗證全部係 30 kg 工況）、未關機、不卸/不掛負載（加卸須用戶操作）。本項只加觀測：每軸接受幀序號＋接收時間戳到控制層快照、PWM 最後 CCR 軟件寫零邊沿、電壓來源/品質/age、負載記錄欄、固定大小可關閉事件記錄；唔介入控制/gate/FAULT/輪詢節律/PWM 策略/STOP 授權，唔跳第 2 項。**
+
+### 53.1 草案修訂及理由（草案 `elder-lifter-freshness-prereg-draft.md` 為基礎）
+
+1. 負載欄由「未知」改「30 kg、掛點/姿態未記錄、最高 80 kg」：用戶 22:39 新提供，唔再標未知，掛點仍唔估。
+2. 觸及 Encoder/Motor/BMS/Debug_Serial 最小觀測 hook：AGENTS §1 一般只改 Actuator_Control，但接受幀/PWM 邊沿/BMS 時間戳物理上喺嗰啲模組；本項派工授權只限觀測 hook，控制邏輯逐行不變，diff 逐檔審。
+3. 診斷開（`fresh:1`，採納後默認）時抑制既有逐幀 POLL printf，改 10 Hz FR 快照行（跟 BM 同 debug 門）＋聚合直方圖：理由係控制路徑唔加阻塞 printf 嘅硬要求——POLL 現行約 45 行/秒阻塞打印，FR 10 行/秒且聚合保留分佈；診斷關（`fresh:0`）恢復 POLL、停 FR/ring/分類，用 B-off 分離固定成本（序號/時間戳發佈）與記錄成本。POLL 抑制屬診斷打印策略，A/B 量測其節律影響，明示唔冒充零改動。
+4. 分佈用聚合（count/sum/max＋8 桶直方圖）而非逐幀記錄：RAM 預算（data+bss 17408 B／20 KB，連 heap/stack 餘約 1.5 KB）同 flash 餘約 5.8 KB 唔容逐幀存儲；ring 固定 64 條（cyc/code/val 三陣列約 640 B），構建後 RAM 餘量 <512 B 則預先聲明降至 32 條。
+5. 斷流門檻寫死 250 ms（約 3.8× 名義 66 ms 間隔；BMS 查詢 pause 編碼器 0.5 s 會觸發，屬真實觀測唔豁免）；電壓 stale 門檻 70 s（BMS 只喺開機/電壓 0 時 1 Hz/靜止 1 min 查詢，運動中 age 增長屬事實）。
+
+### 53.2 觀測定義（寫死）
+
+- 時間域：DWT CYCCNT 原生 32-bit cycle，差值先以 unsigned 32-bit 相減再除 72 換 us，禁止先除後當 us 回繞。接收時刻＝handler 接受時刻（完整回包過既有 driver 條件 M1/M3/CRC/byte-count、更新 Value 同一刻發佈 seq/recv_cyc/value），標 `proxy_handler_accept`，唔冒充 UART 硬件到達；請求時刻＝DMA 發送呼叫刻，標 proxy。reply latency＝recv−req；frame interval＝同軸相鄰接受幀 recv 差；reply-age＝控制 tick 快照刻 − 最新接受幀 recv。
+- 控制快照（10 Hz Update 內、gate feed 後）：每軸 tick(HAL ms)/K(快照序號)/frame seq/recv age us/分類/gate 結果。分類互斥：`NEVER_SEEN`(seq=0)、`NEW_CHANGED`、`NEW_SAME_VALUE`（新幀同值＝觀測位置不變，唔證明物理靜止）、`REREAD`（同幀重讀，age 繼續增長）、`STALE`（age>250 ms，優先於 REREAD 標示並計斷流事件）、gate 結果獨立欄：accepted/rejected(reason 1–4)/init/fault。seq 跳增 >1 計 snapshot-missed 幀數（掉樣）。
+- 拒收分型計數（累計，`fresh:3` 清零聚合/ring/計數）：driver framing、M1 range、M3 slew、control gate reason1–4；ring 事件只記拒收/stale 起始/PWM 寫零邊沿/電壓更新/診斷切換，溢位計數，計數器為權威、ring 為 best-effort。
+- PWM 邊沿：每路（V/H/T/LATCH）最後 CCR 由非零轉零嘅軟件邊沿：motor、來源（Set_Output/Stop/PWM_output/Limiter）、command 刻、CCR 寫入刻（VER 路徑 HAL_Delay(50) 在 CCR 寫零前，兩刻分開記）、次數；重複零唔記。電氣停止未量引腳，標 `electrical=unknown`，唔當真值。
+- 電壓：來源 BMS UART2、seq、recv age、值（centivolt 整數）、品質 `NEVER`/`UNTRUSTED_NO_CRC`/`UNTRUSTED_NO_CRC_STALE`（BMS_CheckCRC 為未實施 stub，永不標可信）；缺證據唔插補，舊值連 age 一齊報。
+- 負載欄：`load_kg=30 mount=unrecorded posture=unrecorded max_kg=80`，dump 同報告一致。
+- FR 行（10 Hz，整數欄）：`FR,tick,K,tick_int_us, V:seq,age_us,class,gate, H:..., T:..., pwm0_age_us(最近邊沿,無=-1),volt_cv,volt_age_s,volt_q,ring_ovf`；`fresh:2` dump 聚合（每軸 frames/lat mean+max/interval mean+max+hist/拒收分型/分類計數/missed、tick interval 聚合、PWM 邊沿表、電壓、負載欄、ring 內容）。控制路徑唔加阻塞 printf：FR 只喺既有 BM printf 點同頻輸出，ring/聚合只寫記憶體。
+
+### 53.3 TDD RED（實施前寫死，host 抽純邏輯塊）
+
+`tools/test_freshness.py` 抽 Actuator_Control.c FRESH BLOCK 純邏輯：首次未見、seq 回繞（0xFFFFFFFF→0 分類/掉樣）、CYCCNT 回繞差、新幀同值、同幀重讀 age 增長、gate 拒收分型、斷流 STALE 起始只記一次、ring 溢位計數/丟記錄、PWM 非零轉零（重複零唔記、command/CCR 兩刻）、欠電壓（NEVER/STALE/永不 trusted）、觀測唔改寫控制輸出/狀態（分類/ring 操作前後輸入結構逐欄不變＋接線斷言：fresh hook 唔寫 duty/plan/gate 狀態、POLL 抑制只由 fresh 旗控制）。RED 先行記錄失敗數，GREEN 後全量 host（含 test_stop_contract 11、test_scorer_evidence 11）；test_replay_gated 缺 fixture 5 項明列未覆蓋唔吞。
+
+### 53.4 板上 A/B（寫死）
+
+- 前置：身份/靜止輸出 0/pid 默認 segplan=1 happ=0 hfloor=24/電壓>42/無 FAULT 只讀確認；A bin a4784c2e 存檔 hash 核實（回滾用，唔用 STOP 修復前固件）；relay 3333/3335 listening（unit 消失由 canonical copy 恢復，唔開第二個；token 唔入報告/commit）；TF segment-per-test rotate，唔全量拉 TF（先問用戶）。
+- 臂：A=a4784c2e 同場；B=候選 `fresh:1`；B-off=同候選 `fresh:0`（歸因，唔入採納門）。凍結：30 kg 現有掛載/速度 50/50/pid 默認/軌跡 panel、Chi（含 home）、Small 整軌 repeat；每臂每軌跡 ≥3 輪，block 交錯 A-B-A-B-A-B（每 block 三軌跡各一輪），B-off 每軌跡 1 輪置最後 block 後；每輪 `fresh:3` 清聚合（B/B-off）、segment-per-test、relay 雙口徑 host panel_score.py 三態主判＋舊口徑並列、SCORE 交叉核對。
+- 非劣界：A 同場重複性先鎖後揭 B——A 三輪齊後先計 A 分佈並寫入 progress 鎖定界，之後先分析 B 數字。界公式預先寫死：tick interval p95 界＝A p95＋max(5 ms, A 輪間 p95 極差)；tick max 界＝A max＋max(20 ms, A 極差)；frame interval p95（A 由 POLL resp 差、B 由 hist 桶上界，口徑差明示）界＝A p95＋max(10 ms, A 極差)；reply-age p95（A 由 BM tick−最近 POLL tick proxy、B 由 FR age，口徑差明示）界＝A p95＋max(10 ms, A 極差)；BM 運動缺口 ≤200 ms 且 ≤A max＋50 ms。安全門：B 唔得新增 A 同軌跡無嘅 FAIL 門型、唔得新增 FAULT/stall/WARN 型、V 平滑門（delay_rev≤500、pause_rev=0、CV≤0.15、jerk≤950）唔得因 B 新增 FAIL；已知缺陷型（panel up spread_final、Small spread_final、Chi down err_h 散布）A/B 同型唔計惡化。scorer 三態假 PASS 即停；BM 缺口>200 ms/缺 SCORE/缺證據該輪 INCONCLUSIVE，容許重跑 1 次，再缺計入判定（B 缺證據唔判採納）。
+- 報表：每軸 reply-age/回包間距/位置更新間距（BM 位置變化間隔）/拒收分型/tick 間隔 n/p50/p95/max＋掉樣（missed/ring 溢位/BM 缺口）＋逐腿最差；逐腿表/TF 段號/固件 SHA/抽查全查明示。
+- 運動中 STOP 回歸（B 臂，Small up 運動中 `stop:1`）：解析後首 BM ≤100 ms 四路 OUT=0、8 s 零復活、遲到手動命令被拒、合法新計劃重啟 complete；另 B 靜止 stop 後四路手動拒抽查。停車契約唔破壞。
+- Kill 不變：FAULT/非預期位移/電壓≤42 V 停臂匯報；V 平滑第一；唔關機唔卸負載；長分析空檔每 ≤15 min 發無害 UART 續期。
+
+### 53.5 判定（寫死）
+
+節律超非劣界或安全門惡化或 STOP 回歸失敗 → 不採納：板上回滾 a4784c2e、記錄、唔帶入第 2 項。全部非劣＋安全門不惡化＋STOP PASS＋證據完整 → 採納：燒默認 `fresh:1`（診斷默認開、POLL 抑制）並靜止複核 FR 流入＋pid 默認無漂移。結論限 30 kg、實測電壓範圍、50/50、panel/Chi/Small；80 kg/掛點姿態/電氣停止/UART 硬件時刻未測明列。
