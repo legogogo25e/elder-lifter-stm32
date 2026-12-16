@@ -822,6 +822,19 @@ float temp_float;
 			printf("set happ %.0f \n", Actuator_Get_H_App());
 			return len;
 		}
+		if((len>=7)&&(strncmp((char*)rx_data,"hfloor?",7)==0))
+		{
+			printf("hfloor %.0f \n", Actuator_Get_H_Floor());
+			return len;
+		}
+		if(Extract_Keyword("hfloor:",&temp_float, rx_data))
+		{
+			/* hfloor (spec Sec.50): H loaded stall floor,
+			   0=current, else stall-latched duty floor; clamp 0..40. */
+			Actuator_Set_H_Floor(temp_float);
+			printf("set hfloor %.0f \n", Actuator_Get_H_Floor());
+			return len;
+		}
 		if((len>=11)&&(strncmp((char*)rx_data,"hdelaycont?",11)==0))
 		{
 			printf("hdelaycont %.0f \n", Actuator_Get_H_Delay_Cont());

@@ -1130,6 +1130,26 @@ float Actuator_Get_H_App(void){ return cc_h_app; }
 void Actuator_Set_H_App(float v){
   cc_h_app=b1_clamp(v,0.0f,3.0f);
 }
+/* H loaded terminal stall floor (2026-12-16, spec Sec.50,
+   Refs #4). Loaded coverage (Sec.49): H neg terminal stall
+   err_h+135..+233, duty pinned by cap max(15,13+0.016rem)
+   at 15.2-17.5 while loaded sustain threshold ~20-21
+   (moving duty>=21, decay duty20.0-20.8 rem400-500);
+   redrive ph_boost+10 is clamped away by the terminal cap.
+   Runtime hfloor: stall-latched duty floor, gated by
+   geometry/direction/event only (H, dir<0, terminal-eligible,
+   rem_along>tol, stall redrive fired this leg); normal
+   approach/cut/pos-dir untouched. Default 0 = current
+   behaviour tick-equivalent, rollback = runtime 0. */
+static float cc_h_floor = 0.0f;
+float Actuator_Get_H_Floor(void){ return cc_h_floor; }
+void Actuator_Set_H_Floor(float v){
+  cc_h_floor=b1_clamp(v,0.0f,40.0f);
+}
+static float cc_h_floor_apply(float duty,float dir,float rem_along,float tol,uint8_t rescue,float floor_duty){
+  if(rescue && dir<0.0f && rem_along>tol && duty>0.0f && duty<floor_duty) return floor_duty;
+  return duty;
+}
 static float cc_h_cap(float dir,float rem_along,float *zone){
   float low=(dir>0)?CC_H_POS_LOW:CC_H_NEG_LOW;
   float k=(dir>0)?CC_H_POS_K:CC_H_NEG_K;
@@ -2280,6 +2300,7 @@ static int ph_n=0;
 static int ph_dir[3], ph_final_dir[3];
 static uint8_t ph_final_leg[3];
 static float ph_ref[3], ph_prev_signed[3], ph_boost[3];
+static uint8_t b1_h_stall_rescue=0; /* Sec.50 hfloor latch */
 static float ph_leg_start_pos[3];
 /* Segment planner execution state (spec Sec.43). */
 static PhSegPlan ph_segplan;
@@ -2333,7 +2354,7 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
     b1_redrive_budget[i]=GL_REDRIVE_BUDGET; b1_fault[i]=0;
     b1_settle_ms[i]=0; b1_settle_ref[i]=start[i];
     b1_last_pos[i]=start[i]; b1_vel[i]=0;
-    ph_boost[i]=0; ph_prev_signed[i]=0; cc_outlp_state[i]=0;
+    ph_boost[i]=0; ph_prev_signed[i]=0; cc_outlp_state[i]=0; if(i==1)b1_h_stall_rescue=0;
     ph_leg_start_pos[i]=start[i];
     ph_dir_change_tick[i]=HAL_GetTick()-1000;
     ph_leg_start_tick[i]=HAL_GetTick();
@@ -2409,6 +2430,7 @@ static void ph_update_ref(uint32_t now){
         ph_leg_start_tick[i]=now;
         b1_redrive_budget[i]=GL_REDRIVE_BUDGET;
         ph_boost[i]=0;
+        if(i==1) b1_h_stall_rescue=0;
         if(i==2) b1_t_boost=0;
         if(dir!=0 && dir!=ph_dir[i]) ph_dir_change_tick[i]=now;
       }
@@ -2452,6 +2474,7 @@ static void ph_update_ref(uint32_t now){
          phase start left the final leg no stall recovery). */
       b1_redrive_budget[i]=GL_REDRIVE_BUDGET;
       ph_boost[i]=0;
+      if(i==1) b1_h_stall_rescue=0;
       if(i==2) b1_t_boost=0;
     }
   }
@@ -2664,7 +2687,7 @@ static float b1_axis_duty(int i, float progress){
     else { b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; }
     if(b1_settle_ms[i]>=500){
       if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f settled\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
-      else if(rem_along>x->target_tolerance && b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; if(i==2)b1_t_stall_start=0; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
+      else if(rem_along>x->target_tolerance && b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; if(i==2)b1_t_stall_start=0; if(i==1&&dir<0)b1_h_stall_rescue=1; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d settle\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
       else if(rem_along<-x->target_tolerance){ b1_terminal_warn(i, "overshoot", rem, "settle"); }
       else { b1_terminal_warn(i, "retry-exhausted", rem, "settle"); }
     }
@@ -2753,7 +2776,7 @@ static float b1_axis_duty(int i, float progress){
         if(duty<prev-slew)duty=prev-slew;
       }
     }
-  }else if(i==1 && !seg_hold && ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=cc_h_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
+  }else if(i==1 && !seg_hold && ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=cc_h_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; duty=cc_h_floor_apply(duty,dir,rem_along,x->target_tolerance,b1_h_stall_rescue,cc_h_floor); }
   else if(i==2){ if(!seg_hold && ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0 && cc_t_boost_allowed(ph_terminal_eligible(i,dir,rem_along))) duty+=b1_t_boost; }
   if(ph_active && i==2){ if(duty<0)duty=0; }
   else { float mind=(i==0)?10:((i==1)?15:20);
@@ -2797,7 +2820,7 @@ static float b1_axis_duty(int i, float progress){
        lengthens so staircase is not misread as stall. */
     if(b1_still[i]>=((ph_active&&ph_seg_active&&ph_seg_speed[i]>900.0f)?6:3)){
       if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
-      else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; if(ph_active && ph_boost[i]<30) ph_boost[i]+=10; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
+      else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; if(ph_active && ph_boost[i]<30) ph_boost[i]+=10; if(i==1&&dir<0)b1_h_stall_rescue=1; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
       else { b1_terminal_warn(i, "retry-exhausted", rem, "stall"); return 0; }
     }
   }
@@ -3212,5 +3235,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f hdelaycont=%.0f hdelaydn=%.2f tdelay=%.0f trimscale=%.0f segplan=%.0f happ=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_H_Delay_Cont(), Actuator_Get_H_Delay_Dn(), Actuator_Get_T_Delay(), Actuator_Get_Trim_Scale(), Actuator_Get_Seg_Plan(), Actuator_Get_H_App());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f hdelaycont=%.0f hdelaydn=%.2f tdelay=%.0f trimscale=%.0f segplan=%.0f happ=%.0f hfloor=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_H_Delay_Cont(), Actuator_Get_H_Delay_Dn(), Actuator_Get_T_Delay(), Actuator_Get_Trim_Scale(), Actuator_Get_Seg_Plan(), Actuator_Get_H_App(), Actuator_Get_H_Floor());
 }
