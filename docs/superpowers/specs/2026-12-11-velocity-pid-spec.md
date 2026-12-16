@@ -1209,3 +1209,30 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 採納（§12 有實測改善即採納、安全門不變）：主判＋保護全過→happ 默認燒採納值（1 或 2）＋純默認複核全六軌跡各一輪（雙口徑逐腿表）；主判未過或保護失敗→不採納，還原 d28589d0… 純默認（happ 保留 runtime 工具或隨還原移除，明示）。收尾板置中性不關機、happ 歸默認讀回、記錄座標/電壓/TF 段。結論限實測電壓空載。
 - Kill：任一腿 V 平滑門系統性惡化、err_h 過沖 >100 counts、保持漂移 >200 counts 持續 >1 s、FAULT、電壓 ≤42.0 V 即停該臂、置中性、記錄並按不採納方向匯報。
 - 報告 `docs/superpowers/measurements/2026-12-16-h-approach-speed.md`（中文、結論先行、逐腿表、log 段號/文件名、固件 SHA256、抽查/全查明示及理由、雙口徑、適用電壓/空載範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言。板中性不關機（嚴禁 pwr:），TF 不全量拉取（先問用戶）。
+
+## 46. Gate known-bad 常值出口：genuine 落點入 1671±10 區不致 N_FAULT（2026-12-16 15:34 HKT 用戶批准「修 gate 並續跑 ABAB」；實施前寫死）
+
+**一句話：§45 ABAB 首輪 b01a-panel（TF3038，固件 13b54d81，happ=0 現行行為）down 腿 V 滑行真實落點入 1671±10 毛刺區觸發整機 N_FAULT，事後證據核查＋15:31 seg 小步跟隨驗證（V 1671→2184，POLL raw 4150 平滑升至 4674）證實 V 編碼器正常、係 gate known-bad 規則（Actuator_Control.c:522，|raw−1671|≤10 且 |last_good−1671|>100 逐 tick 拒收）誤拒 genuine 常值樣本：last_good=1802、genuine 1672/1671（跳變 130/131，slew 門本可接受）被拒、candidate resync 要求移動步進（常值步進 0 永不 resync）、age 達 15 tick（1.5 s）N_FAULT；stop:1 清 fault 不重置 last_good，約 1.4 s 再 fault。本項加一條窄出口：known-bad 拒收中、duty=0、常值一致且 slew 可信的樣本持續 10 tick 後重錨 last_good；其餘拒收路徑（運動中、遠跳、短 burst）行為不變。修復後燒錄（happ 默認 0、segplan=1、其餘採納參數不變）、1671 附近冒煙，再由作廢輪 b01a-panel 重跑 §45 ABAB 8 批×6 軌跡。**
+
+### 46.1 機制與證據（改代碼前已核，證據 hidden_files/h-approach-2026-12-16/progress.md 及 captures/）
+
+- genuine 形式幀：BM V=1671 來自被接受的 genuine 幀 raw=4150（01 03 04 00 00 10 36+CRC，POLL 有行），非歷史垃圾幀 [01 03 04 10 9A 10 36 53 0A]（CRC 有效、raw 278532150 截斷 4150−零偏 2479=1671）。垃圾幀由 M1 range gate（Encoder.c raw>65535 拒收、不寫 Value、不打 POLL）擋在 gate 之外；M3 slew gate（跳變 >400+2500·age 拒收）對 genuine 跳變 131 放行。M1/M3 分工不變，本項不動 Encoder.c。
+- 入區方式：V 連續下降至 1858，GLITCH CUT 後 duty 轉 0 滑行，303 ms 無 genuine 樣本（陳舊間隔），下一 genuine 1672（距 last_good 1802 為 130 ≤ D0=352.5，slew 可信）恰入 known-bad 區。此後 raw 恆定 4150（靜止），known-bad 逐 tick 拒收、常值 candidate 無出口 → N_FAULT。漸進穿越 1671 區（last_good 逐步跟隨至 |last_good−1671|≤100）本不受 known-bad 影響，出口只補「跳入區＋靜止」一型。
+- INIT 先例：開機 5 個一致常值樣本即錨定 last_good（含 1671 本人，15:18 重啟後實證靜止無 FAULT）；本出口比 INIT 更嚴（10 tick＋duty=0＋slew 可信），不是放寬到 INIT 以下。
+
+### 46.2 出口設計（寫死）
+
+- 作用域：僅 gl_update reason=1（known-bad，V 軸專屬）拒收路徑；reason=2 slew／3 consistency／4 frozen 及 H/T 軸行為逐 tick 不變。只改 Actuator_Control.c gate block＋gl_clear_fault 重置出口計數；host 鏡像 tools/replay_gated.py Gate 同步同邏輯（check_c_gate C/Python 對照不破），tools/check_c_gate.py 解析跳過新增 GLITCH KBRESYNC 行。
+- 計數：GL_KB_CONST_N=10 tick（100 ms tick 約 1.0 s，< N_FAULT 15、> INIT 5）。拒收 tick 同時滿足三條件才計入常值 run：①duty_prev=0（該軸未被命令運動；滑行/保持靜止）；②|raw−run 首值|≤2（與 INIT 一致性同寬，靜止編碼器實測恆定值）；③|raw−last_good|≤allowance（當 tick slew allowance=min(D0+v_plan·age·dt, 2·D0)，即該樣本除 known-bad 外本可通過 slew 門）。任一不滿足：duty≠0 或 slew 不可信 → run 清零；值漂移 >2 → 以新值重起 run=1（滑行沉降後重新計數）。
+- 重錨：run 達 10 → prev_good=last_good=raw、age=0、candidate 清除、accepted=1、gated=raw，打印 `GLITCH KBRESYNC V tick=… from=… to=…` 作證據行；重錨判定在 N_FAULT latch 之前，同 tick 不 fault。重錨後樣本走正常路徑：rule 5 consistency（pred=raw，偏差 0 過）、rule 6 frozen-under-duty（其後若命令運動而讀數仍恆定 1671 且 expected>tol，照常拒收→N_FAULT，卡死編碼器防線保留）。
+- clear fault：gl_clear_fault 同步清出口 run；清後 duty=0 常值在 10 tick 重錨（age 10<15，不再 1.4 s 再 fault）；清後 duty≠0 仍恆定 → 不重錨、15 tick 再 fault（位置未知下命令運動，fail-safe 不變）。
+- 不削弱 1671 毛刺防護論證：①已知垃圾幀恆由 M1 擋在 Value 之外，gate 出口根本見不到它；②短 burst（<10 tick，歷史單/數樣本毛刺型）逐 tick 拒收不變；③運動中（duty≠0）常值 1671 拒收→N_FAULT 不變；④遠位置跳入（|raw−last_good|>allowance，上限 2·D0=705）不重錨、照 fault，假重錨誤差有界 ≤705 counts（典型 ≤D0=352.5）；⑤重錨窗內 duty=0，無向錯誤位置驅動；假重錨後 genuine 遠值回歸會 slew 拒收→fault（fail-safe，非靜默運動），段首 start-jump 門另擋 gated 與 prev_end 不一致的開段。殘餘風險明示：in-range genuine 形式常值 1671±10 持續 ≥1 s、duty=0 且 slew 可信者與 genuine 靜止軸不可區分（任何 gate 皆然，INIT 已同此錨定），本出口接受此有界風險換 genuine 落點不整機 fault。
+- §13 覆蓋聲明：出口綁幾何/狀態特徵（known-bad 區、duty、常值一致性、slew allowance），無軌跡名/ID 分支；任意軌跡 V 落點入區同等適用。1671 區本身為 V 編碼器實測毛刺值（既有規則），非軌跡參數。
+
+### 46.3 TDD 與板測（寫死）
+
+- TDD：tools/test_gate_known_bad_resync.py 先紅後綠，合成序列同時驅動 C gate block（host 編譯抽取，同 check_c_gate 方法）與 Python Gate 鏡像逐 tick 對照（gated/accepted/age/fault）：①真落點 1671 靜止（last_good 1802→1672/1671 常值 duty=0，10 tick 重錨、無 fault、其後上行樣本接受）；②垃圾注入遠跳（last_good 8000→常值 1671 duty=0，fault、gated 守 8000）；③短 burst（1671×3 後回 1800 接受、無 fault）；④運動中跳變（常值 1671 duty≠0，fault 不重錨）；⑤clear fault 後 duty=0 重錨不再 fault／duty≠0 再 fault；⑥H 軸穿越 1671 不受影響；⑦slew 邊界（diff>705 不重錨）。全量 host tests 零新失敗（此前 446 OK；replay_gated 既有斷言若因出口改變須逐條查證為 genuine 型才可同步更新並在報告明示）。
+- 編譯（Arm GNU，Debug/ make all＋手動 objcopy）記 SHA256/大小；回滾 bin 13b54d81… 保留。Geek SWD 燒錄（staging 失敗先 flash_begin），燒後 debug 旗標兩條獨立重發、pid:1 讀回 segplan=1 happ=0＋全部採納默認。中繼橋 3333/3335 健康檢查，缺失由 canonical copy 恢復、不啟動第二個 bridge。
+- 冒煙：seg 安全小步 V→1671（H/T 保持現值，30%），靜止觀察 ≥3 s 無 FAULT、輸出 0；其後 seg V→約 2200 驗證離區跟隨。KBRESYNC 行出現即出口實證；若漸進穿越未觸發出口，如實記錄（合成測試為主證據，不偽造觸發）。Kill 不變：duty 非零而讀數不動 >1 s／方向錯／超目標 +300／FAULT 即 stop:1。
+- 續跑 §45 ABAB：8 批交替 A happ:0／B happ:1（4/臂），每批 panel/Chi/Siu/Moon/revchi/Small 各一輪 50/50 整軌 repeat，作廢輪 b01a-panel 重跑起；segment-per-test（每輪 TF log.rotate）、中繼計分 §44 新口徑主判＋舊口徑並列、BM 運動缺口 >200 ms／缺 SCORE 整輪作廢重跑、BMS 逐批記錄、電壓 ≤42.0 V 即停。主判/保護/Step 2/kill 全照 §45.2 寫死條款；gate 出口在 ABAB 中觸發（KBRESYNC 行）逐輪記錄，不作廢（屬本項修復的預期行為），N_FAULT 仍照 kill 停臂匯報。
+- 採納照 §45.2＋AGENTS §12：主判＋保護全過→happ 燒默認（1 或 Step 2 的 2）＋純默認複核全六軌跡；未過→不採納、明示還原默認行為（happ 默認 0 保留 runtime 工具，gate 出口保留——屬故障修復非劑量，不隨 happ 不採納回滾）。報告 docs/superpowers/measurements/2026-12-16-h-approach-cap.md（gate 修復分節＋ABAB 逐腿表、log 段號/檔名、固件 SHA256、抽查/全查明示及理由、偏差明示）；commit+push＋遠端逐字節 diff＋issue #4 留言；legs.csv 來源 h-approach 追加。板中性不關機（嚴禁 pwr:），TF 不全量拉取（先問用戶）。結論限實測電壓空載。

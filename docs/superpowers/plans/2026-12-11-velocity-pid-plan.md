@@ -400,3 +400,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - happ runtime 0/1/2（cap 曲線 low/k/floor/zone 三檔），TDD 紅→綠、全量主機、編譯記 SHA、Geek SWD 燒錄（staging 失敗先 flash_begin）、pid 讀回。
 - ABAB 8 批×全六軌跡（A happ0/B happ1，segment-per-test，中繼雙口徑）；Step 2 happ2 條件觸發寫死 spec §45.2。
 - 採納按 §12 燒默認＋純默認複核全軌跡；報告 measurements/2026-12-16-h-approach-speed.md，commit+push 逐字節 diff，issue #4，legs.csv 來源 h-approach。板中性不關機，TF 不全量拉取。
+
+## 42. Gate known-bad 常值出口＋續跑 happ ABAB 執行（2026-12-16 15:34 HKT 用戶批准；預註冊見 spec §46）
+
+- 預註冊先 commit：出口僅 reason=1 known-bad 路徑，duty=0＋常值 ±2＋slew 可信持續 10 tick 重錨 last_good（<N_FAULT 15、>INIT 5），運動中/遠跳/短 burst 不變，M1/M3 分工不動；clear fault 清 run、duty=0 重錨不再 fault。
+- TDD tools/test_gate_known_bad_resync.py 紅→綠（C gate block host 編譯＋Python 鏡像逐 tick 對照：真落點/垃圾遠跳/短 burst/運動中/clear 後/H 穿越/slew 邊界），全量 host 零新失敗；replay_gated.py 鏡像同步、check_c_gate 跳過 KBRESYNC 行。
+- 編譯記 SHA、Geek SWD 燒錄（happ 默認 0、segplan=1）、pid:1 讀回；冒煙 seg V→1671 靜止無 FAULT＋離區跟隨，kill 不變。
+- 續跑 §45 ABAB 8 批×6 軌跡（作廢輪 b01a-panel 重跑，segment-per-test，中繼雙口徑）；Step 2/採納/還原照 §45.2＋§12。
+- 報告 measurements/2026-12-16-h-approach-cap.md（gate 分節），commit+push 逐字節 diff，issue #4，legs.csv 來源 h-approach。板中性不關機，TF 不全量拉取。
