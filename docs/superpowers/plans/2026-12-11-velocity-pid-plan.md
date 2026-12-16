@@ -381,3 +381,9 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - 實施：runtime `trimscale` 默認 0=固定劑量等效現行，1=f、2=f²（Step 2）；TDD RED→GREEN、全量主機、燒錄 smoke（默認/clamp/pid 讀回）。
 - ABAB 12 批：每批 panel＋Chi50＋Moon＋Siu，A trimscale:0 B trimscale:1；主判 panel 合併 |H−V| 改善 ≥100＋Chi50 非劣（劑量等同），留出保護 Moon/Siu |H−V|/|T−V| 改善 ≥50＋err_h 惡化 ≤30，Step 2 觸發寫死 spec §42.2。
 - 判定：§12 採納燒默認＋純默認複核，或不採納還原 e85ba863…；③報告 measurements/2026-12-15-axis-trim-scaling.md＋三項總報告 measurements/2026-12-15-generalization-fixes-summary.md＋留出複跑 Siu/Moon/revchi 各 2 輪純默認對照審計期，legs.csv 來源 `axis-trim-scaling`，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言，板置中性不關機。
+## 39. 計劃器錨點逐段同步／分段保持執行（2026-12-16 用戶拍板，H/T 同等、所有軌跡通用；預註冊見 spec §43）
+
+- 離線：1776 腿＋近期捕獲錨點複算，現行 anchDevH 千 counts 量級（panel 上 4092、Chi 上 3556、Siu 上 1918、Moon 上 837、revchi 上 4432）、holdH/holdT 同量級偏差；分段 Dk=max(|dV|/vVplan,|dH|/Hcap,|dT|/80) 段末三軸同時到錨點、零增量軸保持，時長 panel ×1.54、Chi/revchi ×2.31、Siu ×1.70、Moon ×2.00、Small ×1.00，預測巡航 CV≈0；凍結 spread/delay 與保持語義結構性衝突雙口徑明示（spec §43.1）。
+- 實施：runtime `segplan` 默認 0=現行折線、1=分段、2=Step 2 中間段 H/T 提前量；TDD RED→GREEN、全量主機、燒錄 smoke（默認/clamp/pid 讀回＋panel B 冒煙）。
+- ABAB 12 批：每批 panel＋Chi50＋Siu＋Moon＋revchi＋Small 全軌跡，A segplan:0 B segplan:1；主判 panel holdH/T＋anchDevH/T 改善、Chi/Siu/Moon/revchi 保護、Small 非劣，V 平滑/落點保護，凍結 spread/delay 雙口徑，Step 2/kill 寫死 spec §43.2。
+- 判定：§12 採納燒默認＋純默認複核，或機制成立但凍結門語義衝突不燒默認待 oracle 修訂批准，或不採納還原 582fa7d7…；報告 measurements/2026-12-16-segment-planner.md，legs.csv 來源 `segment-planner`，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言，板置中性不關機。
