@@ -70,6 +70,71 @@ static Actuator vertical_actuator;
 static Actuator horizontal_actuator;
 static Actuator tilt_actuator;
 static SystemState current_state = SYSTEM_IDLE;
+
+/* BEGIN STOP GATE BLOCK (spec Sec.51 stop contract, Refs #4):
+   pure authorization state machine, host-extracted verbatim by
+   tools/test_stop_contract.py. Invariant: from STOP/Pause/FAULT/
+   E-stop effective until the next approved successfully-planned
+   motion, no source may write nonzero to V/H/T/LATCH. Zero writes
+   always pass. IDLE/FINISH: manual/auto only. RUNNING: plan only.
+   PAUSED/STOPPED/FAULT/ESTOP: nothing nonzero. FAULT acknowledge
+   only unlocks to STOPPED; E-stop release only to STOPPED. */
+enum { SG_IDLE=0, SG_RUNNING, SG_PAUSED, SG_STOPPED, SG_FAULT, SG_ESTOP };
+enum { SG_SRC_PLAN=0, SG_SRC_MANUAL, SG_SRC_AUTO };
+static uint8_t sg_state=SG_IDLE;
+static uint8_t sg_estop_held=0;
+static uint8_t sg_resume_armed=0;
+static void sg_reset(void){ sg_state=SG_IDLE; sg_estop_held=0; sg_resume_armed=0; }
+static uint8_t sg_output_allowed(uint8_t source, int8_t output){
+  if(output==0) return 1;
+  if(sg_state==SG_RUNNING) return source==SG_SRC_PLAN;
+  if(sg_state==SG_IDLE) return source!=SG_SRC_PLAN;
+  return 0;
+}
+static uint8_t sg_can_plan(void){
+  if(sg_state==SG_IDLE || sg_state==SG_RUNNING || sg_state==SG_STOPPED) return 1;
+  if(sg_state==SG_PAUSED && sg_resume_armed) return 1;
+  return 0;
+}
+static uint8_t sg_plan_started(void){
+  if(!sg_can_plan()) return 0;
+  sg_state=SG_RUNNING; sg_resume_armed=0; return 1;
+}
+static void sg_plan_refused(void){
+  /* No old plan/state reuse. Pause+armed keeps pause for bounded
+     phase retry; FAULT/E-stop keep their latch. */
+  if(sg_state==SG_FAULT || sg_state==SG_ESTOP || sg_state==SG_PAUSED) return;
+  sg_state=SG_STOPPED;
+}
+static void sg_stop(void){
+  sg_resume_armed=0;
+  if(sg_state==SG_FAULT) return;          /* STOP never acks FAULT */
+  sg_state=sg_estop_held?SG_ESTOP:SG_STOPPED;
+}
+static void sg_pause(void){
+  if(sg_state==SG_FAULT || sg_state==SG_ESTOP) return;
+  sg_resume_armed=0; sg_state=SG_PAUSED;
+}
+static void sg_resume_arm(void){ if(sg_state==SG_PAUSED) sg_resume_armed=1; }
+static void sg_resume_stand(void){
+  /* Stand resume returns to waiting; it never auto-starts motion. */
+  if(sg_state==SG_PAUSED){ sg_state=SG_IDLE; sg_resume_armed=0; }
+}
+static void sg_fault(void){ sg_state=SG_FAULT; sg_resume_armed=0; }
+static uint8_t sg_fault_ack(void){
+  if(sg_state!=SG_FAULT) return 0;
+  sg_state=sg_estop_held?SG_ESTOP:SG_STOPPED;  /* unlock only */
+  return 1;
+}
+static void sg_estop_set(uint8_t held){
+  sg_estop_held=held?1:0;
+  if(held){ sg_resume_armed=0; if(sg_state!=SG_FAULT) sg_state=SG_ESTOP; }
+  else if(sg_state==SG_ESTOP) sg_state=SG_STOPPED;  /* no auto-resume */
+}
+static void sg_finish(void){ if(sg_state==SG_RUNNING) sg_state=SG_IDLE; }
+/* END STOP GATE BLOCK */
+static void sg_revoke_plan(void);
+static void sg_zero_all(void);
 static float total_speed_factor;
 // Subroutine -----------------------------------------------------
 void ActuatorSystem_Init(void);
@@ -92,6 +157,7 @@ void Actuator_Control_Init(void)
 	Actuator_debug = 0;
 	ActuatorSystem_Init();
     current_state = SYSTEM_IDLE;
+    sg_reset();
     total_speed_factor = 1;
     gl_init_tick(HAL_GetTick());
 }
@@ -300,13 +366,25 @@ void ActuatorSystem_Init(void) {
     // 初始化硬件定时器和传感器
 }
 
-void ActuatorSystem_Stop(void)
+static void sg_zero_all(void)
 {
-    if(gl_clear_fault()) printf("FAULT CLEARED by stop\n");
     SetActuatorSpeed(&vertical_actuator, 0);
     SetActuatorSpeed(&horizontal_actuator, 0);
     SetActuatorSpeed(&tilt_actuator, 0);
-    current_state = SYSTEM_IDLE;
+    Motor_Set_Output(LATCH_MOTOR, 0);   /* LATCH in four-output cut */
+}
+
+void ActuatorSystem_Stop(void)
+{
+    /* Spec Sec.51: STOP revokes the active plan/phase/retry and
+       blocks every nonzero write (incl. LATCH, manual, debug,
+       auto-lock, timer/late commands) until a new command
+       successfully builds a new plan. STOP does NOT clear a FAULT
+       latch: faultack is a separate event from the next RUN. */
+    sg_stop();
+    sg_revoke_plan();
+    sg_zero_all();
+    current_state = (sg_state==SG_FAULT) ? SYSTEM_ERROR : SYSTEM_STOPPED;
     if((Lifter_Error_Debug!=0) || (Actuator_debug!=0))
     {
     	printf("stop target \n");
@@ -314,6 +392,68 @@ void ActuatorSystem_Stop(void)
 	if((GPIO_Get_Sensor() & ESTOP_KEY)==0)
 		LED_RS485_Color(LED_GREEN_COLOR,10);
     gl_snapshot_seg_end();
+}
+
+void ActuatorSystem_Pause(void)
+{
+    /* Pause revokes the active plan/output; task data is retained
+       by the task layer. Resume replans from fresh position. */
+    sg_pause();
+    sg_revoke_plan();
+    sg_zero_all();
+    current_state = (sg_state==SG_FAULT) ? SYSTEM_ERROR : SYSTEM_PAUSE;
+    gl_snapshot_seg_end();
+}
+
+uint8_t Actuator_Fault_Acknowledge(void)
+{
+    /* Separate event from RUN (Sec.51.1): unlock only, zero output,
+       no motion. A still-bad encoder re-faults on its own. */
+    if(!sg_fault_ack()) return 0;
+    gl_clear_fault();
+    sg_revoke_plan();
+    sg_zero_all();
+    current_state = SYSTEM_STOPPED;
+    printf("FAULT ACK: unlocked, not started\n");
+    return 1;
+}
+
+void Actuator_Estop_Set(uint8_t held)
+{
+    uint8_t was = sg_estop_held;
+    sg_estop_set(held);
+    if(held && !was){
+        sg_revoke_plan();
+        sg_zero_all();
+        current_state = (sg_state==SG_FAULT) ? SYSTEM_ERROR : SYSTEM_STOPPED;
+        gl_snapshot_seg_end();
+    }
+}
+
+void Actuator_Resume_Arm(void){ sg_resume_arm(); }
+void Actuator_Resume_Stand(void){
+    sg_resume_stand();
+    if(sg_state==SG_IDLE) current_state = SYSTEM_IDLE;
+}
+
+uint8_t Actuator_Output_Authorized(uint8_t motor, int8_t output)
+{
+    /* Motor-layer last defense (source unknown there): nonzero
+       passes only in IDLE (manual/auto) or RUNNING (plan); source
+       separation is enforced at the manual/auto entry points. */
+    (void)motor;
+    if(output==0) return 1;
+    return (sg_state==SG_IDLE || sg_state==SG_RUNNING);
+}
+
+void Actuator_Auto_Lock_Output(int8_t output)
+{
+    if(!sg_output_allowed(SG_SRC_AUTO, output)){
+        if(output!=0) printf("auto-lock refused: stop contract\n");
+        Motor_Set_Output(LATCH_MOTOR, 0);
+        return;
+    }
+    Motor_Set_Output(LATCH_MOTOR, output);
 }
 
 
@@ -1922,6 +2062,7 @@ static void gl_snapshot_seg_end(void){
    overshoot / retry-exhausted are NOT faults any more: see
    b1_terminal_warn below. */
 static uint8_t gl_fault_latched=0;
+uint8_t Actuator_Fault_Latched(void){ return gl_fault_latched; }
 /* Boot-sync gate (step-7 smoke fix, Refs #4): the gate feed in
    ActuatorSystem_Update runs only while Encoder_Ready() is true, so
    INIT can never complete on five pre-sync 0s (Encoder_Read returns
@@ -1946,6 +2087,8 @@ static uint8_t gl_nosync_ticks=0;
 static void gl_enter_fault(int i, const char *reason, float rem){
   if(gl_fault_latched) return;
   gl_fault_latched=1;
+  sg_fault();
+  sg_revoke_plan();
   HandleSystemError();
   Actuator* aa[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   for(int j=0;j<3;j++){ b1_fault[j]=1; aa[j]->state=SYSTEM_PAUSE; }
@@ -2221,8 +2364,8 @@ static void sc_update(void){
 }
 
 /* Plan from the GATED position (step 2, spec §3.2/§3.5). Returns 1 on
-   success, 0 on refusal. On refusal the previous plan (if any) continues
-   untouched -- the refused target is restored from b1_start+b1_dist and
+   success, 0 on refusal. On refusal the caller revokes any previous plan
+   (Sec.51, old-plan continuation abolished) -- the refused target is restored from b1_start+b1_dist and
    no new segment opens -- exactly as Replica.do_plan returns early in
    tools/replay_gated.py. "Do not move" means: never act on the refused
    target; stopping the whole machine on a transient glitch at replan
@@ -2315,6 +2458,14 @@ static float ph_seg_speed[3];
 static uint8_t ph_seg_hold_axis[3];
 static float ph_final_leg_start[3];
 static uint32_t ph_dir_change_tick[3], ph_leg_start_tick[3];
+/* Revoke every active/pending plan artifact (Sec.51): duty loop,
+   phase/segment planner, CUT/redrive/hold residue, stall latch. */
+static void sg_revoke_plan(void){
+  b1_plan_ok=0; ph_active=0; ph_seg_active=0;
+  for(int i=0;i<3;i++){ b1_cut[i]=0; b1_still[i]=0;
+    b1_redrive_budget[i]=0; ph_boost[i]=0; gl_prev_duty[i]=0; }
+  b1_h_stall_rescue=0; b1_t_boost=0;
+}
 /* Returns 1 phase started, 0 degenerate (caller falls back to
    sub-segments), -1 fault latched, -2 gate not ready/stale/jump
    (retryable: panelD TF1651, V 1671 burst age=10 at phase start
@@ -2322,17 +2473,18 @@ static uint32_t ph_dir_change_tick[3], ph_leg_start_tick[3];
 int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   if(gl_fault_latched){ printf("REFUSED: fault latched\n"); return -1; }
+  if(!sg_can_plan()){ printf("REFUSED: stop contract\n"); return -1; }
   if(n==0 || n>PH_MAX_WP) return 0;
   b1_speed_pct = total_speed_factor*100; if(b1_speed_pct<30) b1_speed_pct=30; if(b1_speed_pct>100) b1_speed_pct=100;
   int init_ok=1, max_age=0;
   for(int i=0;i<3;i++){ if(!gl_init_done[i]) init_ok=0; if(gl_age[i]>max_age) max_age=gl_age[i]; }
-  if(!init_ok){ printf("PLAN REFUSED: no gated start\n"); return -2; }
-  if(max_age>2){ printf("PLAN REFUSED: stale gated start age=%d\n", max_age); return -2; }
+  if(!init_ok){ printf("PLAN REFUSED: no gated start\n"); sg_plan_refused(); sg_revoke_plan(); sg_zero_all(); return -2; }
+  if(max_age>2){ printf("PLAN REFUSED: stale gated start age=%d\n", max_age); sg_plan_refused(); sg_revoke_plan(); sg_zero_all(); return -2; }
   if(gl_seg_end_valid && gl_seg_ended){
     for(int i=0;i<3;i++){
       if(fabsf(gl_gated[i]-gl_seg_end_gated[i])>gl_d0(i,0.1f)){
         printf("PLAN REFUSED: start jump %s gated=%.0f prev_end=%.0f\n", gl_axis_name(i), gl_gated[i], gl_seg_end_gated[i]);
-        return -2;
+        sg_plan_refused(); sg_revoke_plan(); sg_zero_all(); return -2;
       }
     }
   }
@@ -2388,6 +2540,7 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   b1_cruise_duty[2]=b1_clamp((CC_T_FF_BASE+plan.speed[2]*CC_T_FF_K)*(cc_tcut>0.0f?(ph_dir[2]>=0?cc_tff_up:cc_tff_down):1.0f),0,95);
   gl_seg_ended=0; b1_plan_ok=1; cc_v_est_reset(); cc_h_est_reset(); cc_vel_pi_reset();
   ph_active=1;
+  sg_plan_started();
   current_state=SYSTEM_MOVING;
   for(int i=0;i<3;i++) a[i]->state=SYSTEM_MOVING;
   sc_open();
@@ -2845,7 +2998,9 @@ static float b1_axis_duty(int i, float progress){
 }
 void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t tilt)
 {
-    if(gl_fault_latched){ printf("REFUSED: fault latched\n"); return; }
+    /* Sec.51: MOVING only after a successfully built new plan;
+       refusal revokes any old plan/state and keeps outputs 0. */
+    if(!sg_can_plan()){ printf("REFUSED: stop contract\n"); return; }
     vertical_actuator.target_position = (float)vertical;
     horizontal_actuator.target_position = (float)horizontal;
     tilt_actuator.target_position = (float)tilt;
@@ -2854,16 +3009,18 @@ void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t t
     InitActuator(&horizontal_actuator);
     InitActuator(&tilt_actuator);
 
-    current_state = SYSTEM_MOVING;
-    vertical_actuator.state = SYSTEM_MOVING;
-    horizontal_actuator.state = SYSTEM_MOVING;
-    tilt_actuator.state = SYSTEM_MOVING;
     CalculateSyncFactor();
     /* The init variant opens the repeat home segment (plus single
        moves and seg: diagnostics); its SCORE is suppressed, see
        sc_suppress_next. Repeat up/down segments use withoutInit. */
     sc_suppress_next=1;
-    if(!b1_plan()){ sc_suppress_next=0; return; }
+    if(!b1_plan()){ sc_suppress_next=0; sg_plan_refused(); sg_revoke_plan(); sg_zero_all();
+        current_state = (sg_state==SG_PAUSED) ? SYSTEM_PAUSE : SYSTEM_STOPPED; return; }
+    sg_plan_started();
+    current_state = SYSTEM_MOVING;
+    vertical_actuator.state = SYSTEM_MOVING;
+    horizontal_actuator.state = SYSTEM_MOVING;
+    tilt_actuator.state = SYSTEM_MOVING;
     if((Lifter_Error_Debug!=0) || (Actuator_debug!=0))
     {
     	printf("set target ver:%d, hor:%d, tilt:%d, speed:%.1f\n", vertical, horizontal, tilt, total_speed_factor);
@@ -2873,7 +3030,7 @@ void ActuatorSystem_SetTarget(uint16_t vertical, uint16_t horizontal, uint16_t t
 
 void ActuatorSystem_SetTarget_withoutInit(uint16_t vertical, uint16_t horizontal, uint16_t tilt)
 {
-    if(gl_fault_latched){ printf("REFUSED: fault latched\n"); return; }
+    if(!sg_can_plan()){ printf("REFUSED: stop contract\n"); return; }
     vertical_actuator.target_position = (float)vertical;
     horizontal_actuator.target_position = (float)horizontal;
     tilt_actuator.target_position = (float)tilt;
@@ -2882,12 +3039,14 @@ void ActuatorSystem_SetTarget_withoutInit(uint16_t vertical, uint16_t horizontal
     InitActuator_Nonstop(&horizontal_actuator);
     InitActuator_Nonstop(&tilt_actuator);
 
+    CalculateSyncFactor();
+    if(!b1_plan()){ sg_plan_refused(); sg_revoke_plan(); sg_zero_all();
+        current_state = (sg_state==SG_PAUSED) ? SYSTEM_PAUSE : SYSTEM_STOPPED; return; }
+    sg_plan_started();
     current_state = SYSTEM_MOVING;
     vertical_actuator.state = SYSTEM_MOVING;
     horizontal_actuator.state = SYSTEM_MOVING;
     tilt_actuator.state = SYSTEM_MOVING;
-    CalculateSyncFactor();
-    if(!b1_plan()) return;
 
     if((Lifter_Error_Debug!=0) || (Actuator_debug!=0))
     {
@@ -3090,6 +3249,7 @@ void Actuator_Output_Limiter(Actuator* actuator, int8_t output, uint8_t mode)
 
 void Actuator_Set_Output(uint8_t motor, int8_t output)
 {
+    if(!sg_output_allowed(SG_SRC_PLAN, output)) output=0;
 	switch (motor)
 	{
 		case VER_MOTOR:
@@ -3108,6 +3268,12 @@ void Actuator_Set_Output(uint8_t motor, int8_t output)
 
 void Actuator_Manual_Output(uint8_t motor, int8_t output)
 {
+    /* Panel manual + debug direct writes share this gated entry
+       (Sec.51), LATCH included. Zero always passes. */
+    if(!sg_output_allowed(SG_SRC_MANUAL, output)){
+        printf("manual output refused: stop contract\n");
+        output=0;
+    }
 	switch (motor)
 	{
 		case VER_MOTOR:
@@ -3118,6 +3284,9 @@ void Actuator_Manual_Output(uint8_t motor, int8_t output)
 			break;
 		case TILT_MOTOR:
 			Actuator_Output_Limiter(&tilt_actuator, output, 0);
+			break;
+		case LATCH_MOTOR:
+			Motor_Set_Output(LATCH_MOTOR, output);
 			break;
 		default:
 			break;
@@ -3149,6 +3318,9 @@ void Show_Actuator_Speed(void)
 // 系统主更新函数
 void ActuatorSystem_Update(void) {
 float progress;
+    /* E-stop level poll (Sec.51): held revokes plan + zeroes four
+       outputs; release only reaches STOPPED, never auto-resumes. */
+    Actuator_Estop_Set((GPIO_Get_Sensor() & ESTOP_KEY)!=0);
     {
         Actuator* aa[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
         uint32_t el=HAL_GetTick()-b1_seg_start; progress=(float)el/(float)b1_seg_T; if(progress>1)progress=1;
@@ -3172,7 +3344,15 @@ float progress;
           } }
 
         for(int i=0;i<3;i++){ if(gl_gate_fault[i] && !b1_fault[i]) gl_enter_fault(i, "N_FAULT", aa[i]->target_position-gl_gated[i]); }
-        for(int i=0;i<3;i++){ float d=b1_plan_ok?b1_axis_duty(i,progress):0; gl_prev_duty[i]=d; SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; else if(!b1_fault[i]) aa[i]->state=SYSTEM_MOVING; }
+        /* Duty writes only under a live authorized plan (Sec.51);
+           otherwise Update senses but writes no duty at all, so a
+           stopped/paused/faulted machine cannot be re-energized by
+           a later tick, timer, or CUT/redrive/hold residue. */
+        if(sg_state==SG_RUNNING && b1_plan_ok){
+          for(int i=0;i<3;i++){ float d=b1_axis_duty(i,progress); gl_prev_duty[i]=d; SetActuatorSpeed(aa[i],d); if(b1_done[i]) aa[i]->state=SYSTEM_PAUSE; else if(!b1_fault[i]) aa[i]->state=SYSTEM_MOVING; }
+        }else{
+          for(int i=0;i<3;i++) gl_prev_duty[i]=0;
+        }
         for(int i=0;i<3;i++) b1_last_pos[i]=gl_gated[i];
         if(Actuator_debug!=0) printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error); sc_update();
     }
@@ -3188,6 +3368,8 @@ SystemState ActuatorSystem_GetState(void) {
 
 // 运动完成处理
 static void FinishMotion(void) {
+    sg_revoke_plan();
+    sg_finish();
     gl_snapshot_seg_end();
 //    // 平滑停止所有执行器
 //    SmoothStop(&vertical_actuator);
@@ -3212,6 +3394,7 @@ static void HandleSystemError(void) {
     SetActuatorSpeed(&vertical_actuator, 0);
     SetActuatorSpeed(&horizontal_actuator, 0);
     SetActuatorSpeed(&tilt_actuator, 0);
+    Motor_Set_Output(LATCH_MOTOR, 0);
 
     current_state = SYSTEM_ERROR;
 	LED_RS485_Color(LED_RED_COLOR,10);

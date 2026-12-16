@@ -4,7 +4,8 @@ typedef enum {
     SYSTEM_MOVING,
 	SYSTEM_PAUSE,
 	SYSTEM_FINISH,
-    SYSTEM_ERROR
+    SYSTEM_ERROR,
+	SYSTEM_STOPPED
 } SystemState;
 
 void Actuator_Control_Init(void);
@@ -159,3 +160,17 @@ SystemState ActuatorSystem_GetState(void);
 void Actuator_Set_Debug(uint8_t enable);
 
 
+
+/* Stop contract (spec Sec.51): authorization gate. STOP/Pause/FAULT/
+   E-stop revoke the active plan and block every nonzero write to
+   V/H/T/LATCH (plan, panel manual, debug direct, auto-lock) until a
+   new approved command successfully builds a new plan. FAULT
+   acknowledge is a separate event from RUN: it only unlocks. */
+void ActuatorSystem_Pause(void);
+uint8_t Actuator_Fault_Acknowledge(void);
+uint8_t Actuator_Fault_Latched(void);
+void Actuator_Estop_Set(uint8_t held);
+void Actuator_Resume_Arm(void);
+void Actuator_Resume_Stand(void);
+uint8_t Actuator_Output_Authorized(uint8_t motor, int8_t output);
+void Actuator_Auto_Lock_Output(int8_t output);

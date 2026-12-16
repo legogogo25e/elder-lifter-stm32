@@ -245,11 +245,13 @@ uint8_t key;
 			case ESTOP_KEY|KEY_PRESS:
 				printf("estop press\n");
 				Sound_RS485_Play(SOUND_E_STOP);
+				Actuator_Estop_Set(1);
 				Task_Move_Stop();
 				LED_RS485_Color(LED_RED_COLOR,10);
 				break;
 			case ESTOP_KEY|KEY_RELEASE:
 				printf("estop release\n");
+				Actuator_Estop_Set(0);	//to STOPPED only, no auto-resume
 				LED_RS485_Color(LED_GREEN_COLOR,10);
 				break;
 			case RUN_KEY|KEY_PRESS:
@@ -332,7 +334,7 @@ void Lifter_Auto_Lock_Foot_Handler(void)	//1Hz timebase
 		if(Lifter_Auto_Lock_Foot_Flag==0)
 		{
 			Lifter_Auto_Lock_Foot_Flag = 1;
-			Motor_Set_Output(LATCH_MOTOR, -100);	//Lock foot
+			Actuator_Auto_Lock_Output(-100);	//Lock foot (Sec.51 gated)
 			Lifter_Auto_Lock_Foot_Timer = 5;	//5sec
 			printf("locking foot\n");
 		}
@@ -343,7 +345,7 @@ void Lifter_Auto_Lock_Foot_Handler(void)	//1Hz timebase
 	{
 		if(--Lifter_Auto_Lock_Foot_Timer==0)
 		{
-			Motor_Set_Output(LATCH_MOTOR, 0);	//turn off motor
+			Actuator_Auto_Lock_Output(0);	//turn off motor
 			printf("lock foot finish\n");
 		}
 

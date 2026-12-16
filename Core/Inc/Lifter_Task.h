@@ -39,6 +39,7 @@
 #define MOVE_HOME_RUNNING_STATE		41
 #define MOVE_HOME_PAUSE_STATE		42
 #define MOVE_HOME_FINISH_STATE		43
+#define REPEAT_STAND_PAUSE_STATE	38
 
 
 typedef struct
@@ -85,6 +86,7 @@ void Task_Repeat(void);
 void Task_Repeat_Pause(void);
 void Task_Set_Repeat(uint8_t repeat);
 void Task_SOS(void);
+uint8_t Task_Fault_Acknowledge(void);
 void Task_Move_Home(void);
 uint8_t Task_Get_Remain_Repeat_Times(void);
 void Task_Set_StandTime(uint8_t time);

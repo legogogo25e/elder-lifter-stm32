@@ -3,6 +3,7 @@
 #include "Lifter_Main.h"
 #include "Motor.h"
 #include "Encoder.h"
+#include "Actuator_Control.h"
 
 // Definition ---------------------------------------------------------
 
@@ -118,6 +119,10 @@ void Motor_Stop(void)
 void Motor_Set_Output(uint8_t motor_id, int8_t output)
 {
 uint8_t dir=0;
+	/* Stop contract last defense (spec Sec.51): a nonzero write
+	   that is not authorized (STOPPED/PAUSED/FAULT/ESTOP) is
+	   clamped to 0 at the output layer, whoever the caller is. */
+	if(!Actuator_Output_Authorized(motor_id, output)) output=0;
 uint16_t pwm;
 	motor.run_timer	= HAL_GetTick();
 	if(output>=0)

@@ -109,6 +109,15 @@ float temp_float;
 		return len;
 	}
 
+	if(Extract_Keyword("faultack:",&temp_float, rx_data))
+	{
+		/* Sec.51: FAULT confirm is a separate event from RUN;
+		   it only unlocks and never starts motion. */
+		if(temp_float==1)
+			printf("uart faultack %d \n", Actuator_Fault_Acknowledge());
+		return len;
+	}
+
 	if(Debug_Enable!=0)
 	{
 		if(Extract_Keyword("pollrev:",&temp_float, rx_data)) /* TEMP diag 2026-12-10 */
@@ -133,25 +142,25 @@ float temp_float;
 		if(Extract_Keyword("til:",&temp_float, rx_data))
 		{
 			printf("set tile motor %d \n",(int8_t)temp_float);
-			Motor_Set_Output(TILT_MOTOR, (int8_t)temp_float);
+			Actuator_Manual_Output(TILT_MOTOR, (int8_t)temp_float);
 			return len;	//throw all buffer when match
 		}
 		if(Extract_Keyword("ver:",&temp_float, rx_data))
 		{
 			printf("set vertical motor %d \n",(int8_t)temp_float);
-			Motor_Set_Output(VER_MOTOR, (int8_t)temp_float);
+			Actuator_Manual_Output(VER_MOTOR, (int8_t)temp_float);
 			return len;	//throw all buffer when match
 		}
 		if(Extract_Keyword("hor:",&temp_float, rx_data))
 		{
 			printf("set horizontal motor %d \n",(int8_t)temp_float);
-			Motor_Set_Output(HOR_MOTOR, (int8_t)temp_float);
+			Actuator_Manual_Output(HOR_MOTOR, (int8_t)temp_float);
 			return len;	//throw all buffer when match
 		}
 		if(Extract_Keyword("lat:",&temp_float, rx_data))
 		{
 			printf("set latch motor %d \n",(int8_t)temp_float);
-			Motor_Set_Output(LATCH_MOTOR, (int8_t)temp_float);
+			Actuator_Manual_Output(LATCH_MOTOR, (int8_t)temp_float);
 			return len;	//throw all buffer when match
 		}
 		if(Extract_Keyword("led:",&temp_float, rx_data))

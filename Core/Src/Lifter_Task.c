@@ -185,6 +185,24 @@ uint8_t Task_Execute_Handler(void)
 {
 Waypoint_TypeDef target;
 
+	/* Sec.51: FAULT exits the task; a refused/stopped plan exits
+	   running states instead of waiting forever or advancing. */
+	if(Actuator_Fault_Latched() && task.state!=IDLE_STATE
+	   && task.state!=RESET_STATE && task.state!=SEARCH_WAYPOINT_STATE){
+		task_phase_active=0; task_phase_retry=0;
+		task.repeat_wait_timer=0; task.state=IDLE_STATE;
+		return 0;
+	}
+	if(Actuator_Get_State()==SYSTEM_STOPPED
+	   && (task.state==UP_RUNNING_STATE || task.state==DOWN_RUNNING_STATE
+	       || task.state==REPEAT_HOME_RUNNING_STATE
+	       || task.state==REPEAT_UP_RUNNING_STATE
+	       || task.state==REPEAT_DOWN_RUNNING_STATE
+	       || task.state==MOVE_HOME_RUNNING_STATE)){
+		task_phase_active=0; task_phase_retry=0; task.state=IDLE_STATE;
+		return 0;
+	}
+
 	switch(task.state)
 	{
 		case RESET_STATE:
@@ -320,7 +338,7 @@ Waypoint_TypeDef target;
 				  if(ph==1){ task_phase_active=1; task_phase_retry=0; task.last_action=task.state; task.state=REPEAT_UP_RUNNING_STATE; break; }
 				  if(ph==-2 && task_phase_retry<50){ task_phase_retry++; break; }
 				  task_phase_retry=0;
-				  if(ph<0){ task.state=REPEAT_UP_FINISH_STATE; break; } }
+				  if(ph<0){ task_phase_active=0; task.state=IDLE_STATE; break; } }
 				target = Task_Load_Waypoint(task.pointer);
 				if(target.id!=0)
 				{
@@ -386,7 +404,7 @@ Waypoint_TypeDef target;
 				  if(ph==1){ task_phase_active=1; task_phase_retry=0; task.last_action=task.state; task.state=REPEAT_DOWN_RUNNING_STATE; break; }
 				  if(ph==-2 && task_phase_retry<50){ task_phase_retry++; break; }
 				  task_phase_retry=0;
-				  if(ph<0){ task.state=REPEAT_DOWN_FINISH_STATE; break; } }
+				  if(ph<0){ task_phase_active=0; task.state=IDLE_STATE; break; } }
 				target = Task_Load_Waypoint(task.pointer);
 				if(target.id!=0)
 				{
@@ -561,8 +579,20 @@ void Task_Move_Home(void)
 
 void Task_Move_Stop(void)
 {
+	/* Sec.51 STOP: revoke pending motion/timer/phase advance. */
 	ActuatorSystem_Stop();
+	task_phase_active=0; task_phase_retry=0;
+	task.repeat_wait_timer=0;
 	task.state = IDLE_STATE;
+}
+
+uint8_t Task_Fault_Acknowledge(void)
+{
+	/* Separate event from RUN: unlock only, task stays idle. */
+	uint8_t ack = Actuator_Fault_Acknowledge();
+	if(ack){ task_phase_active=0; task.repeat_wait_timer=0;
+		task.state = IDLE_STATE; }
+	return ack;
 }
 
 void Task_Set_Speed(uint8_t up_speed, uint8_t down_speed)
@@ -633,6 +663,7 @@ void Task_Repeat(void)
 			break;
 		case REPEAT_HOME_PAUSE_STATE:
 			task.last_action = task.state;
+			Actuator_Resume_Arm();
 			task.state = REPEAT_HOME_STATE;
 			break;
 		case REPEAT_HOME_FINISH_STATE:
@@ -646,6 +677,7 @@ void Task_Repeat(void)
 
 		case REPEAT_UP_PAUSE_STATE:
 			task.last_action = task.state;
+			Actuator_Resume_Arm();
 			task.state = REPEAT_UP_STATE;
 			break;
 
@@ -660,7 +692,15 @@ void Task_Repeat(void)
 
 		case REPEAT_DOWN_PAUSE_STATE:
 			task.last_action = task.state;
+			Actuator_Resume_Arm();
 			task.state = REPEAT_DOWN_STATE;
+			break;
+		case REPEAT_STAND_PAUSE_STATE:
+			/* Resume returns to frozen stand waiting; expiry only
+			   reaches stand-finish, down still needs operator RUN. */
+			task.last_action = task.state;
+			Actuator_Resume_Stand();
+			task.state = REPEAT_STAND_WAITING_STATE;
 			break;
 
 		case REPEAT_DOWN_FINISH_STATE:
@@ -677,20 +717,34 @@ void Task_Repeat(void)
 
 void Task_Repeat_Pause(void)
 {
-	ActuatorSystem_Stop();
+	/* Sec.51 pause: revoke active plan/output, retain task data
+	   (pointer/repeat/stand/timer frozen). Unmapped states do not
+	   pause (transient finish states advance on their own). */
+	uint8_t next;
+	switch(task.state){
+		case REPEAT_HOME_RUNNING_STATE: case REPEAT_HOME_STATE:
+			next=REPEAT_HOME_PAUSE_STATE; break;
+		case REPEAT_UP_RUNNING_STATE: case REPEAT_UP_STATE:
+			next=REPEAT_UP_PAUSE_STATE; break;
+		case REPEAT_DOWN_RUNNING_STATE: case REPEAT_DOWN_STATE:
+			next=REPEAT_DOWN_PAUSE_STATE; break;
+		case REPEAT_STAND_STATE: case REPEAT_STAND_WAITING_STATE:
+			next=REPEAT_STAND_PAUSE_STATE; break;
+		default: return;
+	}
+	ActuatorSystem_Pause();
+	task_phase_active=0; task_phase_retry=0;
 	task.last_action = task.state;
-	if((task.state==REPEAT_HOME_RUNNING_STATE)||(task.state==REPEAT_HOME_STATE))
-		task.state = REPEAT_HOME_PAUSE_STATE;
-	if((task.state==REPEAT_UP_RUNNING_STATE)||(task.state==REPEAT_UP_STATE))
-		task.state = REPEAT_UP_PAUSE_STATE;
-	if((task.state==REPEAT_DOWN_RUNNING_STATE)||(task.state==REPEAT_DOWN_STATE))
-		task.state = REPEAT_DOWN_PAUSE_STATE;
-
+	task.state = next;
 }
 
 void Task_SOS(void)
 {
+	/* Sec.51: SOS is STOP plus task exit; sound/LED retained. */
 	ActuatorSystem_Stop();
+	Task_Clear_Repeat();
+	task_phase_active=0; task_phase_retry=0;
+	task.state = IDLE_STATE;
 	if(task.repeat_wait_timer == 0)		//avoid interrupt previous sound
 	{
 		task.repeat_wait_timer = SOS_WAIT;
@@ -702,11 +756,25 @@ void Task_SOS(void)
 
 void Task_Repeat_Timer_Handler(void)
 {
+	/* Sec.51: timer only advances a still-valid task; frozen in
+	   PAUSE states, cleared by STOP/FAULT/SOS exit. IDLE keeps the
+	   SOS volume-restore countdown only. */
+	switch(task.state){
+		case REPEAT_HOME_PAUSE_STATE: case REPEAT_UP_PAUSE_STATE:
+		case REPEAT_DOWN_PAUSE_STATE: case REPEAT_STAND_PAUSE_STATE:
+			return;
+		case REPEAT_RUN_STATE: case REPEAT_HOME_STATE:
+		case REPEAT_UP_STATE: case REPEAT_DOWN_STATE:
+		case REPEAT_STAND_WAITING_STATE: case REPEAT_FINISH_STATE:
+		case MOVE_HOME_STATE: case IDLE_STATE:
+			break;
+		default:
+			return;
+	}
 	if(task.repeat_wait_timer!=0)
 		task.repeat_wait_timer--;
 	if(task.repeat_wait_timer==1)	//need to remove later
 		Sound_RS485_Volume(task.volume);
-
 }
 
 uint8_t Task_Get_Remain_Repeat_Times(void)

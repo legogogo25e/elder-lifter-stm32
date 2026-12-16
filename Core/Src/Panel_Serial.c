@@ -108,7 +108,7 @@ uint16_t temp_v, temp_h, temp_t;
 						LED_RS485_Color(LED_YELLOW_COLOR,10);
 						break;
 					case 4:
-						Motor_Set_Output(LATCH_MOTOR, (int8_t)rx_data[10]);
+						Actuator_Manual_Output(LATCH_MOTOR, (int8_t)rx_data[10]);
 						break;
 					default:
 						break;
@@ -142,7 +142,7 @@ uint16_t temp_v, temp_h, temp_t;
 			case 6:	//Stop all motor
 				if((Lifter_Error_Debug!=0) || (Panel_Serial_debug!=0))
 					printf("Stop all motor\n");
-				Motor_Stop();
+				Task_Move_Stop();	//Sec.51 real STOP, not only Motor_Stop
 //				Encoder_Set_Pause(5);	//pause get encoder for 0.1 second
 				Panel_Serial_SendACK(opcode);
 				HAL_Delay(10);
