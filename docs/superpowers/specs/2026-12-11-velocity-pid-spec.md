@@ -1276,3 +1276,26 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 與空載同軌跡對照：delay（rev＋舊）／CV／jerk／err 三軸／spread_final／anch_h/t／hold_h/t 逐軌跡逐方向中位與範圍對照；空載數據取 legs.csv 與 h-approach-mid 已有批次（A 臂 happ0 為主對照，電壓約 47.1–47.2 V 空載；帶載電壓逐輪記錄，條件差異明示，AGENTS §12 條件限定）。
 - 條件探測：若默認 36 腿全程安全完成（無 kill、無 FAULT），再 happ=3 panel＋Chi＋Small 各×2（6 輪／12 腿，runtime happ:3 逐輪驗回顯＋pid 回讀），標探測非判定（不作 happ 採納判定，空載 ABAB 未判定不被本探測替代）；err_h>100 即停探測；完後 happ 還原 0 並 pid 讀回。默認段若 kill/FAULT，探測不跑。
 - 報告 `docs/superpowers/measurements/2026-12-16-loaded-test.md`（中文、結論先行、逐腿表、TF 段號/檔名、固件 SHA256 49993ffb72c560bcc3d1da03e7cd8850ea438b8a35db41150f6f7597625672bf、抽查/全查明示及理由、雙口徑、帶載重量未提供明註、電壓範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言；legs.csv 追加標 loaded（來源 loaded-test，notes 明註帶載重量未提供、happ 探測腿標 probe 非判定）。結論限帶載（重量未提供）實測電壓；不作參數採納/不採納結論（異常停報待裁決）。TF 全量拉取先問用戶（經協調員）。
+
+## 49. 帶負載續跑摸 stall 覆蓋面：預註冊修訂（2026-12-16 18:11 HKT 用戶批准「現負載續跑摸 stall 覆蓋面，今晚跑」；上板前寫死）
+
+**一句話：§48 默認帶載測試 r01-chi home 腿 H stall err_h=+233 觸 kill 停（報告 2026-12-16-loaded-test.md，commit 027be90，板靜止 125/4826/133 輸出 0、47.12 V，未關機；負載重量未提供，勿假設）。用戶批准現負載續跑餘下全 6 軌跡×3 摸 stall 覆蓋面：已跑 r01-panel 計入，Chi 重跑起（r01 chi/siu/moon/revchi/small＋r02 全 6＋r03 全 6，共 17 輪）。默認配置 segplan=1 happ=0、固件 49993ffb，不調參、不改參數、不燒錄。**
+
+### 49.1 Kill 語義修訂（僅本續跑，寫死）
+
+- stall／err 超 kill 線（err_h>100 等既有 kill 線、REDRIVE budget 耗盡 TERMINAL WARN retry-exhausted、repeat 未能推進）：改為**記錄該輪失敗、安全停該輪**（`stop:1` 置中性、確認靜止輸出 0），**續跑下一軌跡**摸覆蓋面，不再整項停報。此為用戶 2026-12-16 18:11 批准的本項專屬修訂，不改 §3 凍結 oracle／§12 安全門本身。
+- 整機全停匯報（不續跑）：整機 FAULT（FAULT 行）、V 失控（V 位置越界／非預期大幅運動）、電壓 ≤42.0 V、異常形態 log（BM 流異常、讀數凍結經連續性/POLL/gate 誤拒核查仍異常、非預期輸出不消等判讀異常）。觸發即 `stop:1`、置中性、停報待裁決。
+- happ=3 探測：§48.2 前提（默認 36 腿全程安全完成）已被 r01-chi kill 否定，本續跑不跑探測，happ 保持 0。
+
+### 49.2 跑法（寫死）
+
+- 順序：r01 chi→siu→moon→revchi→small，r02 panel→chi→siu→moon→revchi→small，r03 同序；50/50 整軌 repeat home→stand→down。stall 輪記錄失敗腿形態（起點/停點/目標/err 三軸/duty/REDRIVE/WARN）後續下一軌跡；同軌跡後續輪次照跑（覆蓋面矩陣需要）。
+- 中繼雙口徑（§44 修訂口徑主判＋舊口徑並列，host panel_score.py 權威、板端 SCORE 交叉核對）；segment-per-test TF rotate（TF 備份鏈保持開、不全量拉取、先問用戶，AGENTS §10）；BM 運動缺口 >200 ms／缺 SCORE（完成輪）／缺 BM 超 1% 整輪作廢重跑；BMS 逐輪記錄；relay session 若 closed 帶 token 新 epoch 重開並驗 BM 流入（token 不入報告/commit）。
+- 開工只讀確認：板靜止輸出 0、pid 默認（segplan=1 happ=0 等 §48.1 清單）、電壓、無 FAULT。逐輪 progress.md 實時更新（stall 有無／err 三軸／delay／jerk／spread_final／WARN／FAULT／電壓／TF 段）。
+- 板中性不關機，嚴禁 `pwr:`。
+
+### 49.3 產出（寫死）
+
+- 覆蓋面表：軌跡×輪次 stall 矩陣（6×3，r01-panel 用 §48 已跑數據）＋逐腿表＋與空載同軌跡對照（legs.csv／h-approach-mid A 臂 happ0）。
+- 報告續寫 `docs/superpowers/measurements/2026-12-16-loaded-test.md`（中文、結論先行、TF 段號、固件 SHA256、抽查/全查明示、雙口徑、帶載重量未提供明註、電壓範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言；legs.csv 追加標 loaded（來源 loaded-test，notes 明註帶載重量未提供、stall 輪標 stall）。
+- 結論限帶載（重量未提供）實測電壓；不作參數採納/不採納結論，覆蓋面結論供用戶裁決是否立項（H 帶載低 duty stall／panel up delay）。
