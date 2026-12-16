@@ -408,3 +408,10 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - 編譯記 SHA、Geek SWD 燒錄（happ 默認 0、segplan=1）、pid:1 讀回；冒煙 seg V→1671 靜止無 FAULT＋離區跟隨，kill 不變。
 - 續跑 §45 ABAB 8 批×6 軌跡（作廢輪 b01a-panel 重跑，segment-per-test，中繼雙口徑）；Step 2/採納/還原照 §45.2＋§12。
 - 報告 measurements/2026-12-16-h-approach-cap.md（gate 分節），commit+push 逐字節 diff，issue #4，legs.csv 來源 h-approach。板中性不關機，TF 不全量拉取。
+
+## 43. H 接近中間劑量 happ=3 執行（2026-12-16 16:41 HKT 用戶批准；預註冊見 spec §47）
+
+- 劑量：happ=3 low15/k0.027/floor16/zone1050，逐 rem 介乎 happ0/1 之間，抬升分數 rem500/200/100/30＝0.58/0.45/0.35/0.17（遠段保主判、近端壓 cut 入速過沖）；happ1 超差分佈與預期收窄、Small/revchi 殘餘風險寫死 spec §47.1。單變量：cut/保持 0.15 鉗 30 死區 30/計劃器不動。
+- TDD test_h_approach 擴 happ3 紅→綠、全量 host、編譯記 SHA、Geek SWD 燒錄（staging 失敗先 flash_begin）、pid:1 讀回 segplan=1 happ 默認 0、clamp 4→3/−1→0。
+- ABAB 8 批×全六軌跡（A happ0/B happ3 交錯，segment-per-test TF rotate，中繼雙口徑，kill err_h>100 等同前）；主判/保護門同 §45.2 不放寬。
+- 採納按 §12 燒默認 happ=3＋純默認複核全軌跡；不採納 runtime 歸 0 明示、固件留板講清。報告 measurements/2026-12-16-h-approach-mid-dose.md，commit+push 逐字節 diff，issue #4，legs.csv 來源 h-approach-mid。板中性不關機，TF 不全量拉取。

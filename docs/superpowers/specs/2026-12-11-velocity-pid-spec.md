@@ -1236,3 +1236,25 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 冒煙：seg 安全小步 V→1671（H/T 保持現值，30%），靜止觀察 ≥3 s 無 FAULT、輸出 0；其後 seg V→約 2200 驗證離區跟隨。KBRESYNC 行出現即出口實證；若漸進穿越未觸發出口，如實記錄（合成測試為主證據，不偽造觸發）。Kill 不變：duty 非零而讀數不動 >1 s／方向錯／超目標 +300／FAULT 即 stop:1。
 - 續跑 §45 ABAB：8 批交替 A happ:0／B happ:1（4/臂），每批 panel/Chi/Siu/Moon/revchi/Small 各一輪 50/50 整軌 repeat，作廢輪 b01a-panel 重跑起；segment-per-test（每輪 TF log.rotate）、中繼計分 §44 新口徑主判＋舊口徑並列、BM 運動缺口 >200 ms／缺 SCORE 整輪作廢重跑、BMS 逐批記錄、電壓 ≤42.0 V 即停。主判/保護/Step 2/kill 全照 §45.2 寫死條款；gate 出口在 ABAB 中觸發（KBRESYNC 行）逐輪記錄，不作廢（屬本項修復的預期行為），N_FAULT 仍照 kill 停臂匯報。
 - 採納照 §45.2＋AGENTS §12：主判＋保護全過→happ 燒默認（1 或 Step 2 的 2）＋純默認複核全六軌跡；未過→不採納、明示還原默認行為（happ 默認 0 保留 runtime 工具，gate 出口保留——屬故障修復非劑量，不隨 happ 不採納回滾）。報告 docs/superpowers/measurements/2026-12-16-h-approach-cap.md（gate 修復分節＋ABAB 逐腿表、log 段號/檔名、固件 SHA256、抽查/全查明示及理由、偏差明示）；commit+push＋遠端逐字節 diff＋issue #4 留言；legs.csv 來源 h-approach 追加。板中性不關機（嚴禁 pwr:），TF 不全量拉取（先問用戶）。結論限實測電壓空載。
+
+## 47. H 接近中間劑量 happ=3：預註冊（2026-12-16 16:41 HKT 用戶批准「happ 中間劑量檔再試」；實施前寫死）
+
+**一句話：§45/§46 ABAB 證 happ=1（low20/k0.028/floor18/zone1000）主判大幅改善（spd500 中位 204→520、末 500 耗時 2308→904 ms、入錨 +2439→+582 ms、panel+Small spread_final 中位 3004→500 ms）但保護失敗不採納：err_h 超 ±30 共 10/24 腿（A happ0 0/24、|err_h| 中位 6.5 max 29；B 中位 27.5 max 101 觸 kill），超差量（|err_h|−30）分佈 2/6/6/8/24/36/44/44/58/71，全部為行進方向過沖（panel 下 +36、Chi 下 +54、Siu 下 +32、Moon 下 +38/+36、revchi 上 +88、Small 上/下 −66/−74/−101/−74；Small 末段 |dH|=1500 最重）。本項加中間劑量新檔 happ=3，曲線在每個 rem 介乎 happ0 與 happ1 之間、劑量按「遠段抬升、近端收斂」分配，單變量（只加 cc_h_cap 一檔曲線＋鉗制上限 2→3），H cut coast/bias、保持增益 0.15／鉗 30／死區 30、計劃器／lead／trim、V/T 路徑、gate 出口（§46）全部不動；ABAB 8 批×6 軌跡 A happ:0／B happ:3 交錯判定，採納才燒默認（默認值改 3）。**
+
+### 47.1 劑量推導（劑量—過沖關係，§13 幾何綁定）
+
+- 機制：過沖由入 cut 區速度主導——cut rem=v·coast_t+bias（H+ 0.12 s/12、H− 0.05 s/5）按舊速標定，happ1 令末段速度約 ×2.5，滑行超出模型。末 500 耗時／入錨誤差則由 rem500–200 段速度主導。故中間劑量不作等比縮放：rem500 處保留 happ1 抬升量的約六成（保主判），rem100–30 處只保留約三成以下（壓 cut 入速與過沖）。
+- happ=3：low=15、k=0.027、floor=16、zone=1050×scale（scale=clamp(pct/50,1,2) 不變）。cap duty rem500/200/100/30＝28.5/20.4/17.7/16.0，對 happ0（21.0/16.2/15.0/15.0）與 happ1（34.0/25.6/22.8/20.8）的抬升分數＝0.58/0.45/0.35/0.17，逐 rem 嚴格介乎兩檔之間。
+- 預期（明示為推算、非放行依據）：spd500 中位約 204+0.5×(520−204)≈360（主判門 B≥A×1.5≈306）；末 500 耗時約 1300 ms（門 ≤A×0.7≈1616）；入錨改善約 0.5×1857≈930 ms（門 ≥800）。過沖超差量若按近端抬升分數 0.35 線性收窄：happ1 超差中位 30→約 10、除 Small/revchi 外各腿預期回到容差內；Small 超差 36–71→約 13–25，仍可能超 ±30（最重腿預期 err_h 約 −55），revchi 58→約 20（err_h 約 +50）——即保護門仍有真實失敗風險，本項是實測判定、唔靠推算預判通過。滑行距離若隨 v² 增長，收窄幅度大於線性預期；反之 cut 估計器滯後可令收窄不足，ABAB 逐腿 err_h 為準。
+- 覆蓋聲明（§13）：曲線為 rem_along 連續函數、無軌跡名／ID 分支，門外（rem>zone）tick 等價巡航；實測 pct50、約 47 V 空載、全六軌跡幾何（末段 |dH| 1000–6023）；pct30/100（zone scale 外推）、帶載、電壓回落未測，結論限實測條件（§12）。happ=1/2 檔保留 runtime 工具不刪（1 已判不採納、2 未跑），默認仍 0 至採納判定。
+
+### 47.2 實施與板測 ABAB（寫死）
+
+- Runtime：`happ:` 鉗制 0..3（原 0..2），`happ?`／`pid:1` 讀回不變；只改 Actuator_Control.c（cc_h_cap 加 happ≥2.5 分支＋鉗制上限＋註釋）及 tools/test_h_approach.py 擴檔，Debug_Serial.c 不動（命令本已透傳 float）。
+- TDD：test_h_approach 先紅（happ3 曲線 rem500/200/100/30＝28.5/20.4/17.7/16.0 zone1050、鉗制 0..3、默認 0、happ0/1/2 曲線不變、保持增益／死區／cut 公式不變斷言）→綠；全量 host tests 零新失敗（此前 457 OK）。編譯（Arm GNU，Debug/ make all＋手動 objcopy）記 SHA256/大小；回滾 bin 2b69faba（現行板上固件）保留。Geek SWD 燒錄（staging 失敗先 flash_begin 預分配），燒後 debug 旗標兩條獨立重發、pid:1 讀回 segplan=1、happ=0＋全部採納默認，clamp 讀回（4→3、−1→0 後歸 0）。中繼橋 3333/3335 健康檢查，缺失由 canonical copy 恢復、不啟動第二個 bridge。
+- ABAB 8 批交替 A/B（4/臂，b01a happ0 起），共同配置純開機默認（segplan=1），A `happ:0`、B `happ:3`，逐輪驗回顯＋pid:1 回讀。每批 panel＋Chi＋Siu＋Moon＋revchi＋Small 各一輪（50/50 整軌 repeat，全六軌跡）；segment-per-test（每輪 TF log.rotate）、中繼計分（§44 新口徑主判＋舊口徑並列，host panel_score 權威、板端 SCORE 交叉核對）、BM 運動缺口 >200 ms／缺 SCORE 整輪作廢重跑、BMS 逐批記錄。逐腿入 legs.csv 新來源 `h-approach-mid`，notes 標臂別＋末段 spd500/arrErr。電壓 ≤42.0 V 即停。KBRESYNC 觸發逐輪記錄、不作廢（§46 預期行為）。
+- 主判（同 §45.2 門檻不放寬）：末段 spd_500_30 中位 B≥A×1.5、末 500 耗時中位 B≤A×0.7、入錨誤差中位 B 比 A 改善 ≥800 ms；panel+Small spread_final 合併中位 B<A（500 ms 門不放寬、未達門如實判 FAIL 欄）。
+- 保護判據（同 §45.2）：落點三軸容差逐腿（err_h 過沖側重點：B 任一腿 err_h 超 ±30 且 A 同軌跡無此型即保護失敗；panel 下 errV 已知缺陷基線記錄、B 中位不惡化 >30）、V 平滑（delay_rev≤500、pause_rev=0、CV≤0.15、jerk≤950 逐腿）、anch_dev_h≤90/t≤60、hold_h≤30/t≤25 非劣（Moon 上 anch_h 已知基線、B 不惡化 >20）、保持段 H duty 正負交替 B 不多於 A（逐腿記錄）、停後無反向、無新增 WARN/FAULT 型態。
+- Kill（同前）：任一腿 err_h 過沖 >100 counts、V 平滑門系統性惡化、保持漂移 >200 counts 持續 >1 s、FAULT、電壓 ≤42.0 V 即停該臂、置中性、記錄並按不採納方向匯報；讀數凍結先查連續性／POLL 接受／gate 誤拒，不輕下硬件結論。
+- 採納（§12 有實測改善即採納、安全門不變）：主判＋保護全過→happ 默認燒 3（改 cc_h_app 初值 3.0、重編燒錄、pid 讀回 happ=3）＋純默認複核全六軌跡各一輪（雙口徑逐腿表）；主判未過或保護失敗→不採納，runtime happ 歸 0 讀回明示、固件（happ3 runtime 工具＋gate 出口、默認 0）留板狀態講清，不回滾 2b69faba（gate 出口屬故障修復）。收尾板置中性不關機（嚴禁 pwr:）、記錄座標／電壓／TF 段。結論限實測電壓空載。
+- 報告 `docs/superpowers/measurements/2026-12-16-h-approach-mid-dose.md`（中文、結論先行、逐腿表、log 段號／檔名、固件 SHA256、抽查／全查明示及理由、雙口徑、適用電壓／空載範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言。TF 不全量拉取（先問用戶）。
