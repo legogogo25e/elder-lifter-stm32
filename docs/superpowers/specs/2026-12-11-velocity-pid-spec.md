@@ -1443,3 +1443,31 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 ### 53.6 實施修訂：bin 上限與零點偏移恢復（2026-12-16 晚，B 首燒後寫死）
 
 候選 bin 131000 B 燒錄 stage=done 後位置讀數 2987/982/2473（靜止輸出 0）：查明 Lifter setting 頁喺 0x0801FC00（flash offset 130048，512 B 存三軸 Zero_Offset＋CRC），候選 bin 超過該頁起點、覆寫零點偏移。修訂：(1) 候選 bin 必須 <130048 B（目標 ≤129800，留 ≥248 B），以 loop 化 dump/FR 打印縮減，功能/欄位不變；(2) 新增 debug `zoff:v,h,t` 恢復零點偏移並寫回 setting 頁，恢復值由燒錄前靜止位 508/951/199 與燒錄後 raw 2987/982/2473 推導為 2479/31/2274，恢復後靜止位須回 508/951/199（±2）先可跑 B 運動；(3) A1 三輪（panel TF3250/chi TF3251/small TF3252）有效保留，B 臂以縮減後 bin 重跑，SHA 重新記錄。此修訂唔改觀測定義/非劣界/判定。
+
+## 54. Freshness v2 重新預註冊（2026-12-16 晚，v1 §53 不採納後；實施前寫死）
+
+**一句話：v1 不採納判定維持不變（報告 `2026-12-16-freshness-measurement.md`，HEAD cf7f37f，板回滾 a4784c2e 靜止 528/1002/206 輸出 0，30 kg 掛點未記錄、最高 80 kg 未測，未關機）。v2 只修兩個預註冊口徑缺陷，零固件改動、零控制改動：候選 bin 沿用 6c2af45a（129752 B，距 setting 頁 offset 130048 有 296 B 餘量；構建檢查寫死 bin<130048 且目標 ≤129800，超限即停唔燒），A 沿用 a4784c2e（125280 B）。時間硬限：01:30 HKT 後唔開新運動批次，01:45 前 checkpoint 入倉 push，板靜止輸出 0 後 `pwr:` 關機驗證物理斷電最遲 02:00，30 kg 唔卸；開跑前估算 v1 21 輪實測約 50 分鐘，v2 板上約 45 分鐘，趕唔切縮減並明列未測，安全停車優先。**
+
+### 54.1 修訂理由（對 v1 兩項不採納理由逐項）
+
+1. **hist 聚合窗與 A 不同口徑（預註冊缺陷）**：v1 B hist 整輪聚合含 setup/home 前等待與 BMS 查詢前 0.5 s 編碼器 pause，A frame p95 只計運動窗 POLL（首個非零輸出 BM −1 s 至最後非零 +3 s）。v2 修法（程序口徑，唔改固件）：B/B-off 每輪 `fresh:3` 清聚合時點移至 setup（wp/speed/stand/repeat）完成、home `run:1` 發出之前；`fresh:2` dump 移至 finish phase 完成後即刻（BMS 等待之前）。hist 窗＝home+up+stand+down 全運動窗，與 A 運動窗同口徑（A 窗含腿間靜止，B 窗同樣含 stand/腿間靜止）。setup/BMS-pause 唔再入聚合。A 分析窗定義不變。
+2. **jerk 採樣相位（指標穩健性，事前寫死歸因規則，唔事後改）**：v1 B Small down jerk 1110/1084 超 950，A 375–399、B-off 380，duty 序列 A/B/B-off 一致（cruise duty mean 約 −30.6…−31.6、sd 1.9–2.7、step p95 2.5–2.6），尖峰與位置雙步採樣相位一致（編碼器約 300 ms 更新節律下 Δpos 呈單/雙步交替，300 ms 速度窗差分對相位敏感）。v2 主 jerk 門不變（≤950，凍結 oracle 唔動，逐腿照報照判）；新增**事前寫死嘅採樣相位歸因規則**，B 腿主 jerk>950 時同時滿足以下全部，先唔計「B 新增 V 平滑 FAIL 型」（仍逐腿標記 `jerk_attributed_sampling_phase`，唔改寫主判 FAIL 欄）：
+   - 同軌跡同方向 A 三輪＋B-off 主 jerk 全部 ≤950（基線乾淨）；
+   - 該腿 cruise_samples ≤25（短巡航，相位效應主導區；長巡航超門一律計 FAIL）；
+   - duty 等效：該腿 cruise 窗 V duty mean 與 A 同腿 mean 中位差 ≤1.0 duty 點、sd ≤ A sd 中位 +1.0、|Δduty| step p95 ≤ A 中位 +0.5（duty 係物理控制輸入，duty 無抖動即無物理 jerk 來源）；
+   - 穩健 jerk ≤950：同 cruise 窗、300 ms 速度序列改 300 ms lag 差分（vel[k]−vel[k−3]）/Δt 嘅 RMS（定義寫死喺 `tools/freshness_v2.py`，v1 capture 離線核對：A/B-off Small down 231–253、B 尖峰腿 416/429，門值沿用 950 唔按 v1 擬合）；
+   - 同腿 delay_rev≤500、pause_rev=0、CV≤0.15 全過，無 reverse/停後非零；
+   - 全場歸因上限 2 腿：第 3 腿起主 jerk>950 一律計新增 FAIL 型（防歸因變放寬通道）。
+   任一條件唔滿足 → 該腿計 B 新增 V 平滑 FAIL 型 → 不採納。A/B-off 腿 jerk>950 照舊計基線 FAIL 型（同型唔計惡化，沿 §53.4）。
+
+### 54.2 其餘全部沿 §53（寫死不變）
+
+觀測定義、分類、拒收分型、PWM 邊沿、電壓 UNTRUSTED_NO_CRC、負載欄 `load_kg=30 mount=unrecorded`、FR 10 Hz、POLL 抑制，全部 §53.2 不變。板上設計 §53.4 不變：A/B 交錯 3 block、每 block panel/Chi/Small 各一輪（每臂每軌跡 3 輪）、B-off 每軌跡 1 輪置最後、30 kg、50/50、pid 默認 segplan=1 happ=0 hfloor=24、TF segment-per-test rotate 唔全量拉（先問用戶）、relay 雙口徑 host scorer 三態主判＋SCORE 交叉核對。非劣界公式 §53.4 不變，A 三輪齊後先鎖界寫入 progress、先於 B 判定分析（frame 界今次 B 為運動窗 hist 桶上界，口徑已同 A 對齊；桶上界保守性明示）。安全門、kill（FAULT/非預期位移/電壓≤42 V 停臂）、scorer 三態假 PASS 即停、BM 缺口>200 ms 該輪 INCONCLUSIVE 容許重跑 1 次，全部不變。運動中 STOP 回歸（B 臂 Small up）§53.4 不變，停車契約唔破壞。zoff 2479/31/2274 已恢復寫入 setting 頁；每次燒 B 後靜止位須核對（約 508–528/951–1002/198–206 帶內、輸出 0）先跑運動，偏移異常即停查 zoff，唔盲跑。
+
+### 54.3 TDD（host，實施前寫死）
+
+`tools/test_freshness_v2.py` 先 RED：運動窗 hist p95 桶計算、穩健 jerk（合成雙步相位序列主 jerk 高/穩健低、真振盪序列兩者皆高）、duty 等效判定、歸因規則逐條件（基線唔乾淨/cruise>25/duty 唔等效/穩健超門/第 3 腿超上限 → 唔歸因）、非劣界鎖定公式、bin 上限檢查（≥130048 拒）。GREEN 後 host 全量（含 test_freshness、test_stop_contract、test_scorer_evidence）；test_replay_gated 缺 fixture 5 項明列未覆蓋唔吞。固件零改動，構建只作驗證：重建 bin 尺寸 <130048 並記錄 SHA，與候選 6c2af45a 對照（不一致以存檔候選為準並明示）。
+
+### 54.4 判定（寫死）
+
+節律超非劣界、或安全門惡化（含未獲歸因嘅新增 jerk FAIL 型）、或 STOP 回歸失敗、或證據不完整 → 不採納：板回滾 a4784c2e、記錄第 2 項前置缺口。全部非劣＋安全門不惡化（歸因腿逐腿明列）＋STOP PASS＋證據完整 → 採納：板留 B 固件 fresh:1 默認開，靜止複核 FR 流入＋pid 默認無漂移，freshness 證據（reply-age/STALE/PWM 邊沿/電壓品質）可帶入第 2 項 H 末段。結論限 30 kg、實測電壓、50/50、panel/Chi/Small；80 kg/掛點姿態/電氣停止/UART 硬件時刻/E-stop 物理按鍵等未測明列。判定後按時間硬限 checkpoint 入倉、靜止輸出 0、`pwr:` 關機驗證物理斷電（Geek 與目標同時失聯、BM 停止），30 kg 唔卸。
