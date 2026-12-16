@@ -1148,3 +1148,39 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - Step 2 條件劑量（觸發寫死，至多一輪 8 批 4/臂，panel＋Chi＋Siu＋Moon，B=`segplan:2`）：B 臂合併 anchDevH 中位 >100 counts 或 anchDevT 中位 >30 counts（跟蹤滯後綁定）→ 中間段 H/T 參考時長 Dk−clamp(0.15·Dk,0,500 ms)（提前到錨點保持，V 段時長/段末時刻不變）；主/保護判據同上，採納判定以 Step 2 為準；未觸發不跑。
 - 採納（§12 有實測改善即採納、安全門不變；§13 覆蓋聲明：語義綁段增量/速度上限幾何，實測 pct50 全已知軌跡，pct30/100 與未來軌跡函數外推明標）：主判＋保護全過且凍結門（spread/delay 含）全過→segplan 默認燒採納值＋純默認複核批（全軌跡一輪）；主判＋保護全過但凍結 spread/delay 僅因保持語義衝突失敗（43.1 預測型態）→機制成立、**不燒默認**，segplan 保留 runtime 工具，報告建議 oracle 修訂（spread 改末段 traveled 軸/錨點欄入門、delay 改 V 首移動段起算）待用戶批准後另行採納；主判或保護未過→不採納，還原 582fa7d7… 純默認。收尾板置中性不關機、segplan 歸默認讀回、記錄座標/電壓/TF 段。結論限實測電壓空載；帶載/電壓回落複核另排。
 - Kill：任一腿 V 停頓>0（V 移動段內）、CV>0.15、落點 V/T 超容差、保持軸漂移>200 counts 持續>1 s、過衝反向、FAULT、電壓 ≤42.0 V 即停該臂、置中性、記錄並按不採納方向匯報（jerk>950 逐腿查證，B 臂系統性惡化即保護失敗；凍結 spread/delay 語義型失敗不 kill、記錄雙口徑）。
+
+## 44. Oracle 修訂＋segplan 燒默認：預註冊（2026-12-16 13:09 HKT 用戶批准「批准 oracle 修訂，segplan 燒默認」；實施前寫死）
+
+**一句話：§43 ABAB12（72 輪/144 腿）證實錨點逐段同步機制成立，但凍結 spread/delay/pause 門與保持語義結構性衝突（B 臂 spread 72/72 >500 ms、delay 25 腿 >500 ms、pause 18 腿），按 §43.2 未燒默認；用戶 2026-12-16 13:09 HKT 批准 oracle 修訂並燒 segplan 默認。本節先預註冊新口徑定義與門檻推導（先 commit 再實施），主機 panel_score.py 實施新口徑（舊欄保留雙口徑、歷史結論不靜默改寫），segplan 默認改 1 燒入（其餘採納參數不變），純默認複核全軌跡各至少一輪。**
+
+### 44.1 新口徑定義（主機 panel_score.py 權威；板端 SCORE 不變、交叉核對仍按舊口徑）
+
+段計劃重建（幾何通用，無軌跡名/ID，§13）：錨點序列由 waypoints 方向決定（up=wps[1:]、down=逆序 wps[:-1]，鉗制後）；PHASE 行取 t_raw 與 speed pct；vVplan=Σ|dV|/(t_raw/1000)，Hcap(pct)=550/900/1700（pct30/50/100，同固件 b1_h_cruise），段時間 Dk=max(300, |dV|/vVplan·1000, |dH|/Hcap·1000, |dT|/80·1000) ms（同固件 ph_seg_compute，末段 axis_ms lead 延伸不入段界）；段界為 Dk 累積、原點為腿首 BM tick。PHASE 缺失時新欄為 None、新判 INCONCLUSIVE，舊欄不受影響。
+
+- **spread 改「末段 traveled 軸停穩差」** `spread_final_ms`：末段增量 |d|≥5×容差（V500/H150/T100）為末段 traveled 軸，其最後入帶停穩時刻（§20 口徑）差；<2 軸時為 None（單軸末段無同步證據，靠錨點欄＋落點判，報告明示 vacuous 腿數）。門檻 **≤500 ms**（數值不變，只改量測對象）。舊 `settle_spread_traveled_ms`（全腿 traveled）保留並列。
+- **錨點欄入門**（計劃段窗定義，取代 §43 anchor_score 的 V 穿越窗欄作判分欄；舊欄在 ABAB 報告中保留不改寫）：`anch_dev_h/t`＝中間錨點計劃段末時刻（≤段界最近 BM）|pos−錨點|，逐腿取中間錨點中位；`hold_h/t`＝保持段（|d_axis|≤容差且 |dV|>500）窗 [段始+500 ms, 段末] 內 |pos−錨點| 中位，逐腿取保持段中位，無保持段為 None（vacuous，明示）。門檻：anch_dev_h **≤90**、anch_dev_t **≤60**、hold_h **≤30**、hold_t **≤25** counts。
+- **delay 改「V 首移動段起算」** `v_delay_first_move_seg_ms`：首個 |dV|>100 的段為 V 首移動段，以該段計劃段始 V 位置為基線，段始後 V 首次移動 ≥3 counts 的時刻減計劃段始。門檻 **≤500 ms**（數值不變）。舊 `v_start_delay_ms`（腿始起算）保留並列。
+- **pause 豁免 V 蠕行段** `pause_count_rev`：停頓區間（同 v_seg_smoothness 偵測，新增區間輸出）起點落在計劃 V 段速 |dV|/Dk<100 counts/s 的段（蠕行/保持段）者豁免，其餘計數。門檻 **=0**。舊 `pause_count` 保留並列。
+- 不變門：CV≤0.15、jerk≤950、落點容差 V±100/H±30/T±20、停後無反向、有效性（BM 缺口>200 ms/缺 SCORE 作廢重跑）。判分順序不變：V 平滑（delay_rev/pause_rev/CV/jerk）→停後無反向→落點→同步（spread_final＋錨點欄）。新判逐腿 `oracle_rev` gates＋pass 欄輸出；舊口徑 pass 並列報告。
+
+### 44.2 門檻推導（ABAB B 臂 72 腿分佈，計劃段窗定義離線重算；不得事後放寬到必然過）
+
+| 指標 | B 中位 | B p90 | B p95 | B max | 門檻 | 門檻與分佈關係 |
+|---|---:|---:|---:|---:|---:|---|
+| anch_dev_h | 20.0 | 60.0 | 76.5 | 94.5 | 90 | =3×H 容差；p90+50%，低於 max（B 有腿不過） |
+| anch_dev_t | 24.8 | 45.0 | 45.0 | 48.5 | 60 | =3×T 容差；p90+33%，高於 max（明示） |
+| hold_h | 13.5 | 24.5 | 24.5 | 24.5 | 30 | =H 容差；p90+22%，高於 max（明示） |
+| hold_t | 16.0 | 18.0 | 23.0 | 27.0 | 25 | =1.25×T 容差；p90+39%，低於 max（B 有腿不過） |
+| delay_rev (ms) | 286 | 384 | 387 | 518 | 500 | 凍結數值不變；低於 max（B 1 腿不過） |
+| pause_rev | 0 | 0 | 0 | 0 | 0 | B 41 次停頓全在 V 段速<100 段（panel 蠕行 25、revchi 下保持 0），豁免後 0 |
+| spread_final (ms) | 2954* | 3504* | 3505* | 3505* | 500 | 凍結數值不變；*僅 18 腿有 ≥2 末段 traveled 軸（panel 上 6＋Small 12），其餘 54 腿單軸 vacuous |
+
+**已知缺陷明示（預註冊時已知，燒默認帶此缺陷，另行立項修，不在本項順手修）**：①panel 下 errV 中位 −214（B 6 腿全超 V 容差 −100）；②spread_final panel 上中位 1953 ms、Small 中位 3304 ms（末段 H 終端晚到，A 臂同口徑 panel 100.5/Small 402 ms，segplan 末段 lead 延伸使 H 停穩晚於 V 秒級）——500 ms 門不放寬，複核如實判 FAIL 並列為已知缺陷；放寬到 B max 以上（>3505 ms）等於取消同步門，明確不做。A 臂新口徑對照（判別力）：anch_dev_h 中位 1169.5、hold_h 中位 1938.2，新門下 A 臂應近全 FAIL，144 腿回算驗證。
+
+### 44.3 實施與複核（寫死）
+
+- TDD：`tools/test_oracle_revision.py` 先紅（新欄/門檻/豁免/雙口徑保留/已知失敗判 FAIL 已知通過判 PASS 自測，AGENTS §3 oracle 變更要求）後綠；全量主機零新失敗（segplan 默認斷言同步更新至 1，屬本項批准變更）。
+- 144 腿回算：ABAB 捕獲全查逐軌跡分列新口徑通過率，舊口徑並列。
+- 固件：`cc_seg_plan` 默認 0→1，其餘採納參數不變（kp_v=0.0028/ki_v=0.0074、mask=3、vff_up=0.945/vff_down=0.915、destep=1、tcut=1＋tff 0.72/0.64、hgtrim/tgtrim=−400、htrim=450、ttrim=100、hadv=450、tgate=1、tcutrem=4、vdownbias=10＋機制門、hdelay=−300、trimscale=1）；編譯記 SHA256；Geek SWD 燒錄（先確認板中性輸出 0，swd.connect→stm32.flash_file 帶 SHA256→disconnect→debug 旗標獨立重發），pid:1 讀回 segplan=1＋全部默認。中繼橋缺失由 canonical copy 恢復驗證 3333/3335，不啟動第二個 bridge。
+- 純默認複核：panel/Chi/Siu/Moon/revchi/Small 各至少一輪（50/50 整軌 repeat，中繼口徑，segment-per-test TF rotate，BM 缺口>200 ms/缺 SCORE 重跑），新舊雙口徑判分，逐腿入 legs.csv 新來源 `oracle-revision`。Kill 不變：V 平滑惡化（delay_rev/pause_rev/CV/jerk 系統性）停、FAULT 停、電壓 ≤42.0 V 停。已知缺陷（panel 下 errV、panel 上/Small spread_final）複核如實報告，不觸發回滾（用戶批准帶缺陷燒默認），但若出現預註冊外的新系統性惡化，停步匯報待裁決。
+- 報告 `docs/superpowers/measurements/2026-12-16-oracle-revision-segplan-default.md`（中文、結論先行、逐腿表、log 段號/文件名、固件 SHA、抽查/全查明示、雙口徑、已知缺陷、適用電壓/空載範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言。板中性不關機（嚴禁 pwr:），TF 不全量拉取。結論限實測電壓空載；帶載/電壓回落/pct30/100 複核另排。

@@ -28,6 +28,7 @@
 - 连续性：轴已开始运动后，编码器 ≥300 ms 不变且 |误差| > 容差（未到 CUT／停稳前）判停顿 FAIL；中间锚点三轴全停 >300 ms（stand 阶段除外）判 FAIL；终端蠕行走停走停不豁免，须记录次数与时长。编码器陈旧签名（不变区间后跳变 > vmax×0.3 s）单独记录事实，不改变冻结判分。
 - 停后：STOP／FinishMotion 后出现非零输出或反向运动判 FAIL。
 - 统计：每条轨迹每轴报告平均绝对误差、最大绝对误差、RMS 与容差内比例；中间锚点记推进时刻误差与最接近误差，最终锚点记 STOP 误差。
+- **Oracle 修訂（2026-12-16 13:09 HKT 用戶批准，spec §44，Refs #4）**：錨點逐段同步（segplan，§43）語義下，spread 改「末段 traveled 軸停穩差」`spread_final_ms`≤500 ms（<2 軸 vacuous 明示）＋錨點欄入門（計劃段窗定義：anch_dev_h≤90、anch_dev_t≤60、hold_h≤30、hold_t≤25 counts，無保持段 vacuous 明示）；V delay 改「V 首移動段起算」`v_delay_first_move_seg_ms`≤500 ms；pause 豁免計劃 V 段速<100 counts/s 的蠕行/保持段（`pause_count_rev`=0）。門檻數值推導見 spec §44.2（B 臂分佈中位/p90 與門檻關係明示，spread/delay 數值不放寬）。生效：2026-12-16 起新計分以修訂口徑為主判、舊口徑欄（全腿 spread、腿始 delay、未豁免 pause、first-dwell）保留並列；歷史結論不靜默改寫，歷史數據回算只新增新口徑列。已知缺陷隨 segplan 默認燒入明示：panel 下 errV 中位 −214 超容差、panel 上/Small spread_final 秒級超 500 ms，另行立項修。其餘凍結門（CV≤0.15、jerk≤950、落點容差、停後無反向、判分順序、有效性）不變。板端 SCORE 仍舊口徑，host panel_score.py 權威。
 - oracle 变更须先经用户批准，并先用既有失败日志自测（已知失败须判 FAIL、已知通过须判 PASS）后才可冻结使用。
 
 ## 4. 独立验收 agent 规则

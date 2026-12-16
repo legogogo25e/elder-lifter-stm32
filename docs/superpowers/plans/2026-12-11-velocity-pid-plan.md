@@ -387,3 +387,10 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - 實施：runtime `segplan` 默認 0=現行折線、1=分段、2=Step 2 中間段 H/T 提前量；TDD RED→GREEN、全量主機、燒錄 smoke（默認/clamp/pid 讀回＋panel B 冒煙）。
 - ABAB 12 批：每批 panel＋Chi50＋Siu＋Moon＋revchi＋Small 全軌跡，A segplan:0 B segplan:1；主判 panel holdH/T＋anchDevH/T 改善、Chi/Siu/Moon/revchi 保護、Small 非劣，V 平滑/落點保護，凍結 spread/delay 雙口徑，Step 2/kill 寫死 spec §43.2。
 - 判定：§12 採納燒默認＋純默認複核，或機制成立但凍結門語義衝突不燒默認待 oracle 修訂批准，或不採納還原 582fa7d7…；報告 measurements/2026-12-16-segment-planner.md，legs.csv 來源 `segment-planner`，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言，板置中性不關機。
+
+## 40. Oracle 修訂＋segplan 燒默認執行（2026-12-16 13:09 HKT 用戶批准；預註冊見 spec §44）
+
+- 預註冊先 commit：新口徑定義（spread_final 末段 traveled ≤500 ms、anch_dev_h/t ≤90/60、hold_h/t ≤30/25、delay 首移動段起算 ≤500 ms、pause 豁免 V 段速<100）＋B 臂分佈推導表＋已知缺陷明示（panel 下 errV −214、panel 上/Small spread_final 秒級不放寬門）；AGENTS §3 同步修訂條款（批准日期 2026-12-16）。
+- panel_score.py TDD 紅→綠（tools/test_oracle_revision.py），舊欄保留雙口徑；ABAB 144 腿捕獲回算新口徑通過率逐軌跡全查。
+- segplan 默認 1 燒入（其餘採納參數不變），SHA256 記錄，SWD 燒錄＋pid:1 讀回；純默認複核 panel/Chi/Siu/Moon/revchi/Small 各一輪（中繼、segment-per-test TF rotate、缺口/SCORE 重跑），雙口徑判分，legs.csv 來源 `oracle-revision`。
+- 報告 measurements/2026-12-16-oracle-revision-segplan-default.md，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言；板中性不關機，TF 不全量拉取。
