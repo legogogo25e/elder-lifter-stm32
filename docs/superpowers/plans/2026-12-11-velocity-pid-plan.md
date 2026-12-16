@@ -394,3 +394,9 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - panel_score.py TDD 紅→綠（tools/test_oracle_revision.py），舊欄保留雙口徑；ABAB 144 腿捕獲回算新口徑通過率逐軌跡全查。
 - segplan 默認 1 燒入（其餘採納參數不變），SHA256 記錄，SWD 燒錄＋pid:1 讀回；純默認複核 panel/Chi/Siu/Moon/revchi/Small 各一輪（中繼、segment-per-test TF rotate、缺口/SCORE 重跑），雙口徑判分，legs.csv 來源 `oracle-revision`。
 - 報告 measurements/2026-12-16-oracle-revision-segplan-default.md，commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言；板中性不關機，TF 不全量拉取。
+
+## 41. H 接近錨點末段速度執行（2026-12-16 14:25 HKT 用戶觀察；預註冊見 spec §45）
+- 離線量化先行（B 臂+純默認 112 H 段）：末段 cap 爬行主導（spd500 中位 204 vs 巡航 1110、到錨晚 +2459ms、duty 對應 cap 公式）；中間段唔慢，Moon/Siu 過沖回爬另案。
+- happ runtime 0/1/2（cap 曲線 low/k/floor/zone 三檔），TDD 紅→綠、全量主機、編譯記 SHA、Geek SWD 燒錄（staging 失敗先 flash_begin）、pid 讀回。
+- ABAB 8 批×全六軌跡（A happ0/B happ1，segment-per-test，中繼雙口徑）；Step 2 happ2 條件觸發寫死 spec §45.2。
+- 採納按 §12 燒默認＋純默認複核全軌跡；報告 measurements/2026-12-16-h-approach-speed.md，commit+push 逐字節 diff，issue #4，legs.csv 來源 h-approach。板中性不關機，TF 不全量拉取。

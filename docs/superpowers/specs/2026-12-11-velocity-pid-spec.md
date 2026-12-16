@@ -1184,3 +1184,28 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 固件：`cc_seg_plan` 默認 0→1，其餘採納參數不變（kp_v=0.0028/ki_v=0.0074、mask=3、vff_up=0.945/vff_down=0.915、destep=1、tcut=1＋tff 0.72/0.64、hgtrim/tgtrim=−400、htrim=450、ttrim=100、hadv=450、tgate=1、tcutrem=4、vdownbias=10＋機制門、hdelay=−300、trimscale=1）；編譯記 SHA256；Geek SWD 燒錄（先確認板中性輸出 0，swd.connect→stm32.flash_file 帶 SHA256→disconnect→debug 旗標獨立重發），pid:1 讀回 segplan=1＋全部默認。中繼橋缺失由 canonical copy 恢復驗證 3333/3335，不啟動第二個 bridge。
 - 純默認複核：panel/Chi/Siu/Moon/revchi/Small 各至少一輪（50/50 整軌 repeat，中繼口徑，segment-per-test TF rotate，BM 缺口>200 ms/缺 SCORE 重跑），新舊雙口徑判分，逐腿入 legs.csv 新來源 `oracle-revision`。Kill 不變：V 平滑惡化（delay_rev/pause_rev/CV/jerk 系統性）停、FAULT 停、電壓 ≤42.0 V 停。已知缺陷（panel 下 errV、panel 上/Small spread_final）複核如實報告，不觸發回滾（用戶批准帶缺陷燒默認），但若出現預註冊外的新系統性惡化，停步匯報待裁決。
 - 報告 `docs/superpowers/measurements/2026-12-16-oracle-revision-segplan-default.md`（中文、結論先行、逐腿表、log 段號/文件名、固件 SHA、抽查/全查明示、雙口徑、已知缺陷、適用電壓/空載範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言。板中性不關機（嚴禁 pwr:），TF 不全量拉取。結論限實測電壓空載；帶載/電壓回落/pct30/100 複核另排。
+
+## 45. H 接近錨點末段速度（happ terminal cap 抬升）：預註冊（2026-12-16 14:25 HKT 用戶觀察「H的速度偏慢，特别是快到到锚点时」；實施前寫死）
+
+**一句話：離線量化（§43 ABAB B 臂 6 批＋§44 純默認複核 r01–r06，112 個 H 移動段全查，證據 hidden_files/h-approach-2026-12-16/offline.py/.json）證實慢在末段 terminal cap 爬行，唔在計劃段速或巡航跟蹤：末段（n=56）計劃段速中位 1100 counts/s（lead 鉗制 lo=|dH|/1100，高於 Hcap 900）、巡航實速中位 1110（跟蹤無落後），但最後 500 counts 速度中位 204、200→30 速度 141、最後 500 耗時中位 2308 ms、入 ±30 容差比計劃參考到達晚中位 +2459 ms（計劃到達時刻落後 −603 counts）；duty 中位 rem500–200:18.2／200–100:15.3／100–30:15.0，逐點對應現行 cap 公式 13+0.016·rem（floor 15，zone 1400）。中間段（n=56）計劃 900／巡航 960／spd500 中位 930／到錨誤差中位 −72 ms／duty ~51 全程，接近唔慢；例外 Moon 上過沖 +133 後保持回爬（spd200=117、到錨 +1084 ms，與 anch_dev_h 103.5 同源）及 Siu 上過沖回爬（spd100=54）屬保持段 P0.15／死區 30 回爬，本項不動保持增益（防 §43 抖動復發：增益 0.8／鉗 45 曾 duty 交替 33 次，現 0.15／30／死區 30 交替 1 次），列次要另案。本項以 runtime `happ`（0=現行 cap，1／2=抬升曲線）實施末段 H cap 抬升，ABAB 同固件交錯判定，採納才燒默認。**
+
+### 45.1 劑量（幾何綁定，§13）
+
+- 門控特徵：僅 `cc_h_cap(dir, rem_along)` 曲線參數，rem_along 為距終錨點沿向剩餘 counts（任意軌跡幾何函數，無軌跡名／ID 分支）；作用點不變（`ph_terminal_eligible`，segplan 下僅末段；非 segplan 路徑同函數同受益，ABAB 在 segplan=1 默認下量測）。方向對稱（現行 H+/H− cap 參數本已相同，coast/bias 方向差異不動）。
+- happ=0（現行）：low=13、k=0.016、floor=15、zone=1400×scale（scale=clamp(pct/50,1,2)）。cap duty：rem500→21、200→16.2、100→15（floor）。
+- happ=1：low=20、k=0.028、floor=18、zone=1000×scale。cap duty：rem500→34、200→25.6、100→22.8、30→20.8。標定來源：duty–速度實測斜率約 22 counts/s/duty（duty51→~950、18.2→204、15.3→141，B 臂＋複核中位），預測末 500 速度中位 204→約 400、末 500 耗時約減半；zone 由 1400 縮至 1000 令巡航 duty（~64）維持至 rem1000 才入 cap，減速距離仍 ≥2× 現行有效爬行段。
+- happ=2（Step 2 條件劑量，觸發寫死於 45.2）：low=24、k=0.040、floor=22、zone=800×scale。cap duty：rem500→44、200→32、100→28。
+- 不動：cut 門檻（rem≤v·coast_t+bias，H+ 0.12/12、H− 0.05/5）、計劃器／lead／trim、保持 P0.15／鉗30／死區30、V/T 全部路徑、kill 規則。過沖防線靠既有 cut＋落點容差 H±30 逐腿判；cap 抬升令入 cut 區速度上升，cut rem 隨 v 線性放大（v=400 時 H+ cut rem≈60），滑行距離由 coast_t 模型覆蓋，ABAB 逐腿 err_h 驗證，唔靠推算放行。
+- 覆蓋聲明（§13）：曲線為 rem 連續函數，門外（rem>zone）tick 等價現行巡航；實測 pct50、47.5 V 附近空載、全六軌跡幾何（末段 |dH| 1000–6023）；pct30/100（zone scale 外推）、帶載、電壓回落未測，結論限實測條件（§12）。
+
+### 45.2 實施與板測 ABAB（寫死）
+
+- Runtime：`happ:`/`happ?` 命令（鉗制 0..2），`pid:1` 打印 happ，PHASE 行不變。只改 Actuator_Control.c/.h＋Debug_Serial.c 命令擴展，模式同 segplan。默認 happ=0（ABAB 後採納才改默認燒入）。
+- TDD：`tools/test_h_approach.py` 先紅後綠（cap 曲線三檔 rem 500/200/100/30 值、zone、默認 0、鉗制、命令/pid、保持增益/死區不變源碼斷言、cut 公式不變斷言）；全量主機零新失敗。編譯（Arm GNU，Debug/ make all＋手動 objcopy）記 SHA256/大小；回滾 bin d28589d0…（segplan 默認現行）保留。Geek SWD 燒錄（staging 失敗先 flash_begin 預分配），燒後 debug 旗標獨立重發、pid:1 讀回 happ=0＋segplan=1＋全部採納默認，clamp 讀回（3→2、−1→0 後歸零）。中繼橋 3333/3335 健康檢查，缺失由 canonical copy 恢復、不啟動第二個 bridge。
+- ABAB 8 批交替 A/B（4/臂），共同配置純開機默認（segplan=1），A `happ:0`、B `happ:1`，逐批驗回顯＋pid:1 回讀。每批 panel＋Chi＋Siu＋Moon＋revchi＋Small 各一輪（50/50 整軌 repeat，全六軌跡）；segment-per-test（每輪 TF log.rotate）、中繼計分（§44 新口徑主判＋舊口徑並列，host panel_score 權威）、BM 運動缺口>200 ms／缺 SCORE 整輪作廢重跑、BMS 逐批記錄。逐腿入 legs.csv 新來源 `h-approach`，notes 標臂別＋末段 spd500/arrErr。電壓 ≤42.0 V 即停。
+- 主判（末段接近速度，合併全軌跡末段＋panel/Small spread）：末段 spd_500_30 中位 B≥A×1.5、末 500 耗時中位 B≤A×0.7、到錨誤差（入 ±30 − 計劃參考到達）中位 B 比 A 改善 ≥800 ms；spread_final panel 上／Small 合併中位 B<A（已知缺陷方向改善記錄，500 ms 門不放寬、未達門如實判 FAIL 欄）。
+- 保護判據：落點三軸容差逐腿（err_h 過沖側重點：B 任一腿 err_h 超 ±30 且 A 同軌跡無此型即保護失敗；panel 下 errV 已知缺陷基線記錄、B 不惡化 >30）、V 平滑（delay_rev≤500、pause_rev=0、CV≤0.15、jerk≤950 逐腿，背景 jerk 兩臂同判查證）、anch_dev_h≤90/t≤60、hold_h≤30/t≤25 非劣（Moon 上 anch_h 已知 103.5 基線，B 不惡化 >20）、保持段 H duty 正負交替計數 B 不多於 A（逐腿記錄，防抖動復發）、停後無反向、無新增 WARN/FAULT 型態。
+- Step 2 條件劑量（至多一輪 ABAB 4 批 2/臂，panel＋Chi＋Moon＋Small，B=`happ:2`）：B 臂末段 spd_500_30 中位 <350 且保護全過（尤其 err_h 無過沖超容差）→ 跑 happ=2；主/保護判據同上，採納判定以 Step 2 為準；未觸發不跑。B 臂若 err_h 過沖超容差系統性出現，不跑 Step 2、按不採納方向匯報。
+- 採納（§12 有實測改善即採納、安全門不變）：主判＋保護全過→happ 默認燒採納值（1 或 2）＋純默認複核全六軌跡各一輪（雙口徑逐腿表）；主判未過或保護失敗→不採納，還原 d28589d0… 純默認（happ 保留 runtime 工具或隨還原移除，明示）。收尾板置中性不關機、happ 歸默認讀回、記錄座標/電壓/TF 段。結論限實測電壓空載。
+- Kill：任一腿 V 平滑門系統性惡化、err_h 過沖 >100 counts、保持漂移 >200 counts 持續 >1 s、FAULT、電壓 ≤42.0 V 即停該臂、置中性、記錄並按不採納方向匯報。
+- 報告 `docs/superpowers/measurements/2026-12-16-h-approach-speed.md`（中文、結論先行、逐腿表、log 段號/文件名、固件 SHA256、抽查/全查明示及理由、雙口徑、適用電壓/空載範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言。板中性不關機（嚴禁 pwr:），TF 不全量拉取（先問用戶）。
