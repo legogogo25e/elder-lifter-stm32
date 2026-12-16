@@ -18,7 +18,7 @@ def extract(pat):
 
 class TestHLoadedStall(unittest.TestCase):
     def test_runtime_knob_default_clamp(self):
-        self.assertIn("static float cc_h_floor = 0.0f", SRC)
+        self.assertIn("static float cc_h_floor = 24.0f", SRC)  # adopted default Sec.50 ABAB
         self.assertIn("Actuator_Get_H_Floor", HDR)
         self.assertIn("Actuator_Set_H_Floor", HDR)
         self.assertIn("cc_h_floor=b1_clamp(v,0.0f,40.0f)", SRC)

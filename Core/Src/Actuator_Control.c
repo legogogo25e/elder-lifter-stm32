@@ -1141,7 +1141,7 @@ void Actuator_Set_H_App(float v){
    rem_along>tol, stall redrive fired this leg); normal
    approach/cut/pos-dir untouched. Default 0 = current
    behaviour tick-equivalent, rollback = runtime 0. */
-static float cc_h_floor = 0.0f;
+static float cc_h_floor = 24.0f; /* adopted default 2026-12-16 Sec.50 ABAB: stall 6/6 eliminated, err_h 16/18 in tol */
 float Actuator_Get_H_Floor(void){ return cc_h_floor; }
 void Actuator_Set_H_Floor(float v){
   cc_h_floor=b1_clamp(v,0.0f,40.0f);
