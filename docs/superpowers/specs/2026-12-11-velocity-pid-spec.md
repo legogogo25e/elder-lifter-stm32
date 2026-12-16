@@ -1331,3 +1331,72 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - p1 實測（固件 39cba54c，47.06-47.07 V）：A 臂對照重現 stall（chi home err_h+169 TF3155、small home +171 TF3157，retry-exhausted）；B hfloor=24 stall 消除但過沖（chi home −49 TF3156；small home/up/down −32/−45/−69 TF3158，rescue 期 duty−24 速度爆發 700-1059 counts/s）；dose-probe hfloor=22 仍過沖（small up −51 TF3161，chi home −15/up −23 TF3160）。結論：平地板在 rem135-233 全程維持 >門檻 duty，速度累積至 cut 入口過高、coast 過沖超 ±30，劑量 22-24 均不入主判 err 門。
 - 修訂：地板改 taper——effective floor = min(hfloor, 21.0+0.02·rem_along)。rem170→24.4（hfloor 封頂）、rem100→23.0、rem50→22.0、rem30→21.6：遠端破靜摩擦、近端衰減至門檻（20-21）附近壓 cut 入口速。常數 21.0/0.02 由 §50.1 門檻推導，門控不變（§13 幾何/方向/事件），默認 hfloor=0 仍 tick 等價。B 臂劑量 hfloor=24（taper 峰值）。
 - ABAB 重啟：§50.3 設計不變（A0/B24-taper 交替 3 對×6 軌跡 36 輪，序 panel→chi→small→siu→moon→revchi 每軌跡 A 後 B，chi 起點須 panel 高 H 收尾）；p1/probe 輪標 dose-probe 不計判定。TDD 真值表更新 taper 點位後重燒、pid 默認讀回、chi/small probe 先行確認入 ±30 再跑 ABAB。
+
+## 51. 停車狀態契約（STOP/Pause/FAULT/E-stop 授權門）：預註冊（2026-12-16 21:42 HKT 用戶拍板嚴格版兩格；實施前寫死）
+
+**一句話：獨立 review 證實 STOP 後舊計劃仍可經 10 Hz Update 重新輸出（`ActuatorSystem_Stop()` 不清 `b1_plan_ok`），且 panel opcode 2 手動輸出（含 LATCH）、opcode 6 只 `Motor_Stop()`、debug `ver:/hor:/til:/lat:` 直寫、1 Hz 自動鎖腳、SOS 未退出 task、repeat timer 待發推進、SetTarget 先設 MOVING 後判規劃失敗，皆為繞路入口。本節定停車契約，用戶批准觸及 Motor/Panel/Lifter_Task/Debug_Serial/Lifter_Main 的必要範圍，只限停車/授權語義；控制參數、計劃器、lead/trim、segplan=1/happ=0/hfloor=24 默認一律不動。本階段只到 host 驗證＋報告：不燒錄、不上板、不跑運動、不動負載、不關機。**
+
+### 51.1 用戶拍板嚴格版兩格
+
+1. **LATCH 納入四路斷輸出**：STOP/FAULT/E-stop/Pause 後，V/H/T/LATCH 四路皆不得收到非零寫入；自動鎖腳不得自行通電（只在 IDLE/FINISH 無停車鎖存時可執行，且其 5 s 計時到期寫 0 永遠允許）。
+2. **FAULT 確認與下一次 RUN 分成兩個事件**：確認（`faultack:1` debug 命令，獨立事件）只解鎖、不起動、不寫任何非零輸出；解鎖後仍須另一個明確 RUN/新命令且成功建立新計劃才可運動。STOP 本身不再清 FAULT（舊「stop:1 清 fault」語義廢止）。
+
+### 51.2 不變式（主判）
+
+> STOP（及 Pause/FAULT/E-stop）生效時刻起，到下一個獲准且**成功建立新計劃**的新運動之間，納入範圍的輸出（V/H/T/LATCH，含計劃 duty、panel 手動、debug 直寫、自動鎖腳、timer 推進、遲到/排隊/重複命令、CUT/重驅/hold 殘留）不得收到非零寫入。零寫入永遠允許。規劃被拒（gate 未就緒/陳舊/起點跳變/FAULT/E-stop 按住）不沿用舊計劃、舊 MOVING 狀態或舊輸出：保持/進入停車鎖存，輸出 0，任務層退出或等待合法重試（phase -2 有界重試期間輸出恒 0）。
+
+授權模型：單一授權門狀態機（純邏輯，可 host 擷取每次 motor 寫入次序測試）裁決每類來源（plan/manual/debug/auto-lock）× 每路輸出；Motor 層為最後防線，非零寫入未獲授權一律鉗 0。合法新運動正例必須仍可運動（新計劃成功→RUNNING，計劃 duty 放行）。
+
+### 51.3 狀態契約表
+
+| 狀態 | V/H/T 計劃 duty | panel 手動/debug 直寫（含 LATCH） | 自動鎖腳 LATCH | 新計劃嘗試 | 重新授權方式 |
+|---|---|---|---|---|---|
+| IDLE/FINISH | 無計劃，Update 不寫 duty | 允許（明確操作者命令） | 允許 | 允許 | — |
+| RUNNING（計劃成功） | 允許 | 非零拒絕（不與計劃打架）；零允許 | 拒絕 | 允許（look-ahead 重規劃；拒絕→停車鎖存） | — |
+| PAUSED | 拒絕（活動計劃已撤銷） | 非零拒絕 | 拒絕 | 只經 resume 路徑 | resume→以新鮮位置重規劃成功 |
+| STOPPED | 拒絕 | 非零拒絕 | 拒絕 | 允許嘗試 | 新 RUN/命令＋新計劃成功 |
+| FAULT 鎖存 | 拒絕 | 非零拒絕 | 拒絕 | 拒絕 | 先 faultack 確認（只解鎖→STOPPED），再新 RUN＋新計劃成功 |
+| E-STOP 按住 | 拒絕 | 非零拒絕 | 拒絕 | 拒絕 | 放開→STOPPED（不自動恢復），再新 RUN＋新計劃成功 |
+
+- STOP 入口全集接入同一契約：debug `stop:1`、panel opcode 6（改接入真正 STOP，不再只 `Motor_Stop()`）、UP/DOWN 鍵放開、home/up/down stop 命令、Task_Clear_Waypoint、Task_Set_Repeat、repeat 完成收尾。STOP 撤銷：活動計劃（`b1_plan_ok`/phase/segplan）、待發運動（task 狀態→IDLE）、repeat timer、retry/redrive budget、phase 推進；四路寫 0。
+- Pause（RUN 鍵放開/panel opcode 10 stop/debug `run:0`）：撤銷活動計劃與輸出，保留任務資料（pointer/repeat 剩餘/stand 設定/已凍結 timer）；home/up/down/stand 皆可 pause。stand pause 凍結 stand 計時，resume 回 stand 等待，計時走完只到 stand-finish，**不自動起動** down（仍須操作者 RUN）。resume 一律以當下新鮮位置重規劃，不續舊計劃/舊參考。
+- FAULT（NO_SYNC/N_FAULT 整機鎖存）：四路寫 0、撤銷計劃、task 退出至 IDLE；STOP 後仍鎖存；`faultack:1` 只解鎖至 STOPPED 且零輸出；條件未除（編碼器仍壞）可再 FAULT。
+- E-stop：按住即撤銷計劃、task 退出、四路 0；放開只到 STOPPED，永不自動恢復運動；按住期間新計劃/手動/debug/auto 全拒。
+- SOS：STOP 契約＋退出 task（IDLE、repeat 清除），聲光提示保留；SOS 後同 STOPPED，須新 RUN。
+- Timer：repeat/stand/SOS timer 只推進仍有效任務；STOP/FAULT/E-stop 後 timer 清除或凍結，不得到期推進已撤銷任務；pause 期間凍結。
+- FinishMotion：撤銷計劃授權、四路 0、入 FINISH（手動/auto 恢復允許）；停後 Update 不再寫 duty（感測/gate 繼續）。
+
+### 51.4 停車預算量測定義（含 50 ms V 阻塞）
+
+停車延遲 = 停車命令被固件接收（UART/panel 封包解析完成或按鍵事件確認）至四路 PWM 指令全 0 的時間，**含**命令處理前已在進行的阻塞段（已知 V 路徑/感測去抖/printf 等最長約 50 ms 阻塞計入預算，不得扣除或另計）。host 測試以寫入次序證明「生效後零非零寫入」；板上量測（待批）以 BM OUT 欄＋命令時刻對照，預算判讀：生效後第一個 BM tick（≤100 ms）四路 OUT=0 且其後恒 0，阻塞段造成的生效前輸出不計違規、但須在報告明列其時長。零輸出=coast 無動態制動，物理滑行距離不屬本契約（另行量測）。
+
+### 51.5 TDD 與驗收（host 先行）
+
+紅→綠：先寫 host 測試擷取每次 motor/PWM 寫入（次序＋值），覆蓋運動中 STOP→timer 到期→遲到命令→後續 ticks、剛排程未開始、CUT/重驅/hold 中 STOP、home/up/down pause+resume 新計劃、stand pause/resume 不自動起動、FAULT 後 STOP→faultack→RUN 分離、E-stop 按住/放開、規劃拒絕不沿用舊狀態、排隊/重複命令、panel opcode 6/2、debug 直寫、自動鎖腳、SOS 退出、合法新命令正例。設計抽純邏輯授權門模組（marker block，照現有 tools/test_*.py 抽 C 邏輯模式），跨 task→actuator→輸出層以原始碼接線斷言＋純邏輯行為測試雙證。舊固件 ab625102 只作離線對照，不作可運動回滾（其 STOP 缺口已知）。
+
+## 52. Scorer 證據門三態判決：預註冊（2026-12-16 用戶批准；實施前寫死，AGENTS §3 oracle 變更流程）
+
+**一句話：host scorer（tools/panel_score.py）缺 FinishMotion 時 reverse 門以零值預設通過、不完整紀錄可 PASS；缺 settle 與 vacuous 混同；CV 巡航樣本 <20 的 INCONCLUSIVE 未實施；home 段排除主判但無獨立結果。本節定三態證據門，向前生效，過渡期與舊 pass 布林並排產出，歷史結論/2121 腿台賬不靜默改寫，揀選重算須標 scorer_version。**
+
+### 52.1 三態語義（逐門證據）
+
+每門判決 ∈ {PASS, FAIL, INCONCLUSIVE, VACUOUS}；整腿/整輪：任一門 FAIL→FAIL（已證實違規保留，截斷/缺證據不得降級已知 FAIL）；否則任一門 INCONCLUSIVE→INCONCLUSIVE（欠證據）；否則 PASS（VACUOUS 門明示列出，不冒充證據）。門檻數值不變（§3/§44 全部門值、判分順序不動），只改證據 sufficiency 語義。
+
+逐門證據定義：
+- validity：BM 行存在、tick 單調、運動期缺口 ≤200 ms；缺口/非單調→INCONCLUSIVE（除非已有硬違規證據→FAIL 保留）。
+- delay（rev/old）：V 計劃距離 >容差而無首次移動證據（截斷/未開始）→INCONCLUSIVE；V 未行（≤容差）→VACUOUS；實測 >500 ms→FAIL。
+- pause：已觀測 pause_rev>0→FAIL；紀錄截斷（無 FinishMotion）而 pause=0→INCONCLUSIVE（未觀測段不可證無 pause）；pause 區間跨計劃段界時，與快段（計劃 V 速 ≥100 counts/s）重疊部分計入，純爬行/保持段豁免不變。
+- CV/jerk：巡航樣本 <20→INCONCLUSIVE（§3 既定，今實施）；V 未 traveled→VACUOUS；樣本足且超門→FAIL。
+- reverse/停後：無 FinishMotion→INCONCLUSIVE（不得零值預設通過）；FinishMotion 後觀測窗 <500 ms→INCONCLUSIVE；觀測到停後非零輸出/反向→FAIL。
+- landing：任一軸缺 settle（末段 <500 ms 穩定/截斷）→INCONCLUSIVE；settle 誤差超容差→FAIL。
+- spread_final：末段 traveled 軸 ≥2 且任一缺 settle→INCONCLUSIVE（非 vacuous）；traveled <2（真單軸/零軸）→VACUOUS 明示；實測 >500 ms→FAIL。
+- anch_dev/hold：有中間錨點/保持段而紀錄未覆蓋其計劃窗（截斷/窗內無樣本）→INCONCLUSIVE；無中間錨點/無保持段→VACUOUS；實測超門→FAIL。
+- home_result：home 段獨立三態（fin/settle/landing/reverse 證據同上），不入主判聚合；但 home 卡停致 up 未開始（無非 home 腿）→整輪 INCONCLUSIVE，home_result 明示。home 硬違規只記 home_result=FAIL，不污染主判（既定排除語義不變）。
+
+### 52.2 版本與生效
+
+輸出新增 `scorer_version`（panel-score-2026-12-16-evidence-v1）、逐腿 `verdict`＋逐門 `gate_evidence`、`home_result`、整輪 `run_verdict`；舊 `oracle_old.pass`/`oracle_rev.pass` 過渡期並排保留（雙口徑），新計分以三態為主判。生效：2026-12-16 起新計分向前生效；歷史 2121 腿不回溯改判，揀選重算（如需）逐腿標 scorer_version 並與舊結論並列，缺原始序列者標未測不補造。
+
+### 52.3 回歸集（寫死，假 PASS 或已知 FAIL 降級即停並報告）
+
+完整 PASS、已知 FAIL（落點/spread/delay 超門）、只有截斷（無 fin）→INCONCLUSIVE、先硬違規再截斷→FAIL 保留、缺第三軸 settle→INCONCLUSIVE、真單軸 vacuous→可 PASS 且明示、CV 19 樣本→INCONCLUSIVE／20 樣本→可判、跨窗 pause→FAIL、hold 有段缺樣本→INCONCLUSIVE、home 卡停未開始 up→home_result 明示＋整輪 INCONCLUSIVE。
