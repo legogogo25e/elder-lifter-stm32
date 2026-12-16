@@ -1258,3 +1258,21 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - Kill（同前）：任一腿 err_h 過沖 >100 counts、V 平滑門系統性惡化、保持漂移 >200 counts 持續 >1 s、FAULT、電壓 ≤42.0 V 即停該臂、置中性、記錄並按不採納方向匯報；讀數凍結先查連續性／POLL 接受／gate 誤拒，不輕下硬件結論。
 - 採納（§12 有實測改善即採納、安全門不變）：主判＋保護全過→happ 默認燒 3（改 cc_h_app 初值 3.0、重編燒錄、pid 讀回 happ=3）＋純默認複核全六軌跡各一輪（雙口徑逐腿表）；主判未過或保護失敗→不採納，runtime happ 歸 0 讀回明示、固件（happ3 runtime 工具＋gate 出口、默認 0）留板狀態講清，不回滾 2b69faba（gate 出口屬故障修復）。收尾板置中性不關機（嚴禁 pwr:）、記錄座標／電壓／TF 段。結論限實測電壓空載。
 - 報告 `docs/superpowers/measurements/2026-12-16-h-approach-mid-dose.md`（中文、結論先行、逐腿表、log 段號／檔名、固件 SHA256、抽查／全查明示及理由、雙口徑、適用電壓／空載範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言。TF 不全量拉取（先問用戶）。
+
+## 48. 帶負載測試（默認配置全軌跡＋happ=3 探測）：預註冊（2026-12-16 17:59 HKT 用戶指示「安排帶負載測試，負載已掛，今晚跑」；上板前寫死）
+
+**一句話：負載已掛（重量未提供，勿假設、報告/legs.csv 明註重量未提供）。帶載 panel 首跑（TF 段 3124、47.11 V、默認 segplan=1 happ=0、固件 49993ffb）完成無 FAULT/WARN：上行 delay_rev 619 ms 超 500 門、spread_final 1352 ms，下行 REV PASS errV −63、jerk 930.5 貼 950 門，板停 1814/6052/153 輸出 0（證據 hidden_files/loaded-panel-2026-12-16/progress.md）。空載 happ 中間劑量 ABAB 未判定（b01a–b04b＋b05a 前四軌，B 臂 err_h 超差 3 腿，hidden_files/h-approach-mid-2026-12-16/progress.md），本項不判定 happ、不混淆兩線。本項只做帶載量測：不調參、不改參數、不燒錄；異常停報。**
+
+### 48.1 跑法（寫死）
+
+- 默認配置全 6 軌跡 repeat×3：panel/Chi/Siu/Moon/revchi/Small 各 3 輪（50/50 整軌 repeat home→stand→down），共 18 輪／36 腿。順序逐批：每批 6 軌跡各一輪（r01 panel→chi→siu→moon→revchi→small，r02、r03 同序），批次完成寫 progress.md 匯報。
+- 配置純開機默認：segplan=1、happ=0、kp_v=0.0028/ki_v=0.0074、kp_h/ki_h/kp_t/ki_t=0、mask=3、vff_up=0.945/vff_down=0.915、destep=1、tcut=1、tff_up=0.72/tff_down=0.64、htrim=450、ttrim=100、hadv=450、hgtrim=−400、tgtrim=−400、hdelay=−300、trimscale=1、tgate=1、tcutrem=4、vdownbias=10。開工只讀確認板靜止輸出 0、pid 默認、電壓；relay session 若 closed 帶 token 新 epoch 重開並驗 BM 流入（token 不入報告/commit）。
+- segment-per-test：每輪 TF log.rotate 開新段（TF 保持開作備份鏈，不全量拉取、先問用戶，AGENTS §10）；中繼雙口徑計分（§44 修訂口徑主判＋舊口徑並列，host panel_score.py 權威、板端 SCORE 交叉核對）；BM 運動缺口 >200 ms／缺 SCORE／缺 BM 超 1% 整輪作廢重跑；BMS 逐輪記錄。
+- Kill 規則不變：FAULT、err 超 kill（err_h 過沖 >100 counts 等既有 kill 線）、V 平滑惡化（delay_rev/pause_rev/CV/jerk 系統性惡化）、保持漂移 >200 counts 持續 >1 s、過衝反向，即停、置中性、停報，不調參、不改參數、不燒錄。電壓 ≤42.0 V 即停。讀數凍結先查連續性中間值／POLL 接受／gate 誤拒（KBRESYNC 逐輪記錄、不作廢），不輕下硬件結論。板中性不關機，嚴禁 `pwr:`。
+- 已知缺陷/首跑型態如實記錄不觸發調參：panel 上 spread_final 秒級、panel 下 errV 空載已知缺陷（帶載首跑 −63 已入容差）、帶載上行 delay 619 與下行 jerk 930.5 貼門——逐腿記錄，與空載同軌跡對照判定是否系統性；若 V 平滑系統性惡化（非單腿貼門）即 kill 停報待裁決。
+
+### 48.2 對照與條件探測（寫死）
+
+- 與空載同軌跡對照：delay（rev＋舊）／CV／jerk／err 三軸／spread_final／anch_h/t／hold_h/t 逐軌跡逐方向中位與範圍對照；空載數據取 legs.csv 與 h-approach-mid 已有批次（A 臂 happ0 為主對照，電壓約 47.1–47.2 V 空載；帶載電壓逐輪記錄，條件差異明示，AGENTS §12 條件限定）。
+- 條件探測：若默認 36 腿全程安全完成（無 kill、無 FAULT），再 happ=3 panel＋Chi＋Small 各×2（6 輪／12 腿，runtime happ:3 逐輪驗回顯＋pid 回讀），標探測非判定（不作 happ 採納判定，空載 ABAB 未判定不被本探測替代）；err_h>100 即停探測；完後 happ 還原 0 並 pid 讀回。默認段若 kill/FAULT，探測不跑。
+- 報告 `docs/superpowers/measurements/2026-12-16-loaded-test.md`（中文、結論先行、逐腿表、TF 段號/檔名、固件 SHA256 49993ffb72c560bcc3d1da03e7cd8850ea438b8a35db41150f6f7597625672bf、抽查/全查明示及理由、雙口徑、帶載重量未提供明註、電壓範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言；legs.csv 追加標 loaded（來源 loaded-test，notes 明註帶載重量未提供、happ 探測腿標 probe 非判定）。結論限帶載（重量未提供）實測電壓；不作參數採納/不採納結論（異常停報待裁決）。TF 全量拉取先問用戶（經協調員）。
