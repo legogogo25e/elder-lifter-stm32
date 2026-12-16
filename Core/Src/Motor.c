@@ -105,6 +105,8 @@ void Motor_Init(void)
 
 void Motor_Stop(void)
 {
+    uint32_t fr_cmd = DWT->CYCCNT; /* Sec.53 */
+    uint8_t fr_p1=(TIM3->CCR1!=0), fr_p2=(TIM3->CCR2!=0), fr_p3=(TIM3->CCR3!=0), fr_p4=(TIM3->CCR4!=0);
     TIM3->CCR1 = 0;
     TIM3->CCR2 = 0;
     TIM3->CCR3 = 0;
@@ -113,7 +115,10 @@ void Motor_Stop(void)
     motor.pwm2 = 0;
     motor.pwm3 = 0;
     motor.pwm4 = 0;
-
+    Fresh_Pwm_Zero(TILT_MOTOR, fr_p1, fr_cmd, 2);
+    Fresh_Pwm_Zero(VER_MOTOR, fr_p2, fr_cmd, 2);
+    Fresh_Pwm_Zero(LATCH_MOTOR, fr_p3, fr_cmd, 2);
+    Fresh_Pwm_Zero(HOR_MOTOR, fr_p4, fr_cmd, 2);
 }
 
 void Motor_Set_Output(uint8_t motor_id, int8_t output)
@@ -124,6 +129,8 @@ uint8_t dir=0;
 	   clamped to 0 at the output layer, whoever the caller is. */
 	if(!Actuator_Output_Authorized(motor_id, output)) output=0;
 uint16_t pwm;
+uint32_t fr_cmd = DWT->CYCCNT; /* Sec.53 */
+uint8_t fr_prev = (motor_id==3)?(TIM3->CCR1!=0):((motor_id==1)?(TIM3->CCR2!=0):((motor_id==4)?(TIM3->CCR3!=0):(TIM3->CCR4!=0)));
 	motor.run_timer	= HAL_GetTick();
 	if(output>=0)
 		dir=1;
@@ -144,6 +151,7 @@ uint16_t pwm;
 			HAL_GPIO_WritePin(PWM1_PORT, PWM1_D1_PIN, GPIO_PIN_RESET);
 			HAL_GPIO_WritePin(PWM1_PORT, PWM1_D2_PIN, GPIO_PIN_RESET);
 		    TIM3->CCR1 = 0;	//PA6
+			Fresh_Pwm_Zero(TILT_MOTOR, fr_prev, fr_cmd, 1);
 		}
 		else
 		{
@@ -168,6 +176,7 @@ uint16_t pwm;
 			HAL_GPIO_WritePin(PWM2_PORT, PWM2_D2_PIN, GPIO_PIN_RESET);
 			HAL_Delay(50);
 		    TIM3->CCR2 = 0;	//PA7
+			Fresh_Pwm_Zero(VER_MOTOR, fr_prev, fr_cmd, 1);
 		}
 		else
 		{
@@ -192,6 +201,7 @@ uint16_t pwm;
 //			HAL_GPIO_WritePin(PWM3_PORT, PWM3_D1_PIN, GPIO_PIN_RESET);
 //			HAL_GPIO_WritePin(PWM3_PORT, PWM3_D2_PIN, GPIO_PIN_RESET);
 		    TIM3->CCR3 = 0;	//PB0
+			Fresh_Pwm_Zero(LATCH_MOTOR, fr_prev, fr_cmd, 1);
 		}
 		else
 		{
@@ -217,6 +227,7 @@ uint16_t pwm;
 //			HAL_GPIO_WritePin(PWM4_PORT, PWM4_D1_PIN, GPIO_PIN_RESET);
 //			HAL_GPIO_WritePin(PWM4_PORT, PWM4_D2_PIN, GPIO_PIN_RESET);
 		    TIM3->CCR4 = 0;	//PB1
+			Fresh_Pwm_Zero(HOR_MOTOR, fr_prev, fr_cmd, 1);
 		}
 		else
 		{
@@ -270,10 +281,16 @@ void Motor_PWM_output(uint16_t pwm1, uint16_t pwm2, uint16_t pwm3, uint16_t pwm4
     if(!Actuator_Output_Authorized(VER_MOTOR, pwm2?1:0)) pwm2=0;
     if(!Actuator_Output_Authorized(LATCH_MOTOR, pwm3?1:0)) pwm3=0;
     if(!Actuator_Output_Authorized(HOR_MOTOR, pwm4?1:0)) pwm4=0;
+    { uint32_t fr_cmd=DWT->CYCCNT;
+      uint8_t q1=(TIM3->CCR1!=0),q2=(TIM3->CCR2!=0),q3=(TIM3->CCR3!=0),q4=(TIM3->CCR4!=0);
     TIM3->CCR1 = TIM3->ARR*pwm1/100;
     TIM3->CCR2 = TIM3->ARR*pwm2/100;
     TIM3->CCR3 = TIM3->ARR*pwm3/100;
     TIM3->CCR4 = TIM3->ARR*pwm4/100;
+    if(pwm1==0) Fresh_Pwm_Zero(TILT_MOTOR,q1,fr_cmd,3);
+    if(pwm2==0) Fresh_Pwm_Zero(VER_MOTOR,q2,fr_cmd,3);
+    if(pwm3==0) Fresh_Pwm_Zero(LATCH_MOTOR,q3,fr_cmd,3);
+    if(pwm4==0) Fresh_Pwm_Zero(HOR_MOTOR,q4,fr_cmd,3); }
 }
 
 void Motor_Position_Limiter(void)
@@ -284,7 +301,8 @@ uint16_t position;
 		position = Encoder_Read(TILT_MOTOR);
 		if(((motor.pwm1 > 0) && (position >= motor.max_position1)) || ((motor.pwm1 < 0) && (position <= motor.min_position1)))
 		{
-			TIM3->CCR1 = 0;
+			{ uint32_t fr_cmd=DWT->CYCCNT; TIM3->CCR1 = 0;
+			Fresh_Pwm_Zero(TILT_MOTOR,1,fr_cmd,4); }
 			motor.pwm1 = 0;
 			printf("Tilt Motor reached limit, pos=%d\n", position);
 		}
@@ -292,7 +310,8 @@ uint16_t position;
 		position = Encoder_Read(VER_MOTOR);
 		if(((motor.pwm2 > 0) && (position >= motor.max_position2)) || ((motor.pwm2 < 0) && (position <= motor.min_position2)))
 		{
-			TIM3->CCR2 = 0;
+			{ uint32_t fr_cmd=DWT->CYCCNT; TIM3->CCR2 = 0;
+			Fresh_Pwm_Zero(VER_MOTOR,1,fr_cmd,4); }
 			motor.pwm2 = 0;
 			printf("Vertical Motor reached limit, pos=%d\n", position);
 		}
@@ -300,7 +319,8 @@ uint16_t position;
 		position = Encoder_Read(HOR_MOTOR);
 		if(((motor.pwm4 > 0) && (position >= motor.max_position4)) || ((motor.pwm4 < 0) && (position <= motor.min_position4)))
 		{
-			TIM3->CCR4 = 0;
+			{ uint32_t fr_cmd=DWT->CYCCNT; TIM3->CCR4 = 0;
+			Fresh_Pwm_Zero(HOR_MOTOR,1,fr_cmd,4); }
 			motor.pwm4 = 0;
 			printf("Horizontal Motor reached limit, pos=%d\n", position);
 		}

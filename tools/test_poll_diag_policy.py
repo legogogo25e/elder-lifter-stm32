@@ -77,7 +77,9 @@ class PollDiagSourceTest(unittest.TestCase):
     def test_control_path_untouched_by_diag(self):
         self.assertNotIn("POLL,", ACT_C)
         self.assertNotIn("pollrev", ACT_C.lower())
-        self.assertNotIn("DWT", ACT_C)
+        # Sec.53 freshness: DWT observation stamps in control snapshot
+        # are the preregistered exception; POLL/RXRAW diag prints stay out.
+        self.assertIn("BEGIN FRESH BLOCK", ACT_C)
 
     def test_temp_diag_marker(self):
         self.assertIn("TEMP diag 2026-12-10", ENC_C)

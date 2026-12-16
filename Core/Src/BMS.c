@@ -2,6 +2,7 @@
 #include "main.h"
 #include "Lifter_Main.h"
 #include "BMS.h"
+#include "Actuator_Control.h" /* Sec.53 freshness hooks */
 
 extern UART_HandleTypeDef huart2;
 
@@ -79,6 +80,12 @@ uint16_t BMS_Serial_Handler(uint8_t* rx_data, uint16_t len)
 		bms.voltage = (float)(((uint16_t)rx_data[4]<<8) + rx_data[5])/100;
 		bms.current = (float)(((uint16_t)rx_data[6]<<8) + rx_data[7])/100;	//todo: need to check negative value
 		bms.percent = rx_data[23];
+		{ /* Sec.53 stamp: quality UNTRUSTED_NO_CRC (CRC stub) */
+			bms.Fresh_Seq++; if(bms.Fresh_Seq==0) bms.Fresh_Seq=1;
+			bms.Fresh_RecvCyc = DWT->CYCCNT;
+			bms.Fresh_VoltCv = (int)(((uint16_t)rx_data[4]<<8) + rx_data[5]);
+			Fresh_Volt_Event(bms.Fresh_RecvCyc, bms.Fresh_VoltCv);
+		}
 		BMS_Show_Value();
 		return len;
 	}

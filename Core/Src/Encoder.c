@@ -3,6 +3,7 @@
 #include "Lifter_Main.h"
 #include "Encoder.h"
 #include "Modbus.h"
+#include "Actuator_Control.h" /* Sec.53 freshness hooks */
 
 extern UART_HandleTypeDef huart2;
 
@@ -193,6 +194,7 @@ void Encoder_GetValue(void)
 		while (__HAL_UART_GET_FLAG(&Encoder_RS485_Tx, UART_FLAG_TC) == RESET){}
 		Encoder_Poll_Seq++; /* TEMP diag 2026-12-10 */
 		Encoder_Poll_ReqUs[encoder.Last_Addr-1] = Encoder_Poll_NowUs();
+		encoder.Fresh_ReqCyc[encoder.Last_Addr-1] = DWT->CYCCNT; /* Sec.53 */
 		HAL_UART_Transmit_DMA(&Encoder_RS485_Tx, Encoder_GetValue_CMD[encoder.Last_Addr-1], 8);
 	}
 }
@@ -223,6 +225,7 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 			uint16_t n = (len > 16) ? 16 : len;
 			uint16_t j;
 			Encoder_RxRaw_Rej[first_ax-1]++;
+			fr_reject(first_ax-1, 0, DWT->CYCCNT, (int32_t)len); /* Sec.53 framing */
 			if(Encoder_RxRaw_TryPrint())
 			{
 				printf("RXRAW,rej,%d,%d,%d,%lu,", (int)encoder.Last_Addr, (int)first_ax, (int)len, (unsigned long)Encoder_RxRaw_Rej[first_ax-1]);
@@ -262,6 +265,7 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 		{
 			uint16_t j;
 			Encoder_RxRaw_Bad[ax-1]++;
+			fr_reject(ax-1, 1, DWT->CYCCNT, (int32_t)raw_value); /* Sec.53 M1 */
 			Encoder_Poll_Pending = 0;
 			Encoder_GetValue(); /* chain next request immediately */
 			if(Encoder_RxRaw_TryPrint())
@@ -290,6 +294,7 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 			{
 				uint16_t j;
 				Encoder_RxRaw_Slew[ax-1]++;
+				fr_reject(ax-1, 2, DWT->CYCCNT, (int32_t)raw_value); /* Sec.53 M3 */
 				Encoder_Poll_Pending = 0;
 				Encoder_GetValue(); /* chain next request immediately */
 				if(Encoder_RxRaw_TryPrint())
@@ -319,6 +324,17 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 			value = 0;
 
 		encoder.Value[encoder.Last_Addr-1]=value;
+		{ /* Sec.53 publish accepted frame seq/recv stamp + aggregates */
+			uint8_t fax = encoder.Last_Addr-1;
+			uint32_t recv_cyc = DWT->CYCCNT;
+			uint32_t prev_recv = encoder.Fresh_RecvCyc[fax];
+			uint32_t seq = encoder.Fresh_Seq[fax] + 1;
+			if(seq==0) seq=1;
+			encoder.Fresh_Seq[fax]=seq;
+			encoder.Fresh_RecvCyc[fax]=recv_cyc;
+			fr_agg_frame(fax, fr_cyc_diff_us(recv_cyc, encoder.Fresh_ReqCyc[fax]),
+			             prev_recv?fr_cyc_diff_us(recv_cyc, prev_recv):0, prev_recv?1:0);
+		}
 
 		{ /* TEMP diag 2026-12-10: POLL line, printed AFTER chaining */
 			uint32_t resp_us = Encoder_Poll_NowUs();
@@ -331,7 +347,7 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 			Encoder_Poll_HasPrev[ax-1] = 1;
 			Encoder_Poll_Pending = 0;
 			Encoder_GetValue(); /* chain next request immediately */
-			printf("POLL,%lu,%d,%d,%lu,%lu,%lu,%lu,%lu,%lu\n", (unsigned long)seq, (int)Encoder_Poll_Reverse, (int)ax, (unsigned long)req_us, (unsigned long)resp_us, (unsigned long)lat_us, (unsigned long)age_us, (unsigned long)raw_value, (unsigned long)HAL_GetTick());
+			if(!Actuator_Fresh_Enabled()) printf("POLL,%lu,%d,%d,%lu,%lu,%lu,%lu,%lu,%lu\n", (unsigned long)seq, (int)Encoder_Poll_Reverse, (int)ax, (unsigned long)req_us, (unsigned long)resp_us, (unsigned long)lat_us, (unsigned long)age_us, (unsigned long)raw_value, (unsigned long)HAL_GetTick());
 		}
 		return len;
 	}

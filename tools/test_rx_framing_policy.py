@@ -122,7 +122,9 @@ class FramingSourceTest(unittest.TestCase):
     def test_control_path_untouched(self):
         self.assertNotIn("POLL,", ACT_C)
         self.assertNotIn("RXRAW", ACT_C)
-        self.assertNotIn("DWT", ACT_C)
+        # Sec.53 freshness: DWT observation stamps in control snapshot
+        # are the preregistered exception; POLL/RXRAW diag prints stay out.
+        self.assertIn("BEGIN FRESH BLOCK", ACT_C)
 
 
 class FramingModelTest(unittest.TestCase):

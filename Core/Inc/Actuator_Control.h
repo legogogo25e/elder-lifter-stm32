@@ -174,3 +174,14 @@ void Actuator_Resume_Arm(void);
 void Actuator_Resume_Stand(void);
 uint8_t Actuator_Output_Authorized(uint8_t motor, int8_t output);
 void Actuator_Auto_Lock_Output(int8_t output);
+/* Freshness (spec Sec.53, observation only): fresh:0 off (POLL
+   printf restored), 1 on (default; POLL suppressed, FR snapshot),
+   2 dump aggregates/ring, 3 reset aggregates/ring/counters. */
+uint8_t Actuator_Fresh_Enabled(void);
+void Actuator_Fresh_Set(int mode);
+void Actuator_Fresh_Dump(void);
+void Fresh_Pwm_Zero(uint8_t motor_id, uint8_t prev_nonzero, uint32_t cmd_cyc, uint8_t src);
+void Fresh_Volt_Event(uint32_t cyc, int32_t volt_cv);
+void fr_reject(int i, uint8_t type, uint32_t cyc, int32_t val);
+void fr_agg_frame(int i, uint32_t lat_us, uint32_t int_us, uint8_t has_int);
+uint32_t fr_cyc_diff_us(uint32_t now, uint32_t then);

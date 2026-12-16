@@ -133,6 +133,121 @@ static void sg_estop_set(uint8_t held){
 }
 static void sg_finish(void){ if(sg_state==SG_RUNNING) sg_state=SG_IDLE; }
 /* END STOP GATE BLOCK */
+/* BEGIN FRESH BLOCK (spec Sec.53 freshness, Refs #4): pure
+   observation logic, host-extracted verbatim by
+   tools/test_freshness.py. No HAL, no printf, writes only its own
+   counters/ring; never touches duty/plan/gate state. Time is native
+   32-bit CYCCNT cycles: unsigned diff first, then /72 to us.
+   Classes: 0 NEVER_SEEN 1 NEW_CHANGED 2 NEW_SAME_VALUE 3 REREAD
+   4 STALE (age>250ms, priority over REREAD). Gate codes: 0 accepted
+   1-4 reject reason 5 init 6 fault. Driver reject types: 0 framing
+   1 M1 range 2 M3 slew. Ring code = evt*16+axis*4+subtype, evt
+   1 reject 2 stale 3 pwm-zero 4 voltage 5 diag. */
+#define FR_RING_N 32 /* Sec.53.1.4 fallback: RAM headroom 368B<512B */
+#define FR_STALE_US 250000u
+uint8_t fr_enabled=1;
+void fr_set_enabled(uint8_t en){ fr_enabled=en?1:0; }
+uint32_t fr_cyc_diff_us(uint32_t now, uint32_t then){ return (uint32_t)(now-then)/72u; }
+uint32_t fr_seq_delta(uint32_t prev, uint32_t seq){
+  if(prev==0xFFFFFFFFu && seq==1u) return 1u; /* 0 skipped on wrap */
+  return (uint32_t)(seq-prev);
+}
+static uint32_t fr_ring_cyc[FR_RING_N];
+static uint16_t fr_ring_code[FR_RING_N];
+static int32_t fr_ring_val[FR_RING_N];
+static uint8_t fr_ring_head, fr_ring_cnt;
+uint32_t fr_ring_ovf;
+void fr_ring_push(uint32_t cyc, uint16_t code, int32_t val){
+  if(!fr_enabled) return;
+  if(fr_ring_cnt>=FR_RING_N) fr_ring_ovf++; else fr_ring_cnt++;
+  fr_ring_cyc[fr_ring_head]=cyc; fr_ring_code[fr_ring_head]=code;
+  fr_ring_val[fr_ring_head]=val;
+  fr_ring_head=(uint8_t)((fr_ring_head+1)%FR_RING_N);
+}
+int fr_ring_n(void){ return fr_ring_cnt; }
+void fr_ring_get(int idx, uint32_t *cyc, uint16_t *code, int32_t *val){
+  int start=(fr_ring_head+FR_RING_N-fr_ring_cnt)%FR_RING_N;
+  int p=(start+idx)%FR_RING_N;
+  *cyc=fr_ring_cyc[p]; *code=fr_ring_code[p]; *val=fr_ring_val[p];
+}
+static uint32_t fr_prev_seq[3]; static int32_t fr_prev_val[3];
+static uint8_t fr_has_prev[3], fr_prev_cls[3];
+uint32_t fr_cls_count[3][5], fr_gate_count[3][7], fr_missed[3];
+uint32_t fr_stale_events[3], fr_rej_count[3][3];
+uint8_t fr_snapshot(int i, uint32_t seq, int32_t val, uint32_t age_us, uint8_t gate){
+  uint8_t cls;
+  if(gate<=6) fr_gate_count[i][gate]++;
+  if(seq==0){ cls=0; }
+  else if(!fr_has_prev[i]){ cls=1; }
+  else{
+    uint32_t d=fr_seq_delta(fr_prev_seq[i], seq);
+    if(d==0) cls=(age_us>FR_STALE_US)?4:3;
+    else{ if(d>1) fr_missed[i]+=d-1; cls=(val==fr_prev_val[i])?2:1; }
+  }
+  if(cls==4 && fr_prev_cls[i]!=4) fr_stale_events[i]++;
+  fr_cls_count[i][cls]++;
+  fr_prev_cls[i]=cls;
+  if(seq!=0){ fr_prev_seq[i]=seq; fr_prev_val[i]=val; fr_has_prev[i]=1; }
+  return cls;
+}
+void fr_reject(int i, uint8_t type, uint32_t cyc, int32_t val){
+  if(!fr_enabled || i<0 || i>2 || type>2) return;
+  fr_rej_count[i][type]++;
+  fr_ring_push(cyc, (uint16_t)(16+i*4+type), val);
+}
+uint32_t fr_pwm_count[4], fr_pwm_cmd_cyc[4], fr_pwm_ccr_cyc[4];
+uint8_t fr_pwm_src[4]; int fr_pwm_last_motor=-1;
+uint32_t fr_pwm_last_ccr_cyc;
+uint8_t fr_pwm_zero(int m, uint8_t prev_nonzero, uint32_t cmd_cyc, uint32_t ccr_cyc, uint8_t src){
+  if(!fr_enabled || m<0 || m>3 || !prev_nonzero) return 0;
+  fr_pwm_count[m]++; fr_pwm_cmd_cyc[m]=cmd_cyc; fr_pwm_ccr_cyc[m]=ccr_cyc;
+  fr_pwm_src[m]=src; fr_pwm_last_motor=m; fr_pwm_last_ccr_cyc=ccr_cyc;
+  fr_ring_push(ccr_cyc, (uint16_t)(48+m*4+src), (int32_t)fr_cyc_diff_us(ccr_cyc,cmd_cyc));
+  return 1;
+}
+uint8_t fr_volt_quality(uint32_t seq, uint32_t age_s){
+  if(seq==0) return 0;            /* NEVER */
+  return (age_s>70u)?2:1;         /* UNTRUSTED_NO_CRC[_STALE], never trusted */
+}
+uint8_t fr_hist_bucket(uint32_t us){
+  static const uint32_t lim[7]={40000u,60000u,80000u,100000u,150000u,250000u,500000u};
+  uint8_t b=0; while(b<7 && us>=lim[b]) b++; return b;
+}
+uint32_t fr_frames[3], fr_lat_sum[3], fr_lat_max[3];
+uint32_t fr_int_n[3], fr_int_sum[3], fr_int_max[3];
+uint16_t fr_hist[3][8];
+void fr_agg_frame(int i, uint32_t lat_us, uint32_t int_us, uint8_t has_int){
+  if(!fr_enabled || i<0 || i>2) return;
+  fr_frames[i]++; fr_lat_sum[i]+=lat_us;
+  if(lat_us>fr_lat_max[i]) fr_lat_max[i]=lat_us;
+  if(has_int){ uint8_t b=fr_hist_bucket(int_us);
+    fr_int_n[i]++; fr_int_sum[i]+=int_us;
+    if(int_us>fr_int_max[i]) fr_int_max[i]=int_us;
+    if(fr_hist[i][b]<0xFFFF) fr_hist[i][b]++; }
+}
+uint32_t fr_tick_n, fr_tick_sum, fr_tick_max;
+void fr_tick_agg(uint32_t int_us){
+  if(!fr_enabled) return;
+  fr_tick_n++; fr_tick_sum+=int_us;
+  if(int_us>fr_tick_max) fr_tick_max=int_us;
+}
+void fr_reset(void){
+  int i,j;
+  fr_ring_head=0; fr_ring_cnt=0; fr_ring_ovf=0;
+  fr_tick_n=0; fr_tick_sum=0; fr_tick_max=0; fr_pwm_last_motor=-1;
+  fr_pwm_last_ccr_cyc=0;
+  for(i=0;i<3;i++){ fr_has_prev[i]=0; fr_prev_cls[i]=0; fr_missed[i]=0;
+    fr_stale_events[i]=0; fr_frames[i]=0; fr_lat_sum[i]=0; fr_lat_max[i]=0;
+    fr_int_n[i]=0; fr_int_sum[i]=0; fr_int_max[i]=0;
+    for(j=0;j<5;j++) fr_cls_count[i][j]=0;
+    for(j=0;j<7;j++) fr_gate_count[i][j]=0;
+    for(j=0;j<3;j++) fr_rej_count[i][j]=0;
+    for(j=0;j<8;j++) fr_hist[i][j]=0; }
+  for(i=0;i<4;i++){ fr_pwm_count[i]=0; fr_pwm_cmd_cyc[i]=0;
+    fr_pwm_ccr_cyc[i]=0; fr_pwm_src[i]=0; }
+}
+/* END FRESH BLOCK */
+
 static void sg_revoke_plan(void);
 static void sg_zero_all(void);
 static float total_speed_factor;
@@ -634,6 +749,7 @@ static uint8_t gl_frozen_run[3], gl_has_prev_raw[3];
 static uint16_t gl_reject_count[3];
 static float gl_gated[3];
 static uint8_t gl_accepted[3];
+static uint8_t gl_last_reason[3]; /* Sec.53 observation only */
 static float gl_prev_duty[3];
 static uint32_t gl_last_update_tick;
 static void gl_init_tick(uint32_t now){ gl_last_update_tick=now; }
@@ -684,6 +800,7 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
     if(fabsf(raw-pred)>tol) reason=3;
   }
   if(reason==0 && gl_frozen_run[i]>=3 && duty_prev!=0.0f && expected_motion>tol && fabsf(gl_last_good[i]-GL_GLITCH_VALUE)<=d0v) reason=4;
+  gl_last_reason[i]=reason;
   if(reason!=0){
     if(reason==1 && duty_prev==0.0f && fabsf(raw-gl_last_good[i])<=d0v){
       if(gl_kb_run[i]==0 || fabsf(raw-gl_kb_val[i])>2.0f){ gl_kb_val[i]=raw; gl_kb_run[i]=1; }
@@ -692,7 +809,7 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
         printf("GLITCH KBRESYNC V tick=%lu from=%.0f to=%.0f\n",(unsigned long)tick,gl_last_good[i],raw);
         gl_prev_good[i]=raw; gl_last_good[i]=raw; gl_age[i]=0;
         gl_cand_valid[i]=0; gl_cand_run[i]=0; gl_kb_run[i]=0;
-        gl_accepted[i]=1; gl_gated[i]=raw; return raw;
+        gl_last_reason[i]=0; gl_accepted[i]=1; gl_gated[i]=raw; return raw;
       }
     }else gl_kb_run[i]=0;
     gl_age[i]++;
@@ -721,6 +838,104 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
   return raw;
 }
 /* END GATE BLOCK */
+/* Freshness snapshot/dump wrappers (spec Sec.53): observation only.
+   Load field: load_kg=30 mount=unrecorded posture=unrecorded
+   max_kg=80 (user 2026-12-16 22:39; mount/posture not recorded).
+   Voltage quality strings: NEVER / UNTRUSTED_NO_CRC /
+   UNTRUSTED_NO_CRC_STALE (BMS CRC unimplemented, never trusted).
+   Recv stamps are handler-accept proxy, not UART hardware time;
+   PWM electrical stop unknown (pin not measured). */
+#include "BMS.h"
+static uint32_t fr_snap_k, fr_prev_tick_cyc;
+static uint8_t fr_snap_cls[3], fr_snap_gate[3];
+static uint32_t fr_snap_age[3], fr_tick_int_us;
+uint8_t Actuator_Fresh_Enabled(void){ return fr_enabled; }
+void Fresh_Pwm_Zero(uint8_t motor_id, uint8_t prev_nonzero, uint32_t cmd_cyc, uint8_t src){
+  int m=(motor_id==1)?0:((motor_id==2)?1:((motor_id==3)?2:3));
+  fr_pwm_zero(m, prev_nonzero, cmd_cyc, DWT->CYCCNT, src);
+}
+void Fresh_Volt_Event(uint32_t cyc, int32_t volt_cv){
+  fr_ring_push(cyc, 64, volt_cv);
+}
+static void fr_snapshot_tick(void){
+  uint32_t now_cyc=DWT->CYCCNT; int i;
+  if(fr_prev_tick_cyc) fr_tick_int_us=fr_cyc_diff_us(now_cyc, fr_prev_tick_cyc);
+  fr_prev_tick_cyc=now_cyc;
+  if(!fr_enabled) return;
+  fr_tick_agg(fr_tick_int_us); fr_snap_k++;
+  for(i=0;i<3;i++){
+    uint32_t seq=encoder.Fresh_Seq[i];
+    uint8_t gate, prev_cls=fr_snap_cls[i];
+    fr_snap_age[i]=seq?fr_cyc_diff_us(now_cyc, encoder.Fresh_RecvCyc[i]):0;
+    if(!gl_init_done[i]) gate=5;
+    else if(gl_gate_fault[i]) gate=6;
+    else if(gl_accepted[i]) gate=0;
+    else gate=gl_last_reason[i]?gl_last_reason[i]:2;
+    fr_snap_gate[i]=gate;
+    fr_snap_cls[i]=fr_snapshot(i, seq, (int32_t)encoder.Value[i], fr_snap_age[i], gate);
+    if(fr_snap_cls[i]==4 && prev_cls!=4)
+      fr_ring_push(now_cyc, (uint16_t)(32+i*4), (int32_t)fr_snap_age[i]);
+  }
+}
+static void fr_print_fr(void){
+  uint32_t now_cyc=DWT->CYCCNT;
+  int32_t pwm_age=(fr_pwm_last_motor>=0)?(int32_t)fr_cyc_diff_us(now_cyc, fr_pwm_last_ccr_cyc):-1;
+  int32_t volt_age=bms.Fresh_Seq?(int32_t)(fr_cyc_diff_us(now_cyc, bms.Fresh_RecvCyc)/1000000u):-1;
+  printf("FR,%lu,%lu,%lu,%lu,%lu,%d,%d,%lu,%lu,%d,%d,%lu,%lu,%d,%d,%ld,%d,%ld,%d,%lu\n",
+    (unsigned long)HAL_GetTick(), (unsigned long)fr_snap_k,
+    (unsigned long)fr_tick_int_us,
+    (unsigned long)encoder.Fresh_Seq[0], (unsigned long)fr_snap_age[0], fr_snap_cls[0], fr_snap_gate[0],
+    (unsigned long)encoder.Fresh_Seq[1], (unsigned long)fr_snap_age[1], fr_snap_cls[1], fr_snap_gate[1],
+    (unsigned long)encoder.Fresh_Seq[2], (unsigned long)fr_snap_age[2], fr_snap_cls[2], fr_snap_gate[2],
+    (long)pwm_age, bms.Fresh_VoltCv, (long)volt_age,
+    fr_volt_quality(bms.Fresh_Seq, volt_age<0?0:(uint32_t)volt_age),
+    (unsigned long)fr_ring_ovf);
+}
+void Actuator_Fresh_Dump(void){
+  int i,j; uint32_t now_cyc=DWT->CYCCNT;
+  int32_t volt_age=bms.Fresh_Seq?(int32_t)(fr_cyc_diff_us(now_cyc, bms.Fresh_RecvCyc)/1000000u):-1;
+  uint8_t vq=fr_volt_quality(bms.Fresh_Seq, volt_age<0?0:(uint32_t)volt_age);
+  printf("FRESH en=%d load_kg=30 mount=unrecorded max_kg=80 recv=proxy electrical=unknown ring=%d ovf=%lu\n",
+    fr_enabled, fr_ring_n(), (unsigned long)fr_ring_ovf);
+  for(i=0;i<3;i++)
+    printf("FAX,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%d,%d,%d,%d,%d,%d,%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n",
+      i, (unsigned long)encoder.Fresh_Seq[i], (unsigned long)fr_frames[i],
+      (unsigned long)(fr_frames[i]?fr_lat_sum[i]/fr_frames[i]:0),
+      (unsigned long)fr_lat_max[i], (unsigned long)fr_int_n[i],
+      (unsigned long)(fr_int_n[i]?fr_int_sum[i]/fr_int_n[i]:0),
+      (unsigned long)fr_int_max[i],
+      fr_hist[i][0],fr_hist[i][1],fr_hist[i][2],fr_hist[i][3],
+      fr_hist[i][4],fr_hist[i][5],fr_hist[i][6],fr_hist[i][7],
+      (unsigned long)fr_rej_count[i][0],(unsigned long)fr_rej_count[i][1],(unsigned long)fr_rej_count[i][2],
+      (unsigned long)fr_gate_count[i][0],(unsigned long)fr_gate_count[i][1],(unsigned long)fr_gate_count[i][2],
+      (unsigned long)fr_gate_count[i][3],(unsigned long)fr_gate_count[i][4],(unsigned long)fr_gate_count[i][5],
+      (unsigned long)fr_gate_count[i][6],
+      (unsigned long)fr_cls_count[i][0],(unsigned long)fr_cls_count[i][1],(unsigned long)fr_cls_count[i][2],
+      (unsigned long)fr_cls_count[i][3],(unsigned long)fr_cls_count[i][4],
+      (unsigned long)fr_missed[i], (unsigned long)fr_stale_events[i]);
+  printf("FTICK,%lu,%lu,%lu\n", (unsigned long)fr_tick_n,
+    (unsigned long)(fr_tick_n?fr_tick_sum/fr_tick_n:0), (unsigned long)fr_tick_max);
+  for(i=0;i<4;i++)
+    printf("FPWM,%d,%lu,%d,%lu,%ld\n", i,
+      (unsigned long)fr_pwm_count[i], fr_pwm_src[i],
+      (unsigned long)(fr_pwm_count[i]?fr_cyc_diff_us(fr_pwm_ccr_cyc[i],fr_pwm_cmd_cyc[i]):0),
+      (long)(fr_pwm_count[i]?(int32_t)fr_cyc_diff_us(now_cyc,fr_pwm_ccr_cyc[i]):-1));
+  printf("FVOLT,BMS_UART2,%lu,%d,%ld,%s\n",
+    (unsigned long)bms.Fresh_Seq, bms.Fresh_VoltCv, (long)volt_age,
+    vq==0?"NEVER":(vq==1?"UNTRUSTED_NO_CRC":"UNTRUSTED_NO_CRC_STALE"));
+  for(j=0;j<fr_ring_n();j++){ uint32_t c; uint16_t code; int32_t v;
+    fr_ring_get(j,&c,&code,&v);
+    printf("FEV,%d,%lu,%d,%ld\n", j, (unsigned long)c, code, (long)v); }
+}
+void Actuator_Fresh_Set(int mode){
+  if(mode==0) fr_set_enabled(0);
+  else if(mode==1) fr_set_enabled(1);
+  else if(mode==2){ Actuator_Fresh_Dump(); return; }
+  else if(mode==3) fr_reset();
+  fr_ring_push(DWT->CYCCNT, 80, mode);
+  printf("fresh mode=%d en=%d load_kg=30 mount=unrecorded\n", mode, fr_enabled);
+}
+
 /* ---- Cut/coast fix (spec 2026-12-08, user-approved 16:47; RED
    tools/replay_cut.py commit 5713ef6): V-axis only (i==0), H/T
    constants and paths verbatim unchanged. Offline RED proved the
@@ -3354,7 +3569,8 @@ float progress;
           for(int i=0;i<3;i++) gl_prev_duty[i]=0;
         }
         for(int i=0;i<3;i++) b1_last_pos[i]=gl_gated[i];
-        if(Actuator_debug!=0) printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error); sc_update();
+        fr_snapshot_tick(); /* Sec.53 observation only */
+        if(Actuator_debug!=0) printf("BM,%lu,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f,%d,%d,%.1f,%.1f\n", (unsigned long)HAL_GetTick(), (int)vertical_actuator.current_position, (int)vertical_actuator.target_position, vertical_actuator.prev_output, vertical_actuator.position_error, (int)horizontal_actuator.current_position, (int)horizontal_actuator.target_position, horizontal_actuator.prev_output, horizontal_actuator.position_error, (int)tilt_actuator.current_position, (int)tilt_actuator.target_position, tilt_actuator.prev_output, tilt_actuator.position_error); sc_update(); if(Actuator_debug!=0 && fr_enabled) fr_print_fr();
     }
     // 检查是否到达目标位置
     if (IsTargetReached()) {

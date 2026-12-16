@@ -120,6 +120,12 @@ float temp_float;
 
 	if(Debug_Enable!=0)
 	{
+		if(Extract_Keyword("fresh:",&temp_float, rx_data)) /* Sec.53 */
+		{
+			Actuator_Fresh_Set((int)temp_float);
+			return len;
+		}
+
 		if(Extract_Keyword("pollrev:",&temp_float, rx_data)) /* TEMP diag 2026-12-10 */
 		{
 			Encoder_Set_Poll_Reverse((uint8_t)temp_float);

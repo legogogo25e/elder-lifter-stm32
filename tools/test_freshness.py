@@ -91,9 +91,9 @@ int main(void){
 def run_harness():
     begin = SRC.index("BEGIN FRESH BLOCK")
     end = SRC.index("END FRESH BLOCK")
-    block = SRC[SRC.index("\n", begin) + 1:end]
-    # strip trailing comment opener of END marker line
-    block = block[:block.rindex("/*")] if "/*" in block[-80:] else block
+    block = SRC[begin:end]
+    block = block[block.index("#define FR_RING_N"):]
+    block = block[:block.rindex("/*")]
     with tempfile.TemporaryDirectory() as td:
         src = pathlib.Path(td) / "h.c"
         exe = pathlib.Path(td) / "h"
