@@ -1299,3 +1299,29 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 覆蓋面表：軌跡×輪次 stall 矩陣（6×3，r01-panel 用 §48 已跑數據）＋逐腿表＋與空載同軌跡對照（legs.csv／h-approach-mid A 臂 happ0）。
 - 報告續寫 `docs/superpowers/measurements/2026-12-16-loaded-test.md`（中文、結論先行、TF 段號、固件 SHA256、抽查/全查明示、雙口徑、帶載重量未提供明註、電壓範圍）；commit+push＋遠端逐字節 diff＋issue #4 留言；legs.csv 追加標 loaded（來源 loaded-test，notes 明註帶載重量未提供、stall 輪標 stall）。
 - 結論限帶載（重量未提供）實測電壓；不作參數採納/不採納結論，覆蓋面結論供用戶裁決是否立項（H 帶載低 duty stall／panel up delay）。
+
+## 50. H 帶載末段負向 stall 修復（hfloor stall 鎖存 duty 地板）：預註冊（2026-12-16 18:56 HKT 用戶批准「H 帶載 stall 立項，今晚做」；實施前寫死）
+
+**一句話：§49 帶載（重量未提供，勿假設）覆蓋面：Chi home stall 4/4 err_h+174~+233、Small 末段 stall 5/6 腿 err_h+135~+172，panel/siu/moon/revchi 各 3 輪零 stall，H 正方向到達全成功（報告 2026-12-16-loaded-test.md，commit c3ac5d5，板中性 529/1016/197 輸出 0、47.09 V、segplan=1 happ=0、固件 49993ffb）。本項單變量 runtime `hfloor:`（H 負向末段 stall 鎖存 duty 地板，默認 0=現行），帶載 ABAB 判定，§12 逐軸採納。happ 默認 0 不動、空載 happ ABAB 未判定不混入。**
+
+### 50.1 離線診斷（證據 loaded-continue-2026-12-16 captures BM 全查 stall 輪）
+
+- H 末段 cap（happ=0）：cap=max(15, 13+0.016·rem_along)，zone 1400。rem233→16.7、rem170→15.7、rem135→15.2，與 stall duty 實測 −15.2~−17.5 逐點吻合：stall 期 duty 被 cap 釘死。
+- 速度-duty 形態（r02/r03-chi、r01/r02-small，rem 分箱中位速）：rem500-600 duty 21.0-22.5 速中位 96-320 仍動；rem400-500 duty 20.0-20.8 速中位 0（衰減起點）；rem≤400 duty≤19.4 速 0。帶載 H 負向維持/破靜摩擦 duty 門檻約 20-21（空載最小啟動 15，AGENTS §1 帶載未測）；cap 在 rem<500 跌穿門檻且隨 rem 減小單調下降，速度一衰減即不可逆 stall。靜止起步（§49 r01-chi 起點即停點 duty−16.7 全程未動）同型。
+- REDRIVE 劑量失效機制（代碼核實）：stall redrive ph_boost[1]+=10（上限 30），但 boost 加在 duty 後隨即被末段 cap 鉗回（cap clamp 在 boost/PI 之後），末段區內 redrive 實際劑量=0；budget 2 耗盡→retry-exhausted。H 正向到達成功與 cap 同公式——方向差異在帶載負向門檻高於 cap、正向不高於（事實層，不宣稱負載力學根因）。
+
+### 50.2 參數與劑量（單變量，§13 幾何/方向/事件門控，禁綁軌跡名）
+
+- runtime `hfloor:`（`hfloor?` 查詢、pid:1 回讀 `hfloor=`），clamp 0..40，默認 0=現行行為逐 tick 等價、可回滾（runtime 歸 0 即還原，不必重燒）。
+- 門控：i=H、dir<0、terminal-eligible（ph_terminal_eligible）、rem_along>容差 30，且本腿已觸發 stall redrive（still≥3 且 budget>0 分支，或 settle redrive 分支）才鎖存 rescue；鎖存後 duty 地板=hfloor（cap clamp 之後抬升，duty>0 才抬），直至 cut/done/段切換/新 plan 清除。正常接近不觸發→接近速度、cut coast/bias、正向到達、hold 路徑全不變。門外（dir>0、非末段、未 stall、hfloor=0）tick 等價現行。
+- 劑量：B 臂 hfloor=24。推導：門檻 20-21，地板須 >21 留裕度；cap=24 對應 rem≈690，該區實測速中位 201-423 為可控接近速；過高地板抬 cut 入口速致過沖（happ1 教訓 err_h 超 ±30 10/24），不取 28+。覆蓋幾何：任意軌跡 H 負向末段 rem_along∈(30,~500] stall 事件；標定來源 §49 帶載 47.08-47.12 V、pct50，結論限此條件（§12），電壓回落/其他負載須複核。
+
+### 50.3 ABAB 設計（寫死）
+
+- A=hfloor:0、B=hfloor:24，逐輪 runtime 設定＋回顯＋pid 回讀核實；交替序 A-B-A-B-A-B，每軌跡 3 對。主判 Chi+Small（各 3 對=12 輪），保護 panel/siu/moon/revchi（各 3 對=24 輪），合共 36 輪；50/50 整軌 repeat，segment-per-test TF rotate，中繼雙口徑（§44 修訂主判＋舊口徑並列，host panel_score.py 權威、板端 SCORE 交叉核對）。BM 運動缺口 >200 ms／缺 SCORE（完成輪）作廢重跑。BMS 逐輪記錄。
+- 主判（B vs A，Chi+Small）：stall 消除（retry-exhausted WARN=0、repeat 推進完成）且 err_h 入 ±30；A 臂應重現 §49 stall 形態（對照有效性）。
+- 保護（B 非劣）：panel/siu/moon/revchi err 三軸入容差比例、stall=0、V 平滑門（delay_rev≤500、pause_rev=0、CV≤0.15、jerk≤950）不因 B 新增 FAIL；已知缺陷型（panel up spread_final 秒級、panel down errV、moon up hold_t）A/B 同型不計 B 惡化，新增型態即保護失敗。
+- Kill（不變）：整機 FAULT、V 失控、電壓≤42.0 V、異常形態 log→全停匯報；stall/err 超 kill 線記錄該輪失敗、安全停輪、續下一輪（§49.1 語義沿用本項）。V 平滑第一（§3）。
+- §12 判定：主判通過＋保護非劣＋安全門不惡化→採納，燒默認 hfloor=24＋帶載純默認複核（Chi+Small 各×2＋保護抽 panel/revchi 各×1，pid 回讀默認）；不採納→runtime 歸 0 明示、固件留板（默認 0）。逐軸獨立：本項只判 H 軸。
+- 板中性不關機，嚴禁 `pwr:`；TF 全量拉取先問用戶（經協調員）；relay session closed 帶 token 新 epoch 重開驗 BM 流入（token 不入報告/commit）；bridge 缺失 canonical copy 恢復驗 3333/3335，勿啟第二 bridge。
+- 產出：報告 `docs/superpowers/measurements/2026-12-16-h-loaded-stall.md`（中文、結論先行、逐腿表、TF 段號、固件 SHA256、抽查/全查明示及理由、雙口徑、帶載重量未提供明註、電壓範圍）；commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言；legs.csv 追加標 loaded。

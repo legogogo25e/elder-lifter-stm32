@@ -415,3 +415,11 @@ Kp-1 因 B2 批 chi home 段 TERMINAL WARN 停步后，用户批准续跑 Kp-2�
 - TDD test_h_approach 擴 happ3 紅→綠、全量 host、編譯記 SHA、Geek SWD 燒錄（staging 失敗先 flash_begin）、pid:1 讀回 segplan=1 happ 默認 0、clamp 4→3/−1→0。
 - ABAB 8 批×全六軌跡（A happ0/B happ3 交錯，segment-per-test TF rotate，中繼雙口徑，kill err_h>100 等同前）；主判/保護門同 §45.2 不放寬。
 - 採納按 §12 燒默認 happ=3＋純默認複核全軌跡；不採納 runtime 歸 0 明示、固件留板講清。報告 measurements/2026-12-16-h-approach-mid-dose.md，commit+push 逐字節 diff，issue #4，legs.csv 來源 h-approach-mid。板中性不關機，TF 不全量拉取。
+
+## 44. H 帶載末段負向 stall 修復執行（2026-12-16 用戶 18:56 HKT 批准；預註冊見 spec §50）
+
+1. TDD 紅：tools/test_h_loaded_stall.py（runtime knob 默認 0/clamp、Debug_Serial hfloor:/hfloor?、pid 回讀、鎖存門控純函數真值表、cap/hold/cut 常數不變）先跑紅。
+2. 實施：Actuator_Control.c 加 cc_h_floor runtime＋b1_h_stall_rescue 鎖存（stall/settle redrive 分支置位，plan/段切換清零，cap clamp 後地板抬升）；Debug_Serial.c 加 hfloor:/hfloor?；header 加 getter/setter。happ/segplan 默認不動。
+3. 全量 host 測試→Debug/ make all＋手動 objcopy 記 SHA256→Geek SWD 燒錄（flash_status stage=done）→pid 讀回 hfloor=0 happ=0 segplan=1 默認不變。
+4. 帶載 ABAB 36 輪（§50.3）：A hfloor0/B hfloor24 交替，Chi+Small 主判、panel/siu/moon/revchi 保護，segment-per-test、雙口徑、progress.md 批次更新。
+5. §12 判定：採納燒默認 24＋純默認複核；不採納 runtime 歸 0。報告/commit/push 逐字節 diff/issue #4/legs.csv loaded；板中性輸出 0 不關機。
