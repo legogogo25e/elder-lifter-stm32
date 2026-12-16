@@ -878,41 +878,37 @@ static void fr_snapshot_tick(void){
   }
 }
 static void fr_print_fr(void){
-  uint32_t now_cyc=DWT->CYCCNT;
+  uint32_t now_cyc=DWT->CYCCNT; int i;
   int32_t pwm_age=(fr_pwm_last_motor>=0)?(int32_t)fr_cyc_diff_us(now_cyc, fr_pwm_last_ccr_cyc):-1;
   int32_t volt_age=bms.Fresh_Seq?(int32_t)(fr_cyc_diff_us(now_cyc, bms.Fresh_RecvCyc)/1000000u):-1;
-  printf("FR,%lu,%lu,%lu,%lu,%lu,%d,%d,%lu,%lu,%d,%d,%lu,%lu,%d,%d,%ld,%d,%ld,%d,%lu\n",
-    (unsigned long)HAL_GetTick(), (unsigned long)fr_snap_k,
-    (unsigned long)fr_tick_int_us,
-    (unsigned long)encoder.Fresh_Seq[0], (unsigned long)fr_snap_age[0], fr_snap_cls[0], fr_snap_gate[0],
-    (unsigned long)encoder.Fresh_Seq[1], (unsigned long)fr_snap_age[1], fr_snap_cls[1], fr_snap_gate[1],
-    (unsigned long)encoder.Fresh_Seq[2], (unsigned long)fr_snap_age[2], fr_snap_cls[2], fr_snap_gate[2],
-    (long)pwm_age, bms.Fresh_VoltCv, (long)volt_age,
-    fr_volt_quality(bms.Fresh_Seq, volt_age<0?0:(uint32_t)volt_age),
+  printf("FR,%lu,%lu,%lu", (unsigned long)HAL_GetTick(),
+    (unsigned long)fr_snap_k, (unsigned long)fr_tick_int_us);
+  for(i=0;i<3;i++)
+    printf(",%lu,%lu,%d,%d", (unsigned long)encoder.Fresh_Seq[i],
+      (unsigned long)fr_snap_age[i], fr_snap_cls[i], fr_snap_gate[i]);
+  printf(",%ld,%d,%ld,%d,%lu\n", (long)pwm_age, bms.Fresh_VoltCv,
+    (long)volt_age, fr_volt_quality(bms.Fresh_Seq, volt_age<0?0:(uint32_t)volt_age),
     (unsigned long)fr_ring_ovf);
 }
 void Actuator_Fresh_Dump(void){
   int i,j; uint32_t now_cyc=DWT->CYCCNT;
   int32_t volt_age=bms.Fresh_Seq?(int32_t)(fr_cyc_diff_us(now_cyc, bms.Fresh_RecvCyc)/1000000u):-1;
   uint8_t vq=fr_volt_quality(bms.Fresh_Seq, volt_age<0?0:(uint32_t)volt_age);
-  printf("FRESH en=%d load_kg=30 mount=unrecorded max_kg=80 recv=proxy electrical=unknown ring=%d ovf=%lu\n",
+  printf("FRESH en=%d load_kg=30 mount=unrecorded ring=%d ovf=%lu\n",
     fr_enabled, fr_ring_n(), (unsigned long)fr_ring_ovf);
-  for(i=0;i<3;i++)
-    printf("FAX,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%d,%d,%d,%d,%d,%d,%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n",
-      i, (unsigned long)encoder.Fresh_Seq[i], (unsigned long)fr_frames[i],
-      (unsigned long)(fr_frames[i]?fr_lat_sum[i]/fr_frames[i]:0),
-      (unsigned long)fr_lat_max[i], (unsigned long)fr_int_n[i],
-      (unsigned long)(fr_int_n[i]?fr_int_sum[i]/fr_int_n[i]:0),
-      (unsigned long)fr_int_max[i],
-      fr_hist[i][0],fr_hist[i][1],fr_hist[i][2],fr_hist[i][3],
-      fr_hist[i][4],fr_hist[i][5],fr_hist[i][6],fr_hist[i][7],
-      (unsigned long)fr_rej_count[i][0],(unsigned long)fr_rej_count[i][1],(unsigned long)fr_rej_count[i][2],
-      (unsigned long)fr_gate_count[i][0],(unsigned long)fr_gate_count[i][1],(unsigned long)fr_gate_count[i][2],
-      (unsigned long)fr_gate_count[i][3],(unsigned long)fr_gate_count[i][4],(unsigned long)fr_gate_count[i][5],
-      (unsigned long)fr_gate_count[i][6],
-      (unsigned long)fr_cls_count[i][0],(unsigned long)fr_cls_count[i][1],(unsigned long)fr_cls_count[i][2],
-      (unsigned long)fr_cls_count[i][3],(unsigned long)fr_cls_count[i][4],
-      (unsigned long)fr_missed[i], (unsigned long)fr_stale_events[i]);
+  for(i=0;i<3;i++){
+    uint32_t head[8]; head[0]=encoder.Fresh_Seq[i]; head[1]=fr_frames[i];
+    head[2]=fr_frames[i]?fr_lat_sum[i]/fr_frames[i]:0; head[3]=fr_lat_max[i];
+    head[4]=fr_int_n[i]; head[5]=fr_int_n[i]?fr_int_sum[i]/fr_int_n[i]:0;
+    head[6]=fr_int_max[i]; head[7]=fr_missed[i];
+    printf("FAX,%d", i);
+    for(j=0;j<7;j++) printf(",%lu", (unsigned long)head[j]);
+    for(j=0;j<8;j++) printf(",%d", fr_hist[i][j]);
+    for(j=0;j<3;j++) printf(",%lu", (unsigned long)fr_rej_count[i][j]);
+    for(j=0;j<7;j++) printf(",%lu", (unsigned long)fr_gate_count[i][j]);
+    for(j=0;j<5;j++) printf(",%lu", (unsigned long)fr_cls_count[i][j]);
+    printf(",%lu,%lu\n", (unsigned long)head[7], (unsigned long)fr_stale_events[i]);
+  }
   printf("FTICK,%lu,%lu,%lu\n", (unsigned long)fr_tick_n,
     (unsigned long)(fr_tick_n?fr_tick_sum/fr_tick_n:0), (unsigned long)fr_tick_max);
   for(i=0;i<4;i++)
@@ -923,9 +919,6 @@ void Actuator_Fresh_Dump(void){
   printf("FVOLT,BMS_UART2,%lu,%d,%ld,%s\n",
     (unsigned long)bms.Fresh_Seq, bms.Fresh_VoltCv, (long)volt_age,
     vq==0?"NEVER":(vq==1?"UNTRUSTED_NO_CRC":"UNTRUSTED_NO_CRC_STALE"));
-  for(j=0;j<fr_ring_n();j++){ uint32_t c; uint16_t code; int32_t v;
-    fr_ring_get(j,&c,&code,&v);
-    printf("FEV,%d,%lu,%d,%ld\n", j, (unsigned long)c, code, (long)v); }
 }
 void Actuator_Fresh_Set(int mode){
   if(mode==0) fr_set_enabled(0);

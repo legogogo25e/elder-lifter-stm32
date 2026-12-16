@@ -106,10 +106,12 @@ class FramingSourceTest(unittest.TestCase):
         self.assertIn("len < 3", ENC_C)
 
     def test_rxraw_reject_capture(self):
-        self.assertIn('"RXRAW,rej,', ENC_C)
+        # Sec.53.6: RXRAW printf capture removed to fit bin below the
+        # settings page; typed reject counters via fr_reject supersede.
+        self.assertIn("fr_reject(first_ax-1, 0,", ENC_C)
 
     def test_rxraw_implausible_accept_capture(self):
-        self.assertIn('"RXRAW,accbad,', ENC_C)
+        self.assertIn("fr_reject(ax-1, 1,", ENC_C)
 
     def test_rxraw_counters_and_rate_limit(self):
         self.assertIn("Encoder_RxRaw_Rej", ENC_C)

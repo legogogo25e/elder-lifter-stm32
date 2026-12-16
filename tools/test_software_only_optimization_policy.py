@@ -152,7 +152,7 @@ class GateSourceTest(unittest.TestCase):
         self.assertIn("Encoder_Sample_HasLast", ENC_C)
         self.assertIn("400 + age_us/400", ENC_C)
         self.assertIn("Encoder_RxRaw_Slew", ENC_C)
-        self.assertIn('"RXRAW,slew,', ENC_C)
+        self.assertIn("fr_reject(ax-1, 2,", ENC_C)  # Sec.53.6 counters supersede RXRAW print
 
     def test_slew_reacquire_window(self):
         self.assertIn("2000000", ENC_C)

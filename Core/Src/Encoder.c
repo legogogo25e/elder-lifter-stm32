@@ -222,17 +222,8 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 		if((rx_data[0] >= 1) && (rx_data[0] <= MAX_ENCODER))
 		{
 			uint8_t first_ax = rx_data[0];
-			uint16_t n = (len > 16) ? 16 : len;
-			uint16_t j;
 			Encoder_RxRaw_Rej[first_ax-1]++;
 			fr_reject(first_ax-1, 0, DWT->CYCCNT, (int32_t)len); /* Sec.53 framing */
-			if(Encoder_RxRaw_TryPrint())
-			{
-				printf("RXRAW,rej,%d,%d,%d,%lu,", (int)encoder.Last_Addr, (int)first_ax, (int)len, (unsigned long)Encoder_RxRaw_Rej[first_ax-1]);
-				for(j=0;j<n;j++)
-					printf("%02X", rx_data[j]);
-				printf(",%lu\n", (unsigned long)Encoder_RxRaw_Dropped);
-			}
 		}
 		/* SWOPT 2026-12-10: M2 advance-on-reject was reverted here
 		 * (first smoke run): chaining a new request on a framing
@@ -263,18 +254,10 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 		 * the whole frame instead of byte-by-byte resync. */
 		if(raw_value > 65535)
 		{
-			uint16_t j;
 			Encoder_RxRaw_Bad[ax-1]++;
 			fr_reject(ax-1, 1, DWT->CYCCNT, (int32_t)raw_value); /* Sec.53 M1 */
 			Encoder_Poll_Pending = 0;
 			Encoder_GetValue(); /* chain next request immediately */
-			if(Encoder_RxRaw_TryPrint())
-			{
-				printf("RXRAW,accbad,%d,%lu,%lu,", (int)ax, (unsigned long)raw_value, (unsigned long)Encoder_RxRaw_Bad[ax-1]);
-				for(j=0;j<len;j++)
-					printf("%02X", rx_data[j]);
-				printf(",%lu\n", (unsigned long)Encoder_RxRaw_Dropped);
-			}
 			return pkt_len;
 		}
 		/* SWOPT 2026-12-10 M3 slew gate (Refs #4): defence in depth for
@@ -292,18 +275,10 @@ uint16_t pkt_len; /* TEMP diag 2026-12-10 RX framing: keep orig len for RXRAW */
 			uint32_t age_us = gate_us - Encoder_Sample_LastUs[ax-1];
 			if((age_us < 2000000) && (jump > 400 + age_us/400))
 			{
-				uint16_t j;
 				Encoder_RxRaw_Slew[ax-1]++;
 				fr_reject(ax-1, 2, DWT->CYCCNT, (int32_t)raw_value); /* Sec.53 M3 */
 				Encoder_Poll_Pending = 0;
 				Encoder_GetValue(); /* chain next request immediately */
-				if(Encoder_RxRaw_TryPrint())
-				{
-					printf("RXRAW,slew,%d,%lu,%lu,", (int)ax, (unsigned long)raw_value, (unsigned long)Encoder_RxRaw_Slew[ax-1]);
-					for(j=0;j<len;j++)
-						printf("%02X", rx_data[j]);
-					printf(",%lu\n", (unsigned long)Encoder_RxRaw_Dropped);
-				}
 				return pkt_len;
 			}
 		}

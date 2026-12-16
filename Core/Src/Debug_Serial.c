@@ -126,6 +126,17 @@ float temp_float;
 			return len;
 		}
 
+		{ int zoff[3]; /* Sec.53.6 zero-offset restore */
+		if(Extract_Ints("zoff:", rx_data, len, zoff, 3))
+		{
+			encoder.Zero_Offset[0]=(uint16_t)zoff[0];
+			encoder.Zero_Offset[1]=(uint16_t)zoff[1];
+			encoder.Zero_Offset[2]=(uint16_t)zoff[2];
+			Write_Lifter_Setting();
+			printf("zoff restored %d %d %d\n", zoff[0], zoff[1], zoff[2]);
+			return len;
+		} }
+
 		if(Extract_Keyword("pollrev:",&temp_float, rx_data)) /* TEMP diag 2026-12-10 */
 		{
 			Encoder_Set_Poll_Reverse((uint8_t)temp_float);
