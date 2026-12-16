@@ -1118,19 +1118,25 @@ static void cc_h_est_update(uint32_t now){
    anchor entry +2459 ms late. Runtime happ selects cap curve
    by rem_along geometry only (no trajectory name/ID):
    0=current, 1=low20/k0.028/floor18/zone1000,
-   2=low24/k0.040/floor22/zone800. Hold gain/deadband and
+   2=low24/k0.040/floor22/zone800,
+   3=mid-dose low15/k0.027/floor16/zone1050 (Sec.47: happ1
+   overshot err_h beyond +-30 on 10/24 legs; happ3 lift
+   fraction vs happ1 0.58/0.45/0.35/0.17 at rem500/200/
+   100/30, far lift keeps approach speed, near taper cuts
+   cut-entry speed). Hold gain/deadband and
    cut coast/bias unchanged (anti-jitter, Sec.43). */
 static float cc_h_app = 0.0f;
 float Actuator_Get_H_App(void){ return cc_h_app; }
 void Actuator_Set_H_App(float v){
-  cc_h_app=b1_clamp(v,0.0f,2.0f);
+  cc_h_app=b1_clamp(v,0.0f,3.0f);
 }
 static float cc_h_cap(float dir,float rem_along,float *zone){
   float low=(dir>0)?CC_H_POS_LOW:CC_H_NEG_LOW;
   float k=(dir>0)?CC_H_POS_K:CC_H_NEG_K;
   float floor_duty=(dir>0)?CC_H_POS_FLOOR:CC_H_NEG_FLOOR;
   float zone_base=(dir>0)?CC_H_POS_ZONE:CC_H_NEG_ZONE;
-  if(cc_h_app>=1.5f){ low=24.0f; k=0.040f; floor_duty=22.0f; zone_base=800.0f; }
+  if(cc_h_app>=2.5f){ low=15.0f; k=0.027f; floor_duty=16.0f; zone_base=1050.0f; }
+  else if(cc_h_app>=1.5f){ low=24.0f; k=0.040f; floor_duty=22.0f; zone_base=800.0f; }
   else if(cc_h_app>=0.5f){ low=20.0f; k=0.028f; floor_duty=18.0f; zone_base=1000.0f; }
   float cap=low+rem_along*k;
   if(cap<floor_duty) cap=floor_duty;

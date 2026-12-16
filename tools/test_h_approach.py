@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""H approach-speed terminal cap lift happ (spec Sec.45, Refs #4).
+"""H approach-speed terminal cap lift happ (spec Sec.45/47, Refs #4).
 happ: 0=current cap low13/k0.016/floor15/zone1400,
-1=low20/k0.028/floor18/zone1000, 2=low24/k0.040/floor22/zone800.
+1=low20/k0.028/floor18/zone1000, 2=low24/k0.040/floor22/zone800,
+3=mid-dose low15/k0.027/floor16/zone1050 (Sec.47, between 0 and 1
+at every rem, lift fraction 0.58/0.45/0.35/0.17 at rem500/200/100/30).
 Geometry-bound (rem_along only); hold gain/deadband and cut unchanged."""
 import pathlib, re, subprocess, tempfile, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
@@ -18,7 +20,7 @@ class TestHApproach(unittest.TestCase):
     def test_runtime_knob_default_clamp(self):
         self.assertIn("static float cc_h_app = 0.0f",SRC)
         self.assertIn("Actuator_Get_H_App",HDR); self.assertIn("Actuator_Set_H_App",HDR)
-        self.assertIn("cc_h_app=b1_clamp(v,0.0f,2.0f)",SRC)
+        self.assertIn("cc_h_app=b1_clamp(v,0.0f,3.0f)",SRC)
         self.assertIn('"happ?"',DBG); self.assertIn('"happ:"',DBG)
         self.assertIn("happ=",SRC)  # pid:1 readback line
     def test_hold_and_cut_unchanged(self):
@@ -44,7 +46,7 @@ static float b1_speed_pct=50.0f;
 {fn}
 int main(void){{
   float rems[4]={{500,200,100,30}};
-  for(int mode=0;mode<3;mode++){{ cc_h_app=mode;
+  for(int mode=0;mode<4;mode++){{ cc_h_app=mode;
     for(int s=0;s<2;s++){{ float dir=s?1.0f:-1.0f; float zone=0;
       printf("mode%d dir%+.0f",mode,dir);
       for(int j=0;j<4;j++) printf(" %.1f",cc_h_cap(dir,rems[j],&zone));
@@ -63,6 +65,8 @@ int main(void){{
          "mode1 dir-1":"34.0 25.6 22.8 20.8 zone=1000",
          "mode2 dir+1":"44.0 32.0 28.0 25.2 zone=800",
          "mode2 dir-1":"44.0 32.0 28.0 25.2 zone=800",
+         "mode3 dir+1":"28.5 20.4 17.7 16.0 zone=1050",
+         "mode3 dir-1":"28.5 20.4 17.7 16.0 zone=1050",
         }
         for line in out.strip().splitlines():
             key,val=line.rsplit(" ",5)[0],line
