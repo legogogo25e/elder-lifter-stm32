@@ -103,6 +103,7 @@ GLITCH_VALUE = 1671.0              # known glitch value (V encoder only, see bel
 KNOWN_BAD_HALF_WINDOW = 10.0       # |raw - 1671| <= 10
 KNOWN_BAD_DIST = 100.0             # |last_good - 1671| > 100
 N_FAULT = 15                       # ticks with no valid sample -> FAULT
+KB_CONST_N = 10                    # spec Sec.46 known-bad constant exit ticks
 N_INIT = 5                         # power-up consistent samples before motion
 REDRIVE_BUDGET = 2                 # bounded re-drives per segment
 STILL_TICKS = 3                    # still verdict after 3 ticks
@@ -449,6 +450,8 @@ class Gate(object):
         self.cand = None        # candidate resync value
         self.cand_prev = None   # candidate value before the current one
         self.cand_run = 0
+        self.kb_val = None      # known-bad constant-exit run (Sec.46)
+        self.kb_run = 0
         self.prev_raw = None
         self.frozen_run = 0
         self.reject_count = 0
@@ -549,6 +552,29 @@ class Gate(object):
             reason = "frozen"
 
         if reason is not None:
+            # Known-bad constant exit (spec Sec.46, mirrors C rule 7b):
+            # genuine coast landing inside 1671+-10 at duty 0, constant
+            # within +-2 and slew-plausible for KB_CONST_N ticks
+            # re-anchors last_good instead of faulting at N_FAULT.
+            if (reason == "known_bad" and duty_prev == 0
+                    and abs(raw - self.last_good) <= d0v):
+                if self.kb_run == 0 or abs(raw - self.kb_val) > 2.0:
+                    self.kb_val = float(raw)
+                    self.kb_run = 1
+                else:
+                    self.kb_run += 1
+                if self.kb_run >= KB_CONST_N:
+                    self.prev_good = float(raw)
+                    self.last_good = float(raw)
+                    self.age = 0
+                    self.cand = None
+                    self.cand_prev = None
+                    self.cand_run = 0
+                    self.kb_run = 0
+                    self.accept_count += 1
+                    return (self.last_good, True, "kb_resync")
+            else:
+                self.kb_run = 0
             self.age += 1
             self._note_reject(reason)
             resynced = self._track_candidate(raw, d0v, dir_plan, tick)
@@ -566,6 +592,7 @@ class Gate(object):
         self.cand = None
         self.cand_prev = None
         self.cand_run = 0
+        self.kb_run = 0
         self.accept_count += 1
         return (self.last_good, True, "ok")
 

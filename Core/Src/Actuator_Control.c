@@ -451,9 +451,24 @@ static float b1_t_cap(float dir,float rem_along,float *zone){
       previous candidate, moving in the planned direction, resync
       last_good to the candidate. A constant 1671 run never resyncs
       (zero step, no planned-direction motion).
+   7b. known-bad constant exit (spec Sec.46, 2026-12-16 b01a-panel
+      TF3038: genuine V coast landing inside 1671+-10, last_good 1802,
+      genuine 1672/1671 slew-plausible yet rule 3 rejected every tick
+      and rule 7 has no constant exit -> N_FAULT; encoder proven
+      following afterwards): reason=1 rejections only, duty_prev==0,
+      raw constant within +-2 of the run's first value and
+      slew-plausible (|raw-last_good| <= D0, fixed: persistence must
+      not manufacture plausibility via the age-growing allowance) for
+      GL_KB_CONST_N=10 ticks re-anchor last_good to raw (KBRESYNC
+      line). Motion (duty!=0), far jumps (>allowance, cap 2*D0) and
+      short bursts keep the old behaviour (far = >D0=580 at 100 ms tick); the known garbage frame
+      never reaches here (Encoder.c M1 raw>65535 rejects it before
+      Value) and rule 6 still faults a stuck-at-1671 encoder once
+      motion is commanded after a re-anchor.
    8. N_FAULT = 15 ticks with no valid sample -> gate fault (latched
       here; the motion-level FAULT terminal state is step 5).
-   A rejected sample never updates last_good; the gated position holds
+   A rejected sample never updates last_good (rule 7b re-anchor
+   excepted); the gated position holds
    the last good value and its age (ticks) is counted. RAM: small
    static state only (~200 B; bss ceiling 17,000 B).
    BEGIN GATE BLOCK -- tools/check_c_gate.py extracts this region
@@ -461,6 +476,7 @@ static float b1_t_cap(float dir,float rem_along,float *zone){
    self-contained (only <math.h> float ops, no HAL calls). */
 #define GL_N_FAULT 15
 #define GL_N_INIT 5
+#define GL_KB_CONST_N 10
 #define GL_GLITCH_VALUE 1671.0f
 static float gl_last_good[3], gl_prev_good[3];
 static uint8_t gl_age[3];
@@ -470,6 +486,8 @@ static uint8_t gl_init_n[3];
 static uint8_t gl_gate_fault[3];
 static uint32_t gl_gate_fault_tick[3];
 static float gl_cand[3], gl_cand_prev[3];
+static float gl_kb_val[3];
+static uint8_t gl_kb_run[3];
 static uint8_t gl_cand_run[3], gl_cand_valid[3];
 static float gl_prev_raw[3];
 static uint8_t gl_frozen_run[3], gl_has_prev_raw[3];
@@ -527,6 +545,16 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
   }
   if(reason==0 && gl_frozen_run[i]>=3 && duty_prev!=0.0f && expected_motion>tol && fabsf(gl_last_good[i]-GL_GLITCH_VALUE)<=d0v) reason=4;
   if(reason!=0){
+    if(reason==1 && duty_prev==0.0f && fabsf(raw-gl_last_good[i])<=d0v){
+      if(gl_kb_run[i]==0 || fabsf(raw-gl_kb_val[i])>2.0f){ gl_kb_val[i]=raw; gl_kb_run[i]=1; }
+      else gl_kb_run[i]++;
+      if(gl_kb_run[i]>=GL_KB_CONST_N){
+        printf("GLITCH KBRESYNC V tick=%lu from=%.0f to=%.0f\n",(unsigned long)tick,gl_last_good[i],raw);
+        gl_prev_good[i]=raw; gl_last_good[i]=raw; gl_age[i]=0;
+        gl_cand_valid[i]=0; gl_cand_run[i]=0; gl_kb_run[i]=0;
+        gl_accepted[i]=1; gl_gated[i]=raw; return raw;
+      }
+    }else gl_kb_run[i]=0;
     gl_age[i]++;
     gl_reject_count[i]++;
     uint8_t resync=0;
@@ -548,7 +576,7 @@ static float gl_update(int i, float raw, uint32_t tick, float dt_s, float v_plan
   gl_prev_good[i]=gl_last_good[i];
   gl_last_good[i]=raw;
   gl_age[i]=0;
-  gl_cand_valid[i]=0; gl_cand_run[i]=0;
+  gl_cand_valid[i]=0; gl_cand_run[i]=0; gl_kb_run[i]=0;
   gl_accepted[i]=1; gl_gated[i]=raw;
   return raw;
 }
@@ -1900,7 +1928,7 @@ static void gl_enter_fault(int i, const char *reason, float rem){
 static uint8_t gl_clear_fault(void){
   if(!gl_fault_latched) return 0;
   gl_fault_latched=0;
-  for(int i=0;i<3;i++){ b1_fault[i]=0; gl_gate_fault[i]=0; gl_gate_fault_tick[i]=0; gl_age[i]=0; gl_cand_valid[i]=0; gl_cand_run[i]=0; }
+  for(int i=0;i<3;i++){ b1_fault[i]=0; gl_gate_fault[i]=0; gl_gate_fault_tick[i]=0; gl_age[i]=0; gl_cand_valid[i]=0; gl_cand_run[i]=0; gl_kb_run[i]=0; }
   return 1;
 }
 /* Terminal tolerance error (user decision 2026-12-08 17:38): overshoot

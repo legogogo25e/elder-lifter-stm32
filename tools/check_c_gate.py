@@ -122,7 +122,9 @@ def main():
             print(r.stdout)
             print(r.stderr)
             raise SystemExit("C gate binary failed on %s" % name)
-        lines = r.stdout.strip().split("\n")
+        # spec Sec.46: gate block may print GLITCH KBRESYNC evidence lines
+        lines = [ln for ln in r.stdout.strip().split("\n")
+                 if not ln.startswith("GLITCH")]
         assert len(lines) == len(calls), (name, len(lines), len(calls))
         for k, (line, call) in enumerate(zip(lines, calls)):
             cg, ca, cage, cf = line.split()
