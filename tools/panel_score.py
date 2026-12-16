@@ -46,6 +46,49 @@ V_DELAY_REV_GATE_MS = 500
 PAUSE_CRAWL_SPEED_MAX = 100  # counts/s, planned V segment speed
 
 
+# Scorer evidence gates (spec Sec.52, user-approved 2026-12-16,
+# Refs #4): three-state verdicts. FAIL = proven violation, retained
+# under truncation/missing evidence; INCONCLUSIVE = evidence
+# missing; PASS = every gate evidenced; VACUOUS = gate not
+# applicable (true single-axis spread, no anchor/hold segment),
+# listed explicitly, never counted as evidence. Gate VALUES and
+# judging order unchanged; old pass booleans dual-reported during
+# transition. Forward-effective; history not rewritten, selective
+# recomputation must cite scorer_version.
+SCORER_VERSION = "panel-score-2026-12-16-evidence-v1"
+CV_MIN_CRUISE_SAMPLES = 20
+
+
+def three_state(gates):
+    """Aggregate per-gate states: FAIL > INCONCLUSIVE > PASS."""
+    vals = list(gates.values()) if isinstance(gates, dict) else list(gates)
+    if "FAIL" in vals:
+        return "FAIL"
+    if "INCONCLUSIVE" in vals or not vals:
+        return "INCONCLUSIVE"
+    return "PASS"
+
+
+def smoothness_gate_state(cruise_samples, value, gate, traveled):
+    """CV/jerk evidence: cruise samples <20 is INCONCLUSIVE
+    (AGENTS Sec.3, implemented Sec.52); untraveled V is VACUOUS."""
+    if not traveled:
+        return "VACUOUS"
+    if cruise_samples is None or cruise_samples < CV_MIN_CRUISE_SAMPLES:
+        return "INCONCLUSIVE"
+    if value is None:
+        return "INCONCLUSIVE"
+    return "PASS" if value <= gate else "FAIL"
+
+
+def _gate_state(value, gate, evidence=True, vacuous=False):
+    if vacuous:
+        return "VACUOUS"
+    if value is None or not evidence:
+        return "INCONCLUSIVE"
+    return "PASS" if value <= gate else "FAIL"
+
+
 def v_start_delay_pass(delay_ms):
     """Per-leg verdict under the frozen gate: True if delay_ms <= gate,
     False if over, None if no measurement (segment not traveled / no
@@ -472,7 +515,8 @@ def main():
     wps = json.loads(sys.argv[3])
     as_json = "--json" in sys.argv
     rows, events, scores, bad, build = load(path)
-    out = {"run": name, "bm_rows": len(rows), "bad_json_lines": bad,
+    out = {"run": name, "scorer_version": SCORER_VERSION,
+           "bm_rows": len(rows), "bad_json_lines": bad,
            "build_line": build, "score_lines": len(scores),
            "v_start_delay_gate_ms": V_START_DELAY_GATE_MS}
     mono = all(rows[i]["tick"] >= rows[i-1]["tick"] for i in range(1, len(rows)))
@@ -638,7 +682,9 @@ def main():
     for si, s in enumerate(segs):
         if s["i0"] is None:
             seg_reports.append({"seg": si, "cmd": s["cmd"], "eff": s["eff"],
-                                "home": si in home_idx, "error": "no BM rows"})
+                                "home": si in home_idx, "error": "no BM rows",
+                                "gate_evidence": {"validity": "INCONCLUSIVE"},
+                                "verdict": "INCONCLUSIVE"})
             continue
         i0, i1 = s["i0"], s["i1"]
         # Segment start: median of the first 3 cleaned samples (see
@@ -805,14 +851,17 @@ def main():
                             break
                     break
             pause_rev = 0
-            for a_ms, _b_ms in sm.get("pause_intervals_ms", []):
-                k = len(bounds) - 2
+            for a_ms, b_ms in sm.get("pause_intervals_ms", []):
+                # Cross-window pause (Sec.52): the portion overlapping
+                # a fast planned segment counts, even if the pause
+                # starts in a crawl/hold segment.
                 for kk in range(len(bounds) - 1):
-                    if bounds[kk] <= a_ms < bounds[kk + 1]:
-                        k = kk
+                    overlap = (min(b_ms, bounds[kk + 1])
+                               - max(a_ms, bounds[kk]))
+                    if (overlap >= 100 and plan["v_seg_speed"][kk]
+                            >= PAUSE_CRAWL_SPEED_MAX):
+                        pause_rev += 1
                         break
-                if plan["v_seg_speed"][k] >= PAUSE_CRAWL_SPEED_MAX:
-                    pause_rev += 1
             dfin = plan["deltas"][-1]
             ftrav = [abs(dfin[a]) >= 5 * TOL[a] for a in range(3)]
             fts = [settles[a]["settle_tick"] - tick0 for a in range(3)
@@ -845,8 +894,123 @@ def main():
                 "v_seg_speed": [round(x, 1)
                                 for x in plan["v_seg_speed"]],
                 "gates": rev_gates, "pass": all(rev_gates.values())}
+        # Three-state evidence verdict (Sec.52), dual-reported with
+        # the old pass booleans above. Proven FAILs are retained
+        # even when other evidence is missing/truncated.
+        seg_gaps = sum(1 for i in range(i0 + 1, i1 + 1)
+                       if rows[i]["tick"] - rows[i - 1]["tick"] > 200
+                       and any(o != 0 for o in rows[i - 1]["out"]))
+        if rep.get("post_fin_nonzero_out_rows", 0) > 0 or \
+                rep.get("post_fin_reverse_axes", [0, 0, 0]) != [0, 0, 0]:
+            reverse_state = "FAIL"
+        elif not s["fin"]:
+            reverse_state = "INCONCLUSIVE"  # never zero-default pass
+        else:
+            fin_tick = max([rows[i]["tick"] for i in range(i0, i1 + 1)
+                            if rows[i]["up"] is not None
+                            and s["fin"]["up"] is not None
+                            and rows[i]["up"] <= s["fin"]["up"]],
+                           default=rows[i0]["tick"])
+            post_span = rows[i1]["tick"] - fin_tick
+            reverse_state = "PASS" if post_span >= 500 else "INCONCLUSIVE"
+        if any(e is None for e in err):
+            landing_state = "INCONCLUSIVE"
+        elif any(abs(e) > TOL[a] for a, e in enumerate(err)):
+            landing_state = "FAIL"
+        else:
+            landing_state = "PASS"
+        v_traveled = planned[0] >= 5 * TOL[0]
+        evidence = {
+            "validity": "PASS" if (mono and seg_gaps == 0)
+                        else "INCONCLUSIVE",
+            "cv": smoothness_gate_state(sm["cruise_samples"],
+                                        sm["vel_cv"], 0.15, v_traveled),
+            "jerk": smoothness_gate_state(sm["cruise_samples"],
+                                          sm["jerk_rms"], 950, v_traveled),
+            "reverse": reverse_state,
+            "landing": landing_state,
+        }
+        if rep["oracle_rev"] is not None:
+            orev = rep["oracle_rev"]
+            evidence["delay"] = _gate_state(
+                orev["v_delay_first_move_seg_ms"], V_DELAY_REV_GATE_MS,
+                vacuous=planned[0] <= TOL[0])
+            if orev["pause_count_rev"] > 0:
+                evidence["pause"] = "FAIL"
+            elif planned[0] <= TOL[0]:
+                evidence["pause"] = "VACUOUS"
+            elif not s["fin"]:
+                evidence["pause"] = "INCONCLUSIVE"
+            else:
+                evidence["pause"] = "PASS"
+            ftrav = orev["final_traveled"]
+            if sum(ftrav) < 2:
+                evidence["spread_final"] = "VACUOUS"
+            elif any(ftrav[a] and settles[a]["settle_tick"] is None
+                     for a in range(3)):
+                evidence["spread_final"] = "INCONCLUSIVE"
+            else:
+                evidence["spread_final"] = _gate_state(
+                    orev["spread_final_ms"], SPREAD_FINAL_GATE_MS)
+            tick_span = rows[i1]["tick"] - rows[i0]["tick"]
+            bounds = plan["bounds_ms"]
+            n_mid = len(plan["anchors"]) - 1
+            anch_covered = all(tick_span >= bounds[k + 1]
+                               for k in range(n_mid))
+            for ax, key, gate in ((1, "anch_dev_h", ANCH_DEV_H_GATE),
+                                  (2, "anch_dev_t", ANCH_DEV_T_GATE)):
+                evidence[key] = _gate_state(
+                    orev[key], gate, evidence=anch_covered,
+                    vacuous=n_mid == 0)
+            for ax, key, gate in ((1, "hold_h", HOLD_H_GATE),
+                                  (2, "hold_t", HOLD_T_GATE)):
+                hold_segs = [k for k, d in enumerate(plan["deltas"])
+                             if abs(d[ax]) <= TOL[ax] and abs(d[0]) > 500]
+                if not hold_segs:
+                    evidence[key] = "VACUOUS"
+                elif orev[key] is None or not all(
+                        tick_span >= bounds[k + 1] for k in hold_segs):
+                    evidence[key] = "INCONCLUSIVE"
+                else:
+                    evidence[key] = _gate_state(orev[key], gate)
+        else:
+            evidence["delay"] = _gate_state(
+                rep.get("v_start_delay_ms"), V_START_DELAY_GATE_MS,
+                vacuous=planned[0] <= TOL[0])
+            if sm["pause_count"] > 0:
+                evidence["pause"] = "FAIL"
+            elif planned[0] <= TOL[0]:
+                evidence["pause"] = "VACUOUS"
+            elif not s["fin"]:
+                evidence["pause"] = "INCONCLUSIVE"
+            else:
+                evidence["pause"] = "PASS"
+            if sum(traveled) < 2:
+                evidence["spread"] = "VACUOUS"
+            elif any(traveled[a] and settles[a]["settle_tick"] is None
+                     for a in range(3)):
+                evidence["spread"] = "INCONCLUSIVE"
+            else:
+                evidence["spread"] = _gate_state(
+                    rep["settle_spread_traveled_ms"], 500)
+        rep["gate_evidence"] = evidence
+        rep["verdict"] = three_state(evidence)
         seg_reports.append(rep)
     out["segments"] = seg_reports
+
+    # home_result independent of the main verdict (Sec.52); a home
+    # leg that never completes so up never starts leaves the run
+    # INCONCLUSIVE rather than silently excluded.
+    home_verdicts = [r["verdict"] for r in seg_reports if r.get("home")]
+    out["home_result"] = (three_state(home_verdicts)
+                          if home_verdicts else None)
+    leg_verdicts = [r["verdict"] for r in seg_reports
+                    if not r.get("home")]
+    run_verdict = three_state(leg_verdicts) if leg_verdicts \
+        else "INCONCLUSIVE"
+    if run_verdict == "PASS" and not out["valid"]:
+        run_verdict = "INCONCLUSIVE"
+    out["run_verdict"] = run_verdict
 
     adv = []
     for e in events:
@@ -1048,6 +1212,12 @@ def main():
             continue
         errs = "/".join(str(int(st["err_eff"])) if st["err_eff"] is not None else "?" for st in rep["settles"])
         print(f"| {rep['seg']} | {rep['eff']} | {errs} | {rep['settle_spread_traveled_ms']} | {rep.get('v_start_delay_ms')} |{tag}")
+    print(f"scorer_version={out['scorer_version']} "
+          f"run_verdict={out['run_verdict']} "
+          f"home_result={out['home_result']}")
+    print("verdicts: " + " ".join(
+        f"seg{r['seg']}={r.get('verdict')}"
+        f"{'(home)' if r.get('home') else ''}" for r in seg_reports))
     if mismatches:
         print("SCORE mismatches:", json.dumps(mismatches))
     # Appended stutter table (spec Sec.31): cruise zero-inc % /
