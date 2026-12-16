@@ -136,7 +136,7 @@ class SegmentPlannerTest(unittest.TestCase):
     def test_runtime_source(self):
         self.assertIn("cc_seg_plan",SRC); self.assertIn("Actuator_Get_Seg_Plan",HDR)
         self.assertIn("Actuator_Set_Seg_Plan",HDR)
-        self.assertRegex(SRC,r"cc_seg_plan\s*=\s*0\.0f")
+        self.assertRegex(SRC,r"cc_seg_plan\s*=\s*1\.0f")  # default adopted 2026-12-16 (spec Sec.44)
         self.assertIn('"segplan?"',DBG); self.assertIn('"segplan:"',DBG)
         self.assertIn("segplan=",SRC)
         # hold/stall/terminal guards present

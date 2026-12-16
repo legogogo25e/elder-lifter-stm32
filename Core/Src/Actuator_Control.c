@@ -1703,8 +1703,9 @@ static float ph_ref_pos(const float start[3], const float wp[][3], int n,
 /* ---- Segment planner anchor sync/hold (2026-12-16, spec
    Sec.43, Refs #4; user-approved: H and T equal, all
    trajectories generic geometry semantics, AGENTS Sec.13).
-   Runtime segplan: 0 = current polyline planner (default,
-   tick-equivalent), 1 = segment planner, 2 = segment + Step 2
+   Runtime segplan: 0 = current polyline planner
+   (tick-equivalent), 1 = segment planner (default since
+   2026-12-16 oracle revision, spec Sec.44), 2 = segment + Step 2
    intermediate H/T early arrival. Segment k duration
    Dk=max(|dV|/vVplan, |dH|/Hcap(pct), |dT|/80) ms (floor
    300 ms), vVplan=dv/t_raw (current V cruise, <= Vcap);
@@ -1719,7 +1720,7 @@ static float ph_ref_pos(const float start[3], const float wp[][3], int n,
    duration Dk-clamp(0.15*Dk,0,500) (arrive early, hold);
    V segment timing unchanged. No trajectory-name/ID
    branches: pure function of segment deltas and caps. */
-static float cc_seg_plan = 0.0f;
+static float cc_seg_plan = 1.0f; /* default adopted 2026-12-16 oracle revision (spec Sec.44, user-approved burn); 0=current polyline tool, 2=Step2 tool */
 float Actuator_Get_Seg_Plan(void){ return cc_seg_plan; }
 void Actuator_Set_Seg_Plan(float v){
   cc_seg_plan=b1_clamp(v,0.0f,2.0f);

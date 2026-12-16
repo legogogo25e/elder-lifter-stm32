@@ -28,6 +28,24 @@ HI = [14733, 6023, 369]
 V_START_DELAY_GATE_MS = 500
 
 
+# Oracle revision (spec Sec.44, user-approved 2026-12-16 13:09 HKT,
+# Refs #4): anchor segment-planner semantics (segplan) make the old
+# whole-leg spread / leg-start delay / unexempted pause gates
+# structurally fail correct hold behaviour. Revised measurands,
+# gates derived from the ABAB B-arm distribution (spec Sec.44.2;
+# spread/delay numeric values UNCHANGED, not widened to guarantee
+# pass -- panel-up/Small spread_final and panel-down errV remain
+# known-defect FAILs). Old fields are retained alongside (dual
+# calibre); history is not rewritten.
+SPREAD_FINAL_GATE_MS = 500
+ANCH_DEV_H_GATE = 90
+ANCH_DEV_T_GATE = 60
+HOLD_H_GATE = 30
+HOLD_T_GATE = 25
+V_DELAY_REV_GATE_MS = 500
+PAUSE_CRAWL_SPEED_MAX = 100  # counts/s, planned V segment speed
+
+
 def v_start_delay_pass(delay_ms):
     """Per-leg verdict under the frozen gate: True if delay_ms <= gate,
     False if over, None if no measurement (segment not traveled / no
@@ -42,11 +60,66 @@ SET_RE = re.compile(r"set target ver:(-?\d+), hor:(-?\d+), tilt:(-?\d+)")
 FIN_RE = re.compile(r"FinishMotion Encoder Data: ver:(-?\d+), hor:(-?\d+), tilt:(-?\d+)")
 REACH_UP_RE = re.compile(r"repeat move up waypoint(\d+) reach")
 REACH_DN_RE = re.compile(r"repeat move down waypoint(\d+) reach")
-PHASE_RE = re.compile(r"PHASE plan n=(\d+) t_raw=(-?\d+) extend=(-?\d+) t_phase=(-?\d+) leadH=(-?\d+) leadT=(-?\d+) vV=(-?\d+) vH=(-?\d+) vT=(-?[\d.]+) speed=(-?\d+)")
+PHASE_RE = re.compile(r"PHASE plan n=(\d+) t_raw=(-?[\d.]+) extend=(-?[\d.]+) t_phase=(-?[\d.]+)(?: leadV=(-?[\d.]+))? leadH=(-?[\d.]+) leadT=(-?[\d.]+) vV=(-?[\d.]+) vH=(-?[\d.]+) vT=(-?[\d.]+) speed=(-?[\d.]+)(?: segplan=(-?[\d.]+) seg_total=(-?[\d.]+))?")
 SCORE_RE = re.compile(r"SCORE,seg=(-?\d+),tgt=(-?\d+)/(-?\d+)/(-?\d+),v_delay=(-?\d+),v_cv=(-?\d+),v_jerk=(-?\d+),v_pauses=(-?\d+),v_pause_ms=(-?\d+),v_n=(-?\d+),err=(-?\d+)/(-?\d+)/(-?\d+),settle=(-?\d+)/(-?\d+)/(-?\d+),spread=(-?\d+),fin_err=(-?\d+)/(-?\d+)/(-?\d+),settled=([01])([01])([01]),glitch=(-?\d+)")
 
 def clamp(t):
     return [min(max(t[i], LO[i]), HI[i]) for i in range(3)]
+
+
+def _h_cap(speed):
+    # Firmware b1_h_cruise(pct).
+    if speed <= 30.5:
+        return 550.0
+    if speed >= 99.5:
+        return 1700.0
+    return 900.0
+
+
+def seg_plan(wps, eff, t_raw_ms, speed):
+    """Reconstruct the anchor segment plan (spec Sec.43/44) from
+    geometry only: anchors by direction (eff == clamped last
+    waypoint -> up, eff == clamped first -> down), segment times
+    Dk=max(300, |dV|/vVplan, |dH|/Hcap, |dT|/80) ms with
+    vVplan=sum|dV|/t_raw. Returns None if direction or t_raw is
+    unknown. Final-segment lead extension is not part of the
+    segment bounds (firmware ph_seg_compute)."""
+    if not wps or not t_raw_ms or t_raw_ms <= 0:
+        return None
+    if list(eff) == clamp(wps[-1]):
+        seq, start = wps[1:], wps[0]
+    elif list(eff) == clamp(wps[0]):
+        seq, start = list(reversed(wps[:-1])), wps[-1]
+    else:
+        return None
+    if not seq:
+        return None
+    anchors = [clamp(w) for w in seq]
+    startc = clamp(start)
+    path_v = 0.0
+    prev = startc
+    for a in anchors:
+        path_v += abs(a[0] - prev[0])
+        prev = a
+    if path_v <= 0:
+        return None
+    v_vplan = path_v / (t_raw_ms / 1000.0)
+    caps = [v_vplan, _h_cap(speed), 80.0]
+    seg_ms, deltas, prev = [], [], startc
+    for a in anchors:
+        d = [a[i] - prev[i] for i in range(3)]
+        deltas.append(d)
+        seg_ms.append(max([300.0] + [abs(d[i]) / caps[i] * 1000.0
+                                      for i in range(3)]))
+        prev = a
+    bounds = [0.0]
+    for dk in seg_ms:
+        bounds.append(bounds[-1] + dk)
+    return {"anchors": anchors, "start": startc, "deltas": deltas,
+            "seg_ms": seg_ms, "bounds_ms": bounds,
+            "v_seg_speed": [abs(deltas[k][0]) / (seg_ms[k] / 1000.0)
+                            for k in range(len(seg_ms))],
+            "v_vplan": v_vplan}
 
 def load(path):
     rows, events, scores = [], [], []
@@ -225,7 +298,9 @@ def v_seg_smoothness(rows, i0, i1, eff_v, anchor=None):
     so it cannot fake a pause, mirroring the device sc_clean."""
     seg = rows[i0:i1+1]
     if len(seg) < 4:
-        return {"vel_cv": None, "jerk_rms": None, "pause_count": 0, "cruise_samples": 0}
+        return {"vel_cv": None, "jerk_rms": None, "pause_count": 0,
+                "pause_total_ms": 0, "pause_intervals_ms": [],
+                "cruise_samples": 0}
     times = [r["tick"] for r in seg]
     pos = anchor_clean(despiked(rows, i0, i1, 0), 0, anchor)
     start_pos = seg_start(rows, i0, i1, 0)
@@ -286,12 +361,14 @@ def v_seg_smoothness(rows, i0, i1, eff_v, anchor=None):
                 rl = t
             elif rf is not None:
                 if (rl - rf) + dt_med >= 300:
-                    pauses.append((rl - rf) + dt_med)
+                    pauses.append((rf - times[0], rl + dt_med - times[0]))
                 rf = rl = None
         if rf is not None and (rl - rf) + dt_med >= 300:
-            pauses.append((rl - rf) + dt_med)
+            pauses.append((rf - times[0], rl + dt_med - times[0]))
     return {"vel_cv": vel_cv, "jerk_rms": jerk_rms, "pause_count": len(pauses),
-            "pause_total_ms": int(sum(pauses)), "cruise_samples": len(cvs),
+            "pause_total_ms": int(sum(b - a for a, b in pauses)),
+            "pause_intervals_ms": [[int(a), int(b)] for a, b in pauses],
+            "cruise_samples": len(cvs),
             "cruise_median_vel": round(med, 1) if med else None}
 
 def _median(vals):
@@ -539,6 +616,24 @@ def main():
         "glitches_removed": v_overall.get("glitches_removed"),
     }
 
+    # PHASE plan lines (parsed before segment scoring: the oracle
+    # revision segment reconstruction needs t_raw/speed per leg).
+    phase_events = []
+    for e in events:
+        m = PHASE_RE.search(e["text"])
+        if m:
+            g = m.groups()
+            phase_events.append({
+                "line": e.get("line"), "n": int(float(g[0])),
+                "t_raw_ms": float(g[1]), "extend_ms": float(g[2]),
+                "t_phase_ms": float(g[3]),
+                "leadV_ms": float(g[4]) if g[4] is not None else None,
+                "leadH_ms": float(g[5]), "leadT_ms": float(g[6]),
+                "vV": float(g[7]), "vH": float(g[8]),
+                "vT": float(g[9]), "speed": float(g[10]),
+                "segplan": float(g[11]) if g[11] is not None else None,
+                "seg_total_ms": float(g[12]) if g[12] is not None else None})
+
     seg_reports = []
     for si, s in enumerate(segs):
         if s["i0"] is None:
@@ -633,6 +728,123 @@ def main():
                 rows, i0, i1, a, s["eff"][a],
                 anchor=s["fin"]["pos"][a] if s["fin"] else None)
             for a, ax_name in enumerate("VHT")}
+        # Oracle revision (spec Sec.44) + old-calibre verdict, dual
+        # reporting. Revised measurands need the PHASE line for this
+        # leg (last PHASE before the set-target line); without it
+        # oracle_rev is None (INCONCLUSIVE), old fields unchanged.
+        sm = rep["v_seg_smoothness"]
+        err = [st["err_eff"] for st in settles]
+        landing = all(e is not None and abs(e) <= TOL[a]
+                      for a, e in enumerate(err))
+        reverse_ok = (rep.get("post_fin_nonzero_out_rows", 0) == 0
+                      and rep.get("post_fin_reverse_axes", [0, 0, 0]) == [0, 0, 0])
+        cv_ok = sm["vel_cv"] is not None and sm["vel_cv"] <= 0.15
+        jerk_ok = sm["jerk_rms"] is not None and sm["jerk_rms"] <= 950
+        spread_old = (rep["settle_spread_traveled_ms"]
+                      if all(st["settle_tick"] is not None for st in settles)
+                      else None)
+        old_gates = {
+            "delay": rep.get("v_start_delay_ms") is not None
+                     and rep["v_start_delay_ms"] <= V_START_DELAY_GATE_MS,
+            "pause": sm["pause_count"] == 0, "cv": cv_ok,
+            "jerk": jerk_ok, "reverse": reverse_ok,
+            "landing": landing,
+            "spread": spread_old is not None and spread_old <= 500}
+        rep["oracle_old"] = {"gates": old_gates,
+                             "spread_ms": spread_old,
+                             "pass": all(old_gates.values())}
+        plan_ev = None
+        for pe in phase_events:
+            if (pe["line"] is not None and s.get("set_line") is not None
+                    and pe["line"] < s["set_line"]):
+                plan_ev = pe
+        plan = (seg_plan(wps, s["eff"], plan_ev["t_raw_ms"],
+                         plan_ev["speed"]) if plan_ev else None)
+        if plan is None or rep["home"]:
+            rep["oracle_rev"] = None
+        else:
+            tick0 = rows[i0]["tick"]
+            ticks = [rows[i]["tick"] - tick0 for i in range(i0, i1 + 1)]
+            cols = [anchor_clean(despiked(rows, i0, i1, a), a,
+                                 s["fin"]["pos"][a] if s["fin"] else None)
+                    for a in range(3)]
+
+            def _pos_at(t):
+                k = 0
+                for j, tt in enumerate(ticks):
+                    if tt <= t:
+                        k = j
+                    else:
+                        break
+                return [cols[a][k] for a in range(3)]
+
+            bounds = plan["bounds_ms"]
+            anch = {1: [], 2: []}
+            for k, a in enumerate(plan["anchors"][:-1]):
+                pos = _pos_at(bounds[k + 1])
+                for ax in (1, 2):
+                    anch[ax].append(abs(pos[ax] - a[ax]))
+            hold = {1: [], 2: []}
+            for k, a in enumerate(plan["anchors"]):
+                d = plan["deltas"][k]
+                for ax in (1, 2):
+                    if abs(d[ax]) <= TOL[ax] and abs(d[0]) > 500:
+                        vals = [abs(cols[ax][j] - a[ax])
+                                for j in range(len(ticks))
+                                if bounds[k] + 500 <= ticks[j] <= bounds[k + 1]]
+                        if vals:
+                            hold[ax].append(_median(vals))
+            delay_rev = None
+            for k, d in enumerate(plan["deltas"]):
+                if abs(d[0]) > TOL[0]:
+                    base = _pos_at(bounds[k])[0]
+                    for j in range(len(ticks)):
+                        if (ticks[j] >= bounds[k]
+                                and abs(cols[0][j] - base) >= 3):
+                            delay_rev = ticks[j] - bounds[k]
+                            break
+                    break
+            pause_rev = 0
+            for a_ms, _b_ms in sm.get("pause_intervals_ms", []):
+                k = len(bounds) - 2
+                for kk in range(len(bounds) - 1):
+                    if bounds[kk] <= a_ms < bounds[kk + 1]:
+                        k = kk
+                        break
+                if plan["v_seg_speed"][k] >= PAUSE_CRAWL_SPEED_MAX:
+                    pause_rev += 1
+            dfin = plan["deltas"][-1]
+            ftrav = [abs(dfin[a]) >= 5 * TOL[a] for a in range(3)]
+            fts = [settles[a]["settle_tick"] - tick0 for a in range(3)
+                   if ftrav[a] and settles[a]["settle_tick"] is not None]
+            spread_final = (max(fts) - min(fts)) if len(fts) >= 2 else None
+            anch_h = _median(anch[1])
+            anch_t = _median(anch[2])
+            hold_h = _median(hold[1])
+            hold_t = _median(hold[2])
+            rev_gates = {
+                "delay": delay_rev is not None
+                         and delay_rev <= V_DELAY_REV_GATE_MS,
+                "pause": pause_rev == 0, "cv": cv_ok, "jerk": jerk_ok,
+                "reverse": reverse_ok, "landing": landing,
+                "spread_final": spread_final is None
+                                or spread_final <= SPREAD_FINAL_GATE_MS,
+                "anch_dev_h": anch_h is None or anch_h <= ANCH_DEV_H_GATE,
+                "anch_dev_t": anch_t is None or anch_t <= ANCH_DEV_T_GATE,
+                "hold_h": hold_h is None or hold_h <= HOLD_H_GATE,
+                "hold_t": hold_t is None or hold_t <= HOLD_T_GATE}
+            rep["oracle_rev"] = {
+                "v_delay_first_move_seg_ms": delay_rev,
+                "pause_count_rev": pause_rev,
+                "spread_final_ms": spread_final,
+                "spread_final_vacuous": spread_final is None,
+                "final_traveled": ftrav,
+                "anch_dev_h": anch_h, "anch_dev_t": anch_t,
+                "hold_h": hold_h, "hold_t": hold_t,
+                "seg_ms": [round(x, 1) for x in plan["seg_ms"]],
+                "v_seg_speed": [round(x, 1)
+                                for x in plan["v_seg_speed"]],
+                "gates": rev_gates, "pass": all(rev_gates.values())}
         seg_reports.append(rep)
     out["segments"] = seg_reports
 
@@ -655,17 +867,6 @@ def main():
     # per-axis closest-approach error and tick offset searched in
     # the whole phase window (despiked), replacing the advance-event
     # table that phase mode no longer emits.
-    phase_events = []
-    for e in events:
-        m = PHASE_RE.search(e["text"])
-        if m:
-            g = m.groups()
-            phase_events.append({"line": e.get("line"), "n": int(g[0]),
-                                 "t_raw_ms": int(g[1]), "extend_ms": int(g[2]),
-                                 "t_phase_ms": int(g[3]), "leadH_ms": int(g[4]),
-                                 "leadT_ms": int(g[5]), "vV": int(g[6]),
-                                 "vH": int(g[7]), "vT": float(g[8]),
-                                 "speed": int(g[9])})
     if phase_events:
         out["phase_plans"] = phase_events
         anchors_out = []
