@@ -1083,10 +1083,27 @@ static void cc_h_est_update(uint32_t now){
     if(dt_s>0.01f) cc_h_vel=(cc_h_hist_pos[cc_h_hist_n-1]-cc_h_hist_pos[0])/dt_s;
   }
 }
+/* H approach-speed terminal cap lift (2026-12-16, spec
+   Sec.45, Refs #4; user observation H slow near anchor).
+   Offline: final-segment cruise ~1110 counts/s but last-500
+   speed median 204 under cap 13+0.016*rem floor15 zone1400,
+   anchor entry +2459 ms late. Runtime happ selects cap curve
+   by rem_along geometry only (no trajectory name/ID):
+   0=current, 1=low20/k0.028/floor18/zone1000,
+   2=low24/k0.040/floor22/zone800. Hold gain/deadband and
+   cut coast/bias unchanged (anti-jitter, Sec.43). */
+static float cc_h_app = 0.0f;
+float Actuator_Get_H_App(void){ return cc_h_app; }
+void Actuator_Set_H_App(float v){
+  cc_h_app=b1_clamp(v,0.0f,2.0f);
+}
 static float cc_h_cap(float dir,float rem_along,float *zone){
   float low=(dir>0)?CC_H_POS_LOW:CC_H_NEG_LOW;
   float k=(dir>0)?CC_H_POS_K:CC_H_NEG_K;
   float floor_duty=(dir>0)?CC_H_POS_FLOOR:CC_H_NEG_FLOOR;
+  float zone_base=(dir>0)?CC_H_POS_ZONE:CC_H_NEG_ZONE;
+  if(cc_h_app>=1.5f){ low=24.0f; k=0.040f; floor_duty=22.0f; zone_base=800.0f; }
+  else if(cc_h_app>=0.5f){ low=20.0f; k=0.028f; floor_duty=18.0f; zone_base=1000.0f; }
   float cap=low+rem_along*k;
   if(cap<floor_duty) cap=floor_duty;
   /* Calibration 2026-12-08 (TF seg 1582): at 100% tier H cruise
@@ -1097,7 +1114,7 @@ static float cc_h_cap(float dir,float rem_along,float *zone){
      earlier; cap formula/terminal duty unchanged, 30/50% paths
      verbatim. */
   float scale=b1_clamp(b1_speed_pct/50.0f,1.0f,2.0f);
-  *zone=((dir>0)?CC_H_POS_ZONE:CC_H_NEG_ZONE)*scale;
+  *zone=zone_base*scale;
   return cap;
 }
 #ifndef CC_H_CUT_VMAX
@@ -3161,5 +3178,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f hdelaycont=%.0f hdelaydn=%.2f tdelay=%.0f trimscale=%.0f segplan=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_H_Delay_Cont(), Actuator_Get_H_Delay_Dn(), Actuator_Get_T_Delay(), Actuator_Get_Trim_Scale(), Actuator_Get_Seg_Plan());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f hdelaycont=%.0f hdelaydn=%.2f tdelay=%.0f trimscale=%.0f segplan=%.0f happ=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_H_Delay_Cont(), Actuator_Get_H_Delay_Dn(), Actuator_Get_T_Delay(), Actuator_Get_Trim_Scale(), Actuator_Get_Seg_Plan(), Actuator_Get_H_App());
 }

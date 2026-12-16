@@ -809,6 +809,19 @@ float temp_float;
 			printf("set segplan %.0f \n", Actuator_Get_Seg_Plan());
 			return len;
 		}
+		if((len>=5)&&(strncmp((char*)rx_data,"happ?",5)==0))
+		{
+			printf("happ %.0f \n", Actuator_Get_H_App());
+			return len;
+		}
+		if(Extract_Keyword("happ:",&temp_float, rx_data))
+		{
+			/* happ (spec Sec.45): H approach cap selector,
+			   0=current, 1/2=lifted; clamp 0..2. */
+			Actuator_Set_H_App(temp_float);
+			printf("set happ %.0f \n", Actuator_Get_H_App());
+			return len;
+		}
 		if((len>=11)&&(strncmp((char*)rx_data,"hdelaycont?",11)==0))
 		{
 			printf("hdelaycont %.0f \n", Actuator_Get_H_Delay_Cont());
