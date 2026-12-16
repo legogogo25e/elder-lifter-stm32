@@ -38,7 +38,7 @@ class I5BlindPolicyTest(unittest.TestCase):
         # freshness gate on the normal cut must remain.
         self.assertTrue("float cut_thresh=v_along*coast_t+bias;" in SRC,
                         "normal cut formula threshold must remain")
-        self.assertTrue("rem_along<=cut_thresh && gl_age[i]<=2" in SRC,
+        self.assertTrue("(seg_hold ? (fabsf(rem)<=x->target_tolerance) : (rem_along<=cut_thresh)) && gl_age[i]<=2" in SRC,
                         "normal cut age<=2 gate must remain")
 
     def test_ht_and_fault_paths_retained(self):

@@ -796,6 +796,19 @@ float temp_float;
 			printf("set trimscale %.0f \n", Actuator_Get_Trim_Scale());
 			return len;
 		}
+		if((len>=8)&&(strncmp((char*)rx_data,"segplan?",8)==0))
+		{
+			printf("segplan %.0f \n", Actuator_Get_Seg_Plan());
+			return len;
+		}
+		if(Extract_Keyword("segplan:",&temp_float, rx_data))
+		{
+			/* segplan (spec Sec.43): segment planner selector,
+			   0=polyline, 1=segment, 2=segment+H/T early; clamp 0..2. */
+			Actuator_Set_Seg_Plan(temp_float);
+			printf("set segplan %.0f \n", Actuator_Get_Seg_Plan());
+			return len;
+		}
 		if((len>=11)&&(strncmp((char*)rx_data,"hdelaycont?",11)==0))
 		{
 			printf("hdelaycont %.0f \n", Actuator_Get_H_Delay_Cont());

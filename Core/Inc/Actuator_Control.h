@@ -129,6 +129,9 @@ float Actuator_Get_T_Delay(void);
 void Actuator_Set_T_Delay(float value);
 float Actuator_Get_Trim_Scale(void);
 void Actuator_Set_Trim_Scale(float value);
+/* Segment planner (spec Sec.43): 0=polyline default, 1=segment, 2=segment+H/T early; clamp 0..2. */
+float Actuator_Get_Seg_Plan(void);
+void Actuator_Set_Seg_Plan(float value);
 /* Runtime H reference advance (spec 2026-12-11 Sec.17): extra H
    lead ms applied after extend (not into extend), gated to V-up
    with H terminal leg >=1400 counts; default 450 adopted

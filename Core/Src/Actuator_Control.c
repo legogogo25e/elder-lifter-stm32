@@ -1700,6 +1700,127 @@ static float ph_ref_pos(const float start[3], const float wp[][3], int n,
   if(final_leg_out)*final_leg_out=1;
   return prev;
 }
+/* ---- Segment planner anchor sync/hold (2026-12-16, spec
+   Sec.43, Refs #4; user-approved: H and T equal, all
+   trajectories generic geometry semantics, AGENTS Sec.13).
+   Runtime segplan: 0 = current polyline planner (default,
+   tick-equivalent), 1 = segment planner, 2 = segment + Step 2
+   intermediate H/T early arrival. Segment k duration
+   Dk=max(|dV|/vVplan, |dH|/Hcap(pct), |dT|/80) ms (floor
+   300 ms), vVplan=dv/t_raw (current V cruise, <= Vcap);
+   T cap 80 counts/s never scales with pct, segment time is
+   set by the slowest axis. All axis references are linear
+   within the segment and reach the anchor together at the
+   segment end; an axis with |delta|<=tolerance holds the
+   anchor value for the whole segment. Final segment adds
+   the existing extend_ms and each axis reference duration
+   is D_last-lead_i (existing lead/trim model), early axes
+   hold the final anchor. Mode 2: intermediate H/T axis
+   duration Dk-clamp(0.15*Dk,0,500) (arrive early, hold);
+   V segment timing unchanged. No trajectory-name/ID
+   branches: pure function of segment deltas and caps. */
+static float cc_seg_plan = 0.0f;
+float Actuator_Get_Seg_Plan(void){ return cc_seg_plan; }
+void Actuator_Set_Seg_Plan(float v){
+  cc_seg_plan=b1_clamp(v,0.0f,2.0f);
+}
+typedef struct {
+  float seg_ms[PH_MAX_WP];
+  float axis_ms[PH_MAX_WP][3];
+  float speed_seg[PH_MAX_WP][3];
+  float total_ms;
+  uint8_t n;
+} PhSegPlan;
+static uint8_t ph_seg_hold(float delta, int axis){
+  static const float tol[3]={100.0f,30.0f,20.0f};
+  return (fabsf(delta)<=tol[axis])?1:0;
+}
+static uint8_t ph_seg_compute(const float start[3], const float wp[][3],
+                              int n, float pct, const PhPlan *plan,
+                              int mode, PhSegPlan *out){
+  if(n<=0 || n>PH_MAX_WP || plan->t_raw_ms<=0.0f) return 0;
+  float v_vplan=plan->dv/(plan->t_raw_ms/1000.0f);
+  if(v_vplan<=0.0f) return 0;
+  int up=(ph_clamp_wp(0,wp[n-1][0])>=start[0])?1:0;
+  float caps[3]={b1_v_cruise(pct,up), b1_h_cruise(pct), 80.0f};
+  float seg_caps[3]={v_vplan, caps[1], 80.0f};
+  float prev[3]={start[0],start[1],start[2]};
+  out->n=(uint8_t)n; out->total_ms=0.0f;
+  for(int k=0;k<n;k++){
+    float d[3];
+    for(int i=0;i<3;i++) d[i]=ph_clamp_wp(i,wp[k][i])-prev[i];
+    float dk=300.0f;
+    for(int i=0;i<3;i++){
+      float t=fabsf(d[i])/seg_caps[i]*1000.0f;
+      if(t>dk)dk=t;
+    }
+    /* final segment: no extend added; axis lo clamp below
+       enforces cap feasibility against lead (Sec.43). */
+    out->seg_ms[k]=dk;
+    for(int i=0;i<3;i++){
+      float axis_ms=dk;
+      if(k==n-1 && ph_seg_hold(d[i],i)){
+        axis_ms=dk; /* hold axis already at anchor: lead n/a */
+      }else if(k==n-1){
+        /* H reference may exceed planning cap in final segment:
+           lead must enter terminal cap zone early (physical cap
+           traversal is the delay lead compensates); V/T caps hard. */
+        float lo=(i==1)?fabsf(d[i])/1100.0f*1000.0f:fabsf(d[i])/caps[i]*1000.0f;
+        if(lo<500.0f)lo=500.0f;
+        axis_ms=b1_clamp(dk-plan->lead_ms[i],lo,dk+2500.0f);
+      }else if(mode>=2 && i>0 && !ph_seg_hold(d[i],i)){
+        float early=b1_clamp(0.15f*dk,0.0f,500.0f);
+        axis_ms=dk-early;
+        if(i==2){ /* T safe cap 80 hard: no early beyond cap */
+          float lo=fabsf(d[i])/caps[i]*1000.0f;
+          if(axis_ms<lo)axis_ms=lo;
+        }
+      }
+      out->axis_ms[k][i]=axis_ms;
+      out->speed_seg[k][i]=ph_seg_hold(d[i],i)?0.0f:
+        fabsf(d[i])/(axis_ms/1000.0f);
+      prev[i]=ph_clamp_wp(i,wp[k][i]);
+    }
+    out->total_ms+=dk;
+  }
+  float last_axis=0.0f;
+  for(int i=0;i<3;i++)
+    if(out->axis_ms[n-1][i]>last_axis)last_axis=out->axis_ms[n-1][i];
+  if(last_axis>out->seg_ms[n-1])
+    out->total_ms+=last_axis-out->seg_ms[n-1];
+  return 1;
+}
+/* Segment index at elapsed ms; also segment-local elapsed. */
+static int ph_seg_index(const PhSegPlan *seg, float elapsed,
+                        float *seg_elapsed_ms){
+  float tau=0.0f;
+  for(int k=0;k<seg->n;k++){
+    if(elapsed<tau+seg->seg_ms[k] || k==seg->n-1){
+      if(seg_elapsed_ms)*seg_elapsed_ms=elapsed-tau;
+      return k;
+    }
+    tau+=seg->seg_ms[k];
+  }
+  if(seg_elapsed_ms)*seg_elapsed_ms=0.0f;
+  return seg->n-1;
+}
+/* Segment reference position for one axis at elapsed ms. */
+static float ph_seg_ref_pos(const float start[3], const float wp[][3],
+                            int n, int axis, float elapsed,
+                            const PhSegPlan *seg, int *dir_out,
+                            uint8_t *final_leg_out, int *seg_out){
+  float seg_el=0.0f;
+  int k=ph_seg_index(seg,elapsed,&seg_el);
+  float prev=(k==0)?start[axis]:ph_clamp_wp(axis,wp[k-1][axis]);
+  float anchor=ph_clamp_wp(axis,wp[k][axis]);
+  float d=anchor-prev;
+  float prog=(seg->axis_ms[k][axis]>0.0f)?
+    b1_clamp(seg_el/seg->axis_ms[k][axis],0.0f,1.0f):1.0f;
+  if(dir_out)*dir_out=(d>0.0f)?1:((d<0.0f)?-1:0);
+  if(final_leg_out)*final_leg_out=(k==n-1)?1:0;
+  if(seg_out)*seg_out=k;
+  return prev+d*prog;
+}
 /* END PHASE BLOCK */
 #define GL_REDRIVE_BUDGET 2
 static uint8_t b1_plan_ok=0;
@@ -2037,8 +2158,9 @@ static void sc_update(void){
    guarding there would refuse every look-ahead replan. Its threshold
    is D0 at the nominal 100 ms tick. */
 static uint8_t ph_active=0;
+static uint8_t ph_seg_active=0; /* Sec.43, cleared by b1_plan */
 static uint8_t b1_plan(void){
-  ph_active=0;
+  ph_active=0; ph_seg_active=0;
   Actuator* a[3]={&vertical_actuator,&horizontal_actuator,&tilt_actuator};
   float lim[3]={14733,6023,369};
   b1_speed_pct = total_speed_factor*100; if(b1_speed_pct<30) b1_speed_pct=30; if(b1_speed_pct>100) b1_speed_pct=100;
@@ -2107,6 +2229,11 @@ static int ph_dir[3], ph_final_dir[3];
 static uint8_t ph_final_leg[3];
 static float ph_ref[3], ph_prev_signed[3], ph_boost[3];
 static float ph_leg_start_pos[3];
+/* Segment planner execution state (spec Sec.43). */
+static PhSegPlan ph_segplan;
+static int ph_seg_cur=0;
+static float ph_seg_speed[3];
+static uint8_t ph_seg_hold_axis[3];
 static float ph_final_leg_start[3];
 static uint32_t ph_dir_change_tick[3], ph_leg_start_tick[3];
 /* Returns 1 phase started, 0 degenerate (caller falls back to
@@ -2139,6 +2266,11 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
     return 0;
   }
   ph_plan=plan; ph_n=n;
+  ph_seg_active=0; ph_seg_cur=0;
+  if(cc_seg_plan>=0.5f &&
+     ph_seg_compute(start,wp,n,b1_speed_pct,&plan,
+                    (cc_seg_plan>=1.5f)?2:1,&ph_segplan))
+    ph_seg_active=1;
   for(int i=0;i<3;i++){
     ph_start[i]=start[i];
     a[i]->target_position=ph_clamp_wp(i,wp[n-1][i]);
@@ -2157,12 +2289,20 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
     ph_final_leg_start[i]=prev;
     float fin=a[i]->target_position;
     ph_final_dir[i]=(fin>prev)?1:((fin<prev)?-1:((b1_dist[i]>0)?1:-1));
-    ph_ref[i]=ph_ref_pos(start,wp,n,i,0,&ph_dir[i],&ph_final_leg[i]);
+    if(ph_seg_active){
+      ph_ref[i]=ph_seg_ref_pos(start,wp,n,i,0,&ph_segplan,&ph_dir[i],&ph_final_leg[i],0);
+      ph_seg_speed[i]=ph_segplan.speed_seg[0][i];
+      ph_seg_hold_axis[i]=(ph_seg_speed[i]<=0.0f)?1:0;
+    }else{
+      ph_ref[i]=ph_ref_pos(start,wp,n,i,0,&ph_dir[i],&ph_final_leg[i]);
+      ph_seg_speed[i]=plan.speed[i]; ph_seg_hold_axis[i]=0;
+    }
     if(ph_dir[i]==0) ph_dir[i]=ph_final_dir[i];
   }
   for(int k=0;k<n;k++) for(int i=0;i<3;i++) ph_wp[k][i]=wp[k][i];
   b1_t_stall_start=0; b1_t_stall_dir=0; b1_t_stall_ref=start[2]; b1_t_boost=0;
-  b1_seg_T=(uint32_t)plan.t_phase_ms; b1_seg_start=HAL_GetTick();
+  b1_seg_T=(uint32_t)(ph_seg_active?ph_segplan.total_ms:plan.t_phase_ms);
+  b1_seg_start=HAL_GetTick();
   b1_cruise_duty[0]=b1_clamp((8+plan.speed[0]*0.03f)*((ph_dir[0]>=0)?cc_vff_up:cc_vff_down),12,95);
   b1_v_ramp0=((b1_v_duty_prev>0)==(b1_dist[0]>=0))?fabsf(b1_v_duty_prev):0;
   b1_cruise_duty[1]=b1_clamp(15+plan.speed[1]*0.045f,18,95);
@@ -2172,10 +2312,11 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
   current_state=SYSTEM_MOVING;
   for(int i=0;i<3;i++) a[i]->state=SYSTEM_MOVING;
   sc_open();
-  printf("PHASE plan n=%d t_raw=%.0f extend=%.0f t_phase=%.0f leadV=%.0f leadH=%.0f leadT=%.0f vV=%.0f vH=%.0f vT=%.1f speed=%.0f\n",
+  printf("PHASE plan n=%d t_raw=%.0f extend=%.0f t_phase=%.0f leadV=%.0f leadH=%.0f leadT=%.0f vV=%.0f vH=%.0f vT=%.1f speed=%.0f segplan=%.0f seg_total=%.0f\n",
          n, plan.t_raw_ms, plan.extend_ms, plan.t_phase_ms,
          plan.lead_ms[0], plan.lead_ms[1], plan.lead_ms[2], plan.speed[0],
-         plan.speed[1], plan.speed[2], b1_speed_pct);
+         plan.speed[1], plan.speed[2], b1_speed_pct, cc_seg_plan,
+         ph_seg_active?ph_segplan.total_ms:0.0f);
   printf("set target ver:%d, hor:%d, tilt:%d, speed:%.1f\n",
          (int)a[0]->target_position,(int)a[1]->target_position,
          (int)a[2]->target_position,total_speed_factor);
@@ -2187,6 +2328,63 @@ int8_t ActuatorSystem_SetPhase(const uint16_t *vht, uint8_t n){
 static void ph_update_ref(uint32_t now){
   if(!ph_active) return;
   float elapsed=(float)(now-b1_seg_start);
+  if(ph_seg_active){
+    float seg_el=0.0f;
+    int k=ph_seg_index(&ph_segplan,elapsed,&seg_el);
+    uint8_t seg_changed=(k!=ph_seg_cur)?1:0;
+    ph_seg_cur=k;
+    for(int i=0;i<3;i++){
+      int dir=0; uint8_t fin=0;
+      ph_ref[i]=ph_seg_ref_pos(ph_start,ph_wp,ph_n,i,elapsed,
+                               &ph_segplan,&dir,&fin,0);
+      ph_final_leg[i]=fin;
+      ph_seg_speed[i]=ph_segplan.speed_seg[k][i];
+      ph_seg_hold_axis[i]=(ph_seg_speed[i]<=0.0f)?1:0;
+      /* final hold axis outside tolerance must keep driving:
+         terminal cut/done/degraded latches from the moving
+         segment must not zero hold duty (chi down T stuck
+         err57-64 out0). Cut re-arms inside tolerance. */
+      if(ph_seg_hold_axis[i] && fin &&
+         fabsf(ph_clamp_wp(i,ph_wp[ph_n-1][i])-gl_gated[i])>
+           ((i==0)?100.0f:((i==1)?30.0f:20.0f))){
+        b1_cut[i]=0; b1_degraded[i]=0; b1_done[i]=0;
+      }
+      if(seg_changed){
+        /* new segment = new leg: clear terminal latch so a
+           cut/degraded axis can drive to its next anchor */
+        b1_cut[i]=0; b1_degraded[i]=0; b1_settle_ms[i]=0;
+        ph_leg_start_pos[i]=gl_gated[i];
+        ph_leg_start_tick[i]=now;
+        b1_redrive_budget[i]=GL_REDRIVE_BUDGET;
+        ph_boost[i]=0;
+        if(i==2) b1_t_boost=0;
+        if(dir!=0 && dir!=ph_dir[i]) ph_dir_change_tick[i]=now;
+      }
+      if(dir!=0) ph_dir[i]=dir;
+      /* Per-segment cruise duty (hold axis: 0, position hold
+         branch in b1_axis_duty drives drift correction). */
+      if(ph_seg_hold_axis[i]) b1_cruise_duty[i]=0.0f;
+      else if(i==0 && ph_seg_speed[i]<100.0f)
+        /* plant-inverse creep FF (alpha/duty0 Stage0): up
+           6+v/24, down 3+v/20; generic FF overdrives creep. */
+        b1_cruise_duty[i]=(ph_dir[i]>=0)?
+          (6.0f+ph_seg_speed[i]/24.0f):(3.0f+ph_seg_speed[i]/20.0f);
+      else if(i==0) b1_cruise_duty[i]=b1_clamp(
+        (8.0f+ph_seg_speed[i]*0.03f)*
+        ((ph_dir[i]>=0)?cc_vff_up:cc_vff_down),12.0f,95.0f);
+      else if(i==1) b1_cruise_duty[i]=b1_clamp(
+        15.0f+ph_seg_speed[i]*0.045f,18.0f,95.0f);
+      else b1_cruise_duty[i]=b1_clamp(
+        (CC_T_FF_BASE+ph_seg_speed[i]*CC_T_FF_K)*
+        (cc_tcut>0.0f?(ph_dir[i]>=0?cc_tff_up:cc_tff_down):1.0f),
+        0.0f,95.0f);
+    }
+    if(seg_changed) printf("SEG k=%d ref=%.0f/%.0f/%.0f spd=%.0f/%.0f/%.0f hold=%d%d%d dir=%d%d%d\n",
+      k,ph_ref[0],ph_ref[1],ph_ref[2],ph_seg_speed[0],ph_seg_speed[1],ph_seg_speed[2],
+      ph_seg_hold_axis[0],ph_seg_hold_axis[1],ph_seg_hold_axis[2],
+      ph_dir[0],ph_dir[1],ph_dir[2]);
+    return;
+  }
   for(int i=0;i<3;i++){
     float arc=ph_plan.speed[i]*elapsed/1000.0f;
     if(arc>ph_plan.path[i]) arc=ph_plan.path[i];
@@ -2221,6 +2419,9 @@ static uint8_t cc_v_down_gate_open(void){
 }
 static uint8_t ph_terminal_eligible(int i, float dir, float rem_along){
   if(!ph_active) return 1;
+  /* Sec.43: segment planner terminal cap/cut/done only in the
+     final segment (intermediate hold must not latch done). */
+  if(ph_seg_active) return ph_final_leg[i]?1:0;
   /* Sec.37/40: gated V-down eligibility (final-leg reversal / zero
      leg otherwise blocks cap/cut for the whole approach). */
   if(i==0 && dir<0 && cc_v_down_bias>0.0f && cc_v_down_gate_open()
@@ -2352,7 +2553,10 @@ static float b1_axis_duty(int i, float progress){
       return 0;
     }
   }
-  float rem=x->target_position-gl_gated[i]; float dir=ph_active?(float)ph_dir[i]:((b1_dist[i]>=0)?1:-1); float rem_along=rem*dir;
+  float rem=x->target_position-gl_gated[i];
+  uint8_t seg_hold=(ph_active && ph_seg_active && ph_seg_hold_axis[i])?1:0;
+  float dir=ph_active?(seg_hold?(ph_final_leg[i]?(float)ph_final_dir[i]:((ph_ref[i]>=gl_gated[i])?1.0f:-1.0f)):(float)ph_dir[i]):((b1_dist[i]>=0)?1:-1);
+  float rem_along=rem*dir;
   float v_along=((i==0)?cc_v_vel:((i==1)?cc_h_vel:b1_vel[i]))*dir; if(v_along<0)v_along=0;
   /* PI velocity (spec Sec.26): unclamped estimator value. The H cut
      clamp below must not feed the PI error: H cruise ref 773-933
@@ -2373,7 +2577,8 @@ static float b1_axis_duty(int i, float progress){
   /* Sec.36: gated fixed-rem T cut replaces the v-lottery threshold
      only for T inside the long-phase geometry; else formula. */
   if(i==2 && cc_t_cut_rem>0.0f && ph_active && ph_plan.dv>=8000.0f && ph_plan.t_raw_ms>=9000.0f) cut_thresh=cc_t_cut_rem;
-  if(!b1_cut[i] && ph_terminal_eligible(i,dir,rem_along) && (i!=2 || v_along<=220) && rem_along<=cut_thresh && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
+  if(!b1_cut[i] && ph_terminal_eligible(i,dir,rem_along) && (i!=2 || v_along<=220) &&
+     (seg_hold ? (fabsf(rem)<=x->target_tolerance) : (rem_along<=cut_thresh)) && gl_age[i]<=2){ b1_cut[i]=1; b1_settle_ms[i]=0; b1_settle_ref[i]=gl_gated[i]; printf("GLITCH CUT %s tick=%lu rem_along=%.0f v_along=%.0f age=%d\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem_along, v_along, gl_age[i]); }
   /* I5 blind-zone predictive cut (V only, spec 2026-12-08, RED
      849f80d): age>2 means the gated position is frozen; continuing
      to drive on the frozen rem near the target pushed the true
@@ -2414,7 +2619,22 @@ static float b1_axis_duty(int i, float progress){
     return 0;
   }
   float duty;
-  if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=ph_active?ph_ref[0]:b1_start[0]+progress*b1_dist[0]; float err=ref-cc_destep_pos(i); if(ph_active) err*=(b1_dist[0]>=0)?1.0f:-1.0f; duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0;
+  if(seg_hold){
+    /* Sec.43 position hold: deadband + P + min duty, signed. */
+    float err_h=ph_ref[i]-gl_gated[i]; /* gated, not destep estimate: estimate can run to anchor while axis lagging, zeroing hold duty */
+    float dead=(i==0)?30.0f:((i==1)?30.0f:10.0f); /* H dead=tolerance */
+    float mind_h=(i==0)?10.0f:((i==1)?15.0f:20.0f);
+    duty=0.0f;
+    if(fabsf(err_h)>dead){
+      duty=b1_clamp(err_h*0.15f,-30.0f,30.0f); /* hold P: gain0.8/clamp45 oscillated H +-300 counts period~10s (user observed 2026-12-16 11:45, siu up hold); min duty below still exceeds breakaway */
+      if(duty>0.0f && duty<mind_h)duty=mind_h;
+      if(duty<0.0f && duty>-mind_h)duty=-mind_h;
+    }
+    /* magnitude+dir convention (T clamp zeroes negative duty) */
+    dir=(err_h>=0.0f)?1.0f:-1.0f; duty=fabsf(duty);
+  }
+  else if(i==0){ float ramp=(float)(HAL_GetTick()-b1_seg_start)/((b1_dist[0]>=0)?300:600); if(ramp>1)ramp=1; float ref=ph_active?ph_ref[0]:b1_start[0]+progress*b1_dist[0]; float err=ref-cc_destep_pos(i); if(ph_active) err*=(ph_seg_active?(float)ph_dir[0]:((b1_dist[0]>=0)?1.0f:-1.0f)); duty=b1_v_ramp0+(b1_cruise_duty[0]-b1_v_ramp0)*ramp+b1_clamp(err*0.006f,-6,6); if(duty<0)duty=0;
+    if(ph_active && ph_seg_active && ph_seg_speed[0]<100.0f && err<-50.0f) duty=0.0f; /* ahead of creep ref: wait */
     /* a4 start boost (spec 2026-12-09, user-approved 10:24; RED
        tools/replay_a4.py): static-start V delay reached 401 ms
        (up wp2, cruise duty 12) / 500 ms (down wp4, duty -24
@@ -2435,7 +2655,8 @@ static float b1_axis_duty(int i, float progress){
        restore = rebuild with defaults. */
     { uint32_t el=HAL_GetTick()-b1_seg_start;
       float disp_along=(gl_gated[0]-b1_start[0])*dir;
-      if(el<=(uint32_t)CC_A4_WINDOW_MS && disp_along<CC_A4_MOVE_COUNTS && gl_age[0]<=2){
+      if(el<=(uint32_t)CC_A4_WINDOW_MS && disp_along<CC_A4_MOVE_COUNTS && gl_age[0]<=2 &&
+         !(ph_active && ph_seg_active && ph_seg_speed[0]<100.0f)){
         /* voltage_scale (spec §2.5): window duty_ff x scale, a4 floor
            x the same scale. Default 1.0 leaves this block identical
            to the pre-scale behaviour. */
@@ -2445,12 +2666,13 @@ static float b1_axis_duty(int i, float progress){
         if(duty<floor_duty)duty=floor_duty;
       } } }
   else if(ph_active){ float err_along=(ph_ref[i]-cc_destep_pos(i))*dir; duty=b1_cruise_duty[i]+b1_clamp(err_along*0.05f,-10,10);
+    if(ph_active && ph_seg_active && ph_seg_speed[i]<200.0f && err_along<-((i==1)?30.0f:20.0f)) duty=0.0f;
     if(i==2){
       if(err_along<(cc_tcut>0.0f?-8.0f:-5.0f)) duty=0; /* panelE TF1654: T pressed into 379 hard end at duty 26 while ref flat at 369, then -80 could not reverse; wait earlier */
-      else if(duty>0 && fabsf(gl_gated[i]-ph_leg_start_pos[i])<20.0f && HAL_GetTick()-ph_leg_start_tick[i]<2000 && duty<CC_PH_T_LEG_FLOOR) duty=CC_PH_T_LEG_FLOOR;
+      else if(duty>0 && !seg_hold && fabsf(gl_gated[i]-ph_leg_start_pos[i])<20.0f && HAL_GetTick()-ph_leg_start_tick[i]<2000 && duty<CC_PH_T_LEG_FLOOR) duty=CC_PH_T_LEG_FLOOR;
     } }
   else { float ref=b1_start[i]+progress*b1_dist[i]; float err=ref-cc_destep_pos(i); duty=b1_cruise_duty[i]+b1_clamp(err*0.05f,-10,10); }
-  if(ph_active && i<2){
+  if(ph_active && i<2 && !seg_hold){
     if(fabsf(gl_gated[i]-b1_last_pos[i])>2.0f) ph_boost[i]=0;
     duty+=ph_boost[i];
   }
@@ -2465,11 +2687,11 @@ static float b1_axis_duty(int i, float progress){
      or a stall/redrive is pending; the startup window is handled
      inside cc_vel_pi_output. The terminal cap / slew / min-duty /
      95 clamps below stay downstream of the PI sum: only reduce. */
-  float v_cmd=ph_active?ph_plan.speed[i]:fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f);
+  float v_cmd=ph_active?(ph_seg_active?ph_seg_speed[i]:ph_plan.speed[i]):fabsf(b1_dist[i])/((float)b1_seg_T/1000.0f);
   float e_v=v_cmd-v_pi_along;
-  uint8_t pi_frozen=(b1_cut[i] || gl_age[i]>0 || (ph_active && HAL_GetTick()-ph_dir_change_tick[i]<(uint32_t)CC_PH_REVERSAL_MS) || fabsf(rem)<=x->target_tolerance || b1_still[i]>=3)?1:0;
+  uint8_t pi_frozen=(b1_cut[i] || gl_age[i]>0 || seg_hold || (ph_active && ph_seg_active && ph_seg_speed[i]<100.0f) || (ph_active && HAL_GetTick()-ph_dir_change_tick[i]<(uint32_t)CC_PH_REVERSAL_MS) || fabsf(rem)<=x->target_tolerance || b1_still[i]>=3)?1:0;
   duty+=cc_vel_pi_output(i,e_v,duty,pi_frozen);
-  if(i==0 && ph_terminal_eligible(i,dir,rem_along)){
+  if(i==0 && !seg_hold && ph_terminal_eligible(i,dir,rem_along)){
     float zone; float cap=cc_v_cap(dir,rem_along,&zone);
     if(rem_along<zone){
       if(duty>cap)duty=cap;
@@ -2479,10 +2701,13 @@ static float b1_axis_duty(int i, float progress){
         if(duty<prev-slew)duty=prev-slew;
       }
     }
-  }else if(i==1 && ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=cc_h_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
-  else if(i==2){ if(ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0 && cc_t_boost_allowed(ph_terminal_eligible(i,dir,rem_along))) duty+=b1_t_boost; }
+  }else if(i==1 && !seg_hold && ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=cc_h_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; }
+  else if(i==2){ if(!seg_hold && ph_terminal_eligible(i,dir,rem_along)){ float zone; float cap=b1_t_cap(dir,rem_along,&zone); if(rem_along<zone && duty>cap)duty=cap; } if(duty>0 && cc_t_boost_allowed(ph_terminal_eligible(i,dir,rem_along))) duty+=b1_t_boost; }
   if(ph_active && i==2){ if(duty<0)duty=0; }
-  else { float mind=(i==0)?10:((i==1)?15:20); if(duty>0&&duty<mind)duty=mind; }
+  else { float mind=(i==0)?10:((i==1)?15:20);
+    /* Sec.43 low segment speed: continuous creep duty below
+       min (burst-to-anchor + wait would fake V pauses). */
+    if(duty>0&&duty<mind&&!(ph_active&&ph_seg_active&&ph_seg_speed[i]<100.0f))duty=mind; }
   /* voltage_scale, T axis only (spec §2.5; H stays closed): inside the
      startup window duty_ff x scale; window exit returns scale to 1.0. */
   if(i==2 && cc_startup_window_active(2)) duty*=cc_voltage_scale;
@@ -2492,7 +2717,8 @@ static float b1_axis_duty(int i, float progress){
        motion (~1 count/tick) accumulates >CC_T_STALL_MIN_PROGRESS
        over the window and never consumes redrive budget; a true
        stall degrades after budget+1 bounded windows. */
-    if(ph_active && HAL_GetTick()-ph_dir_change_tick[i]<(uint32_t)CC_PH_REVERSAL_MS) b1_t_stall_start=0;
+    if(seg_hold) b1_t_stall_start=0;
+    else if(ph_active && HAL_GetTick()-ph_dir_change_tick[i]<(uint32_t)CC_PH_REVERSAL_MS) b1_t_stall_start=0;
     else if(duty!=0.0f && gl_accepted[i]){
       uint32_t now=HAL_GetTick(); int sdir=(dir>0)?1:-1;
       if(b1_t_stall_start==0 || b1_t_stall_dir!=sdir){
@@ -2511,9 +2737,13 @@ static float b1_axis_duty(int i, float progress){
       }
     }else b1_t_stall_start=0;
   }else if(ph_active && i==1 && HAL_GetTick()-ph_dir_change_tick[i]<(uint32_t)CC_PH_REVERSAL_MS){ b1_still[i]=0; }
-  else if(duty!=0.0f && gl_accepted[i]){
+  else if(duty!=0.0f && gl_accepted[i] && !seg_hold &&
+          !(ph_active && ph_seg_active && ph_seg_speed[i]<60.0f)){
     if(fabsf(gl_gated[i]-b1_last_pos[i])<=2) b1_still[i]++; else b1_still[i]=0;
-    if(b1_still[i]>=3){
+    /* Sec.43: encoder staircase at segment speed >900 counts/s
+       holds gated pos 2-3 ticks between polls; still window
+       lengthens so staircase is not misread as stall. */
+    if(b1_still[i]>=((ph_active&&ph_seg_active&&ph_seg_speed[i]>900.0f)?6:3)){
       if(fabsf(rem)<=x->target_tolerance){ b1_done[i]=1; printf("GLITCH DONE %s tick=%lu rem=%.0f still\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem); }
       else if(b1_redrive_budget[i]>0){ b1_redrive_budget[i]--; b1_cut[i]=0; b1_still[i]=0; b1_settle_ms[i]=0; if(ph_active && ph_boost[i]<30) ph_boost[i]+=10; printf("GLITCH REDRIVE %s tick=%lu rem=%.0f budget=%d stall\n", gl_axis_name(i), (unsigned long)HAL_GetTick(), rem, b1_redrive_budget[i]); }
       else { b1_terminal_warn(i, "retry-exhausted", rem, "stall"); return 0; }
@@ -2522,7 +2752,9 @@ static float b1_axis_duty(int i, float progress){
   if(i==0) b1_v_duty_prev=duty*dir;
   { float signed_duty=duty*dir;
     if(ph_active && i>0){
-      float max_delta=2.0f*b1_cruise_duty[i]*(gl_dt_ms/CC_PH_REVERSAL_MS);
+      float cruise_slew=b1_cruise_duty[i];
+      if(seg_hold && cruise_slew<25.0f)cruise_slew=25.0f;
+      float max_delta=2.0f*cruise_slew*(gl_dt_ms/CC_PH_REVERSAL_MS);
       if(signed_duty>ph_prev_signed[i]+max_delta) signed_duty=ph_prev_signed[i]+max_delta;
       if(signed_duty<ph_prev_signed[i]-max_delta) signed_duty=ph_prev_signed[i]-max_delta;
       if(i==2 && cc_t_slew>0.0f && signed_duty*dir<ph_prev_signed[i]*dir-cc_t_slew) signed_duty=ph_prev_signed[i]-dir*cc_t_slew;
@@ -2928,5 +3160,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f hdelaycont=%.0f hdelaydn=%.2f tdelay=%.0f trimscale=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_H_Delay_Cont(), Actuator_Get_H_Delay_Dn(), Actuator_Get_T_Delay(), Actuator_Get_Trim_Scale());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f hdelaycont=%.0f hdelaydn=%.2f tdelay=%.0f trimscale=%.0f segplan=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_H_Delay_Cont(), Actuator_Get_H_Delay_Dn(), Actuator_Get_T_Delay(), Actuator_Get_Trim_Scale(), Actuator_Get_Seg_Plan());
 }

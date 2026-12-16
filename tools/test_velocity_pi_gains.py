@@ -379,7 +379,7 @@ class SourceTest(unittest.TestCase):
         # 0 before the PI is ever reached, which is the freeze.)
         pi_pos = duty_fn.index("cc_vel_pi_output(i")
         self.assertLess(pi_pos, duty_fn.index(
-            "if(i==0 && ph_terminal_eligible", pi_pos))
+            "if(i==0 && !seg_hold && ph_terminal_eligible", pi_pos))  # Sec.43 hold guard
 
     def test_voltage_scale_untouched_default_1_0(self):
         self.assertRegex(SRC, r"cc_voltage_scale\s*=\s*1\.0f")
