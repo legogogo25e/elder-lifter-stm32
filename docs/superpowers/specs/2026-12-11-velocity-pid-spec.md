@@ -1325,3 +1325,9 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - §12 判定：主判通過＋保護非劣＋安全門不惡化→採納，燒默認 hfloor=24＋帶載純默認複核（Chi+Small 各×2＋保護抽 panel/revchi 各×1，pid 回讀默認）；不採納→runtime 歸 0 明示、固件留板（默認 0）。逐軸獨立：本項只判 H 軸。
 - 板中性不關機，嚴禁 `pwr:`；TF 全量拉取先問用戶（經協調員）；relay session closed 帶 token 新 epoch 重開驗 BM 流入（token 不入報告/commit）；bridge 缺失 canonical copy 恢復驗 3333/3335，勿啟第二 bridge。
 - 產出：報告 `docs/superpowers/measurements/2026-12-16-h-loaded-stall.md`（中文、結論先行、逐腿表、TF 段號、固件 SHA256、抽查/全查明示及理由、雙口徑、帶載重量未提供明註、電壓範圍）；commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言；legs.csv 追加標 loaded。
+
+### 50.4 劑量修訂：taper 地板（2026-12-16 晚，p1 實測後修訂，ABAB 重啟前寫死）
+
+- p1 實測（固件 39cba54c，47.06-47.07 V）：A 臂對照重現 stall（chi home err_h+169 TF3155、small home +171 TF3157，retry-exhausted）；B hfloor=24 stall 消除但過沖（chi home −49 TF3156；small home/up/down −32/−45/−69 TF3158，rescue 期 duty−24 速度爆發 700-1059 counts/s）；dose-probe hfloor=22 仍過沖（small up −51 TF3161，chi home −15/up −23 TF3160）。結論：平地板在 rem135-233 全程維持 >門檻 duty，速度累積至 cut 入口過高、coast 過沖超 ±30，劑量 22-24 均不入主判 err 門。
+- 修訂：地板改 taper——effective floor = min(hfloor, 21.0+0.02·rem_along)。rem170→24.4（hfloor 封頂）、rem100→23.0、rem50→22.0、rem30→21.6：遠端破靜摩擦、近端衰減至門檻（20-21）附近壓 cut 入口速。常數 21.0/0.02 由 §50.1 門檻推導，門控不變（§13 幾何/方向/事件），默認 hfloor=0 仍 tick 等價。B 臂劑量 hfloor=24（taper 峰值）。
+- ABAB 重啟：§50.3 設計不變（A0/B24-taper 交替 3 對×6 軌跡 36 輪，序 panel→chi→small→siu→moon→revchi 每軌跡 A 後 B，chi 起點須 panel 高 H 收尾）；p1/probe 輪標 dose-probe 不計判定。TDD 真值表更新 taper 點位後重燒、pid 默認讀回、chi/small probe 先行確認入 ±30 再跑 ABAB。
