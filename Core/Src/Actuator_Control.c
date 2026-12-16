@@ -1147,7 +1147,13 @@ void Actuator_Set_H_Floor(float v){
   cc_h_floor=b1_clamp(v,0.0f,40.0f);
 }
 static float cc_h_floor_apply(float duty,float dir,float rem_along,float tol,uint8_t rescue,float floor_duty){
-  if(rescue && dir<0.0f && rem_along>tol && duty>0.0f && duty<floor_duty) return floor_duty;
+  /* Taper (Sec.50.4): flat floor 22-24 overshot err_h -32..-69
+     (speed accumulates over rem135-233); effective floor
+     min(hfloor,21+0.02rem) decays to the ~20-21 sustain
+     threshold near target, capping cut-entry speed. */
+  float eff=21.0f+0.02f*rem_along;
+  if(eff>floor_duty) eff=floor_duty;
+  if(rescue && dir<0.0f && rem_along>tol && duty>0.0f && duty<eff) return eff;
   return duty;
 }
 static float cc_h_cap(float dir,float rem_along,float *zone){
