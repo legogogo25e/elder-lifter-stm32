@@ -1567,3 +1567,31 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 採納門（全部滿足先採納，§12 逐軸＋安全門）：B err_h 超 ±30 腿數 < A；B max|err_h| ≤ A；B median|err_h| ≤ A；panel+Small spread_final 中位 B < A（改善）；V 平滑第一（delay_rev≤500 ms、pause_rev=0、CV≤0.15、jerk≤950）B 無新增 FAIL 型（A 同型唔計惡化，逐腿明列），唔用 V 延遲/停頓換落點；停後無反向、無新增 FAULT/stall/WARN 型；運動中 STOP 回歸 PASS（B 臂 Small up stop:1：解析後首 BM ≤100 ms 四路 V/H/T/LATCH OUT=0、8 s 零復活、遲到手動命令被拒、合法新計劃重啟 complete）。停車契約唔破壞：STOP 後四路零輸出直到新 plan 成功。
 - Kill：FAULT／非預期位移／電壓 ≤42.0 V 即停（唔深放）／err_h 過沖 >100 counts 停該臂匯報；scorer 假 PASS 或已知 FAIL 降級即停。唔卸負載、唔關機（關機等用戶指示，debug 串口 `pwr:` 且只喺靜止輸出 0）、唔改硬件。Geek 離線/relay 異常先查 bridge canonical unit 同 session 重開，讀數凍結先查連續性/POLL/gate 誤拒，唔誤判硬件死亡。
 - 採納 → 燒默認（happ 默認改 5，A 基底重構建＋bin 硬檢查）＋純默認複核 panel/Chi/Small 各 1 輪（stall 零、err_h 記錄、pid 讀回）；唔採納 → 板回滾 a4784c2e、靜止核實、停低匯報，唔事後放寬門/改參再跑。中文報告入倉 `docs/superpowers/measurements/2026-12-17-happ5-*.md`：逐腿數據表、TF 段、固件 SHA256、抽查/全查及理由、未測項（80 kg/掛點姿態/電壓回落 42–46 V/Siu/Moon/revchi/E-stop 物理鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機）、板終態。結論限 30 kg、實測電壓、50/50、panel/Chi/Small。每步 commit Refs #4＋push（gh legogogo25e）＋遠端內容下載 byte-diff 核對＋issue #4 留言。
+
+## 58. happ5 確認跑預註冊：V delay 歸因＋量子口徑＋原參再 ABAB（2026-12-17 14:53 HKT 用戶拍板；實施前寫死）
+
+**一句話：happ5（§57）ABAB 不採納唯一死因係 B 一腿 ab5-b2-panel up delay_rev=501 ms>500 ms 新增 V FAIL 型（A max 401 ms）；H 門全勝（B err_h 超差 0/18 max23 median9.5 spread 中位 2303 ms vs A 2/18 max69 median15.0 spread4706），reverse/WARN/STOP 全過（TF3406），18 輪 TF3387–3405、30 kg、46.55–46.60 V（報告 `2026-12-17-happ5-abab.md` fed1a1e）。用戶拍板預註冊確認跑：V delay 歸因量測＋量子口徑寫死＋happ5 原參再 ABAB，合併兩批判新增型率。唔改參（cap low14/k0.021/floor16/zone1200、thresh=min(v,260)×age_eff+min(v,320)×coast_true+bias、age 上限 0.22 s 全不變，候選 commit 107e062 bin 125848 B SHA256 `6c676c4178590435dd58c014b4a67285a03c6eda42c5f41b369e09fa4379c6c8` 餘量 4200 B，默認 happ=0 runtime happ:5）、唔放寬 500 ms 門數值。板現回滾 a4784c2e（SHA256 `a4784c2e310ea0e1d530b174de5eac7ab416059121d7abd0523648cfb5397f2d`）靜止 496/1005/206、輸出 0、默認 segplan=1 happ=0 hfloor=24、30 kg 未卸、未關機、Geek homelink-6dec20 在線。**
+
+### 58.1 V delay 歸因量測設計（逐腿分解，兩批同腳本重算）
+
+- 定義沿 §44/§57：delay_rev＝首個 V 首移動段（|dV|>100 首段）bound_k（host seg_plan 重構，ms rel tick0）至首個 BM tick |V−base|≥3 counts 嘅差，base＝bound 時刻 V 位（despiked）。確認批 36 腿＋§57 批 36 腿用同一 host 腳本逐腿分解，唔改 scorer 主判。
+- 分解式（寫死）：delay_rev ＝ command 項 ＋ mech/encoder 項，其中 command 項＝outV onset tick − bound_k（onset＝bound_k−1000 ms 窗內首個 BM |outV|≥1 且其後至首移動唔歸零；onset≤bound 記負值/零並標 creep 段已輸出），mech/encoder 項＝首≥3 tick − onset tick（onset≤bound 時以 bound 起算）。兩項均 BM 100 ms 量子，逐腿明列。
+- 命令時刻項（點量）：#SEND run:1 host mono、uart repeat run 回顯 mono（差＝relay 送達往返代理）、PHASE 行到達 mono＋t_raw/leadV/seg_total、bound_k/seg_ms/v_seg_speed、BM grid 相位（bound_k 小數部＋首≥3 tick 偏移）。固件內部 seg 推進 tick 無 log，bound_k 係 host 重構代理，唔當固件真值。
+- 機械啟動項（點量）：outV 序列（bound−200 ms 至首≥3）、首 |outV|≥10（VER 最小占空比）tick、V 位 base/首≥1/≥3/≥10 tick、首≥3 跳變量（encoder 追趕簽名）、首移動段 v_seg_speed（panel seg0 約 24.5 counts/s 蠕行，≥3 counts 理論約 122 ms）。真機械起步無外部傳感器，未測；outV 係命令占空比，PWM 電氣邊沿未測。
+- 編碼器回覆/更新項（點量）：V 位 frozen-run 長度（首≥3 前連續 BM V 不變行數）、POLL V 軸（ax=1）回覆喺 bound−500 ms 至首≥3 窗內嘅 resp tick 序列、age_us（同軸回覆間隔）、lat_us、raw_value 變化時刻；sample-age 代理＝首≥3 BM tick − 最近 V POLL resp tick。控制實際用嘅 gated 樣本時刻 A 基底 bin 無 FR 流直錄，屬代理未測，唔宣稱真 age。
+- 耦合檢查：H 位/outH 喺 bound、onset、首≥3 三時刻嘅值＋H 距錨點 rem，判 V onset 係咪隨 H 末段進度平移（happ 只改 H cap/cut，機制假設只作歸因記錄，唔事後改參）。歸因結論分實測/推斷，推斷標明。
+
+### 58.2 量子口徑（公式寫死，500 ms 門數值不動）
+
+- BM 名義週期 100 ms。delay_rev 點估計＝首≥3 BM tick − bound_k。真≥3 穿越時刻（encoder 樣本流口徑）區間 I_BM＝(delay_rev−100, delay_rev]（假設 BM 樣本新鮮）；連 sample-age 代理 a 嘅擴展區間 I_ext＝(delay_rev−100−a, delay_rev] 只作報告，唔入判定（a 係代理未直測）。
+- 腿分類（寫死）：point FAIL＝delay_rev>500（門值不變）；definite-over＝delay_rev>600（I_BM 全區間>500，量子解釋唔到）；quantum-marginal＝500<delay_rev≤600（I_BM 跨 500，點估計超門但真值區間含合格值）。
+- 新增型判定唔再用單腿存在性，改合併率＋區間類（§58.3）：§57 批 B 1 腿 501 屬 quantum-marginal，單獨唔再自動判新增型；但 point FAIL 照計入率，唔抹走。definite-over 任何一腿即新增型成立。
+- 分布平移守衛：逐 traj-dir cell（panel/chi/small × up/down）合併兩批 delay_rev 中位 B−A ≤100 ms（一量子）；超即 V 系統性延遲惡化，唔採納（V 平滑第一，唔用 V 延遲換 H 落點/spread）。
+
+### 58.3 確認跑規模與判定（寫死，唔事後改門/改參再跑）
+
+- ABAB 交錯 3 block（B 先行平衡 §57 A 先行）：A＝happ:0、B＝happ:5，同 bin 6c676c41 runtime 切換，每臂 panel/Chi/Small 各 3 輪（18 輪 36 腿），30 kg、50/50、hfloor=24、segplan=1。wp-echo setup gate（§56.2）：wp 回顯數＝軌跡 wp 數（panel 5/chi 4/small 3）、PHASE plan n＝預期（panel 4/chi 3/small 2），唔符作廢（INCONCLUSIVE）重跑唔計 FAIL，作廢捕獲保留。TF segment-per-test rotate 記段號、relay host scorer 三態主判＋舊口徑並列、SCORE 交叉核對；BM 運動缺口>200 ms／缺 SCORE 該輪 INCONCLUSIVE 容許重跑 1 次並記錄。TF 全量拉取先問用戶，本項唔做。
+- H 門（確認批沿 §57.3，全部滿足先採納）：B err_h 超 ±30 腿數 < A；B max|err_h| ≤ A；B median|err_h| ≤ A；panel+Small spread_final 中位 B < A；停後無反向、無新增 FAULT/stall/WARN 型；運動中 STOP 回歸 PASS（B 臂 Small up stop:1：解析後首 BM ≤100 ms 四路 V/H/T/LATCH OUT=0、8 s 零復活、遲到手動命令被拒、合法新計劃重啟 complete）。合併兩批 H 統計並列報告，唔取代確認批門。
+- V 門：pause_rev=0/CV≤0.15/jerk≤950 確認批 B 無新增 FAIL 型（A 同型唔計惡化，逐腿明列）；delay 合併判定（36 輪、每臂 36 腿）：B point-FAIL 腿數 ≤ A point-FAIL 腿數＋1，且 B 全部 point-FAIL 均 quantum-marginal（≤600）、確認批 B point-FAIL ≤1 腿、兩批 B definite-over＝0，且 §58.2 cell 中位平移守衛全過。任一唔過即 V 門唔過，唔採納。
+- Kill：FAULT／非預期位移／電壓 ≤42.0 V 即停（唔深放）／err_h 過沖>100 counts 停該臂匯報；scorer 假 PASS 或已知 FAIL 降級即停；停車契約唔破壞（STOP 後四路零輸出、遲到命令拒）。每次燒錄前 `tools/check_bin_ceiling.py` 硬檢查 bin<130048，唔過唔燒；燒後靜止帶內、輸出 0、pid 默認無漂移先運動，偏移異常即停查 zoff。唔卸負載、唔關機（關機等用戶指示，debug 串口 `pwr:` 只喺靜止輸出 0）、唔改硬件；Geek/relay 異常先查 bridge canonical unit 同 session 重開，讀數凍結先查連續性/POLL/gate 誤拒，唔誤判硬件死亡。參數只綁幾何/速度/電壓（§13），逐軸判定（§12）。
+- 採納 → 燒默認 happ=5（A 基底 3ce23c6＋happ5 patch、cc_h_app 默認改 5 重構建＋bin 硬檢查＋host 測試）＋純默認複核 panel/Chi/Small 各 1 輪（唔發 happ: 命令，stall 零、err_h 記錄、pid 讀回 happ=5 無漂移）；唔採納 → 板回滾 a4784c2e、靜止核實、停低匯報。中文報告入倉 `docs/superpowers/measurements/2026-12-17-happ5-confirm-*.md`：逐腿數據表（連 §58.1 分解項）、TF 段、固件 SHA256、抽查/全查及理由、合併 36 輪 V delay 分析、歸因實測/推斷分列、未測項（80 kg/掛點姿態/電壓回落 42–46 V/Siu/Moon/revchi/E-stop 物理鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機）、板終態。結論限 30 kg、實測電壓、50/50、panel/Chi/Small。每步 commit Refs #4＋push（gh legogogo25e）＋遠端內容下載 byte-diff 核對＋issue #4 留言。
