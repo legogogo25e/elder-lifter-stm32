@@ -20,7 +20,7 @@ class TestHApproach(unittest.TestCase):
     def test_runtime_knob_default_clamp(self):
         self.assertIn("static float cc_h_app = 0.0f",SRC)
         self.assertIn("Actuator_Get_H_App",HDR); self.assertIn("Actuator_Set_H_App",HDR)
-        self.assertIn("cc_h_app=b1_clamp(v,0.0f,4.0f)",SRC)
+        self.assertIn("cc_h_app=b1_clamp(v,0.0f,5.0f)",SRC)
         self.assertIn('"happ?"',DBG); self.assertIn('"happ:"',DBG)
         self.assertIn("happ=",SRC)  # pid:1 readback line
     def test_hold_and_cut_unchanged(self):
@@ -46,7 +46,7 @@ static float b1_speed_pct=50.0f;
 {fn}
 int main(void){{
   float rems[4]={{500,200,100,30}};
-  for(int mode=0;mode<5;mode++){{ cc_h_app=mode;
+  for(int mode=0;mode<6;mode++){{ cc_h_app=mode;
     for(int s=0;s<2;s++){{ float dir=s?1.0f:-1.0f; float zone=0;
       printf("mode%d dir%+.0f",mode,dir);
       for(int j=0;j<4;j++) printf(" %.1f",cc_h_cap(dir,rems[j],&zone));
@@ -69,6 +69,8 @@ int main(void){{
          "mode3 dir-1":"28.5 20.4 17.7 16.0 zone=1050",
          "mode4 dir+1":"24.5 18.2 16.1 16.0 zone=1200",
          "mode4 dir-1":"24.5 18.2 16.1 16.0 zone=1200",
+         "mode5 dir+1":"24.5 18.2 16.1 16.0 zone=1200",
+         "mode5 dir-1":"24.5 18.2 16.1 16.0 zone=1200",
         }
         for line in out.strip().splitlines():
             key,val=line.rsplit(" ",5)[0],line
@@ -103,5 +105,34 @@ int main(void){{
             out=subprocess.run([str(pathlib.Path(td)/"h")],capture_output=True,text=True,check=True).stdout
         self.assertEqual(out.strip().splitlines(),
             ["42.00 9.50","42.00 9.50","56.25 111.25 37.65 70.60 122.50"])
+    def test_happ5_credibility_gate_age_cap(self):
+        # Sec.57: happ5 thresh=min(v,260)*age_eff+min(v,320)*coast+bias,
+        # age_eff=min(0.22,0.035+0.11*(run-1)); happ4 unchanged
+        defines="\n".join(re.findall(r"#define CC_H_(?:POS|NEG)_(?:LOW|K|ZONE|FLOOR|COAST_T|BIAS) [\d.]+f",SRC))
+        var=extract(r"static float cc_h_app = [\d.]+f;")
+        fn=extract(r"static float cc_h_cut_thresh\(float dir,float v_along,uint8_t frozen_run\)\{.*?\n\}")
+        harness=f"""
+#include <stdio.h>
+#include <stdint.h>
+#include <math.h>
+static float b1_clamp(float v,float lo,float hi){{return v<lo?lo:(v>hi?hi:v);}}
+{defines}
+{var}
+{fn}
+int main(void){{
+  cc_h_app=4; printf("%.2f %.2f\\n",cc_h_cut_thresh(1,373,3),cc_h_cut_thresh(1,250,3));
+  cc_h_app=5; printf("%.2f %.2f %.2f %.2f %.2f %.2f\\n",
+    cc_h_cut_thresh(1,373,3),cc_h_cut_thresh(1,373,9),
+    cc_h_cut_thresh(1,250,3),cc_h_cut_thresh(-1,90,3),
+    cc_h_cut_thresh(-1,527,2),cc_h_cut_thresh(1,250,1));
+  return 0;
+}}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            c=pathlib.Path(td)/"h.c"; c.write_text(harness)
+            subprocess.run(["cc","-o",str(pathlib.Path(td)/"h"),str(c),"-lm"],check=True)
+            out=subprocess.run([str(pathlib.Path(td)/"h")],capture_output=True,text=True,check=True).stdout
+        self.assertEqual(out.strip().splitlines(),
+            ["141.00 111.25","116.60 116.60 102.50 34.50 82.30 56.25"])
 if __name__=="__main__":
     unittest.main()

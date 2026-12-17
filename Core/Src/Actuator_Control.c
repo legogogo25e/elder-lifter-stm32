@@ -1476,7 +1476,7 @@ static void cc_h_est_update(uint32_t now){
 static float cc_h_app = 0.0f;
 float Actuator_Get_H_App(void){ return cc_h_app; }
 void Actuator_Set_H_App(float v){
-  cc_h_app=b1_clamp(v,0.0f,4.0f);
+  cc_h_app=b1_clamp(v,0.0f,5.0f);
 }
 /* H loaded terminal stall floor (2026-12-16, spec Sec.50,
    Refs #4). Loaded coverage (Sec.49): H neg terminal stall
@@ -1542,8 +1542,21 @@ static float cc_h_cut_thresh(float dir,float v_along,uint8_t frozen_run){
           +((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS);
   float v=(v_along>320.0f)?320.0f:v_along;
   float age=0.035f+0.11f*(float)((frozen_run>0)?(frozen_run-1):0);
-  if(age>0.30f) age=0.30f;
-  return v*(age+((dir>0)?0.17f:0.13f))+((dir>0)?5.0f:3.0f);
+  if(cc_h_app<4.5f){
+    if(age>0.30f) age=0.30f;
+    return v*(age+((dir>0)?0.17f:0.13f))+((dir>0)?5.0f:3.0f);
+  }
+  /* happ=5 (spec Sec.57): estimator-credibility gate + age cap.
+     51 measured approaches cut-v median160/p75 243/p90 292,
+     >320 only 4; age modes ~60/160/260 ms, frozen-run proxy
+     median run1/2/3=35/159/259 ms. Age term v capped 260 and
+     age capped 0.22 s so a velocity spike at high frozen_run
+     cannot inflate thresh into an early undershoot cut
+     (happ4 failure rem141/v373 thresh141-155 -> 116.6);
+     coast term keeps the 320 cap. Cap curve = happ4. */
+  float v_age=(v_along>260.0f)?260.0f:v_along;
+  if(age>0.22f) age=0.22f;
+  return v_age*age+v*((dir>0)?0.17f:0.13f)+((dir>0)?5.0f:3.0f);
 }
 #ifndef CC_H_CUT_VMAX
 #define CC_H_CUT_VMAX 600.0f
