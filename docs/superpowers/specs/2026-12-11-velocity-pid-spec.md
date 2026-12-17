@@ -1624,3 +1624,28 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 運動中 STOP 回歸 PASS（B 臂 Small up stop:1：解析後首 BM ≤100 ms 四路 V/H/T/LATCH OUT=0、8 s 零復活、遲到手動命令被拒、合法新計劃重啟 complete）。停車契約唔破壞。
 - Kill：FAULT／非預期位移／電壓 ≤42.0 V 即停（唔深放）／err_h 過沖>100 counts 停該臂匯報；scorer 三態假 PASS 或已知 FAIL 降級即停。唔卸負載、唔關機（等用戶指示，`pwr:` 只喺靜止輸出 0）、唔改硬件。Geek/relay 異常先查 bridge canonical unit 同 session 重開，讀數凍結先查連續性/POLL/gate 誤拒，唔誤判硬件死亡。逐軸判定（§12）、參數泛化（§13）。
 - 採納 → 燒默認（cc_h_app 默認 5＋vdec 默認 1，A 基底重構建＋bin 硬檢查＋host 測試）＋純默認複核 panel/Chi/Small 各 1 輪（唔發 happ:/vdec: 命令，stall 零、err_h 記錄、pid 讀回 happ=5 vdec=1 無漂移）；唔採納 → 板回滾 a4784c2e、靜止核實、停低匯報。中文報告入倉 `docs/superpowers/measurements/2026-12-17-vdelay-decouple.md`：逐腿數據表、TF 段、固件 SHA256、抽查/全查及理由、未測項（80 kg/掛點姿態/電壓回落 42–46 V/Siu/Moon/revchi/E-stop 物理鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機/負向蠕行破靜摩擦）、板終態。結論限 30 kg、實測電壓、50/50、panel/Chi/Small。每步 commit Refs #4＋push（gh legogogo25e）＋遠端內容下載 byte-diff 核對＋issue #4 留言。
+
+## 60. happ5+vdec 確認跑預註冊：jerk 採樣相位歸因口徑＋原參再 ABAB（2026-12-17 17:08 HKT 用戶拍板；實施前寫死）
+
+**一句話：§59 組合包（B=happ5+vdec1 vs A=happ0+vdec0，同 bin `387164d6` 126488 B runtime 切換）不採納判定維持不變，唯一死因 B vd-b2-small up jerk 1063>950 新增 FAIL 型（A 全腿 ≤749）；H 門全勝（B err_h 超差 0/18 max23 median5.0 spread 中位 2603 vs A 6/18 max76 median23.0 spread5106，WARN B0/A8）、V delay 門過（B point-FAIL 0/definite-over 0，A 一腿 4502；cell 中位移 chi up 0.0、panel up +4、panel down +99 貼線成因未直測、其餘 ≤0）、無反向、運動 STOP PASS TF3468，18 輪 TF3448–3466、30 kg、46.41–46.46 V（報告 `2026-12-17-vdelay-decouple.md` f6e72d5）。用戶拍板預註冊 jerk 歸因口徑後 happ5+vdec 原參確認跑：唔改參（happ5 cap low14/k0.021/floor16/zone1200＋thresh=min(v,260)×age_eff+min(v,320)×coast_true+bias、age 上限 0.22 s；vdec 段轉換 V start boost＋蠕行 duty 地板 12，默認關）、唔放寬 950 門數值、歸因唔回溯 §59 批。板現回滾 a4784c2e 靜止 510/1001/199、輸出 0、默認 segplan=1 happ=0 hfloor=24 無漂移、30 kg 未卸、未關機、Geek homelink-6dec20 在線（relay session idle 關閉後新 epoch 重開，token 唔入報告/commit）、TF 當前段 3478。**
+
+### 60.1 jerk 採樣相位歸因口徑（逐字參 §54.1.2，事前寫死，唔事後改）
+
+- 主 jerk 門不變：jerk RMS ≤950（凍結 oracle，§3），逐腿照報照判；B 腿主 jerk>950 仍標主判 FAIL 腿，歸因只決定該腿計唔計「B 新增 V 平滑 FAIL 型」，唔改寫主判欄（沿 §54）。
+- 歸因條件（全部同時滿足先歸因，標 `jerk_attributed_sampling_phase`）：(1) 同軌跡同方向 A 三腿主 jerk 全部 ≤950（基線乾淨；本批無 B-off 臂——A=happ0+vdec0 同 bin runtime 即對照基線，§54 嘅 A+B-off 基線喺此等價為 A 三腿）；(2) 該腿 cruise_samples ≤25（短巡航相位效應主導區，長巡航超門一律計 FAIL）；(3) duty 等效：該腿 cruise 窗 V duty mean 與 A 同 cell mean 中位差 ≤1.0 duty 點、sd ≤ A sd 中位 +1.0、|Δduty| step p95 ≤ A 中位 +0.5（duty 係物理控制輸入，duty 無抖動即無物理 jerk 來源）；(4) 穩健 jerk ≤950：同 cruise 窗 300 ms 速度序列改 300 ms lag 差分（vel[k]−vel[k−3]）/Δt 嘅 RMS，定義沿 `tools/freshness_v2.py` `leg_metrics`，門值沿用 950 唔按任何一批擬合；(5) 同腿 delay_rev≤500、pause_rev=0、CV≤0.15 全過、無 reverse/停後非零；(6) 全場歸因上限 2 腿（按跑序計）：第 3 腿起主 jerk>950 一律計新增 FAIL 型，防歸因變放寬通道。任一條件唔滿足 → 該腿計 B 新增 FAIL 型 → V 門唔過 → 不採納。
+- 新增型判定澄清（沿 §59.3「A 同型唔計惡化」）：逐 traj-dir cell 判——A cell 已有 jerk>950 腿者，jerk 型屬基線既有型，B 同 cell jerk 腿同型唔計新增（逐腿明列，唔用歸因名額）；A cell 乾淨者，B jerk>950 先入上款歸因判定。A 腿 jerk>950 照計基線 FAIL 型並列報告。
+- 非擬合明示（離線核對，唔回溯判定）：以本口徑逐字套 §59 vd-b2-small up（jerk 1063、cruise 18、robust 329、duty mean 差 0.75、sd 0.59）——duty step p95 1.1 > A 中位 0.2+0.5=0.7，條件 (3) 唔滿足，該腿喺本口徑下亦唔會獲歸因。口徑逐字沿 §54 先例、唔為 §59 死因腿度身放寬；確認批若再現同形態（step p95 超等效界）照計新增型不採納，唔事後改界。
+
+### 60.2 確認跑設計（同 §59 設置，寫死）
+
+- 候選 bin 沿用存檔 `387164d6eb5b5f8b8368d93e6b459ab6a9a68e9acef22a537b24de4f7949c41e`（126488 B，A 基底 3ce23c6＋happ4/happ5/vdec patch，默認 happ=0 vdec=0）；燒錄前 `tools/check_bin_ceiling.py` 硬檢查 bin<130048（settings page offset 130048），唔過唔燒；燒後靜止帶內、輸出 0、pid 默認無漂移（happ=0 vdec=0）先運動，偏移異常即停查 zoff。零固件改動、零參數改動。
+- ABAB 交錯 3 block（次序同 §59）：A＝happ:0＋vdec:0、B＝happ:5＋vdec:1，同 bin runtime 切換，每臂 panel/Chi/Small 各 3 輪（18 輪 36 腿，標籤 vd2-a1/b1/a2/b2/a3/b3）＋B 臂運動中 STOP 回歸，30 kg、50/50、hfloor=24、segplan=1。wp-echo setup gate（§56.2）：wp 回顯數＝軌跡 wp 數（panel 5/chi 4/small 3）、PHASE plan n＝預期（panel 4/chi 3/small 2），唔齊該輪作廢（INCONCLUSIVE）重跑唔計 FAIL，作廢捕獲保留明列。TF segment-per-test rotate 記段號、relay host scorer（`tools/panel_score.py`）三態主判＋舊口徑並列、SCORE 交叉核對；BM 運動缺口>200 ms／缺 SCORE 該輪 INCONCLUSIVE 容許重跑 1 次。TF 全量拉取先問用戶，本項唔做。逐腿全查（jerk 歸因需逐腿 duty/robust 計算，唔抽查）。
+- Host 歸因工具 TDD 先行：`tools/jerk_attribution.py`（複用 `freshness_v2.leg_metrics`/`attribute_jerk`，加 cell 同型判定＋上限跑序計數）先 RED 後 GREEN，host 全量（含 test_freshness_v2、test_stop_contract、test_scorer_evidence；test_replay_gated 缺 fixture 明列未覆蓋）先上板跑批。
+
+### 60.3 驗收門與判定（沿 §59.3＋§60.1 jerk 條款，全部滿足先採納）
+
+- H 門：B err_h 超 ±30 腿數 < A；B max|err_h| ≤ A；B median|err_h| ≤ A；panel+Small spread_final 中位 B < A；停後無反向、無新增 FAULT/stall/WARN 型。
+- V 門：本批 B point-FAIL（delay_rev>500）腿數 ≤ A point-FAIL＋1；B definite-over（>600）＝0；逐 traj-dir cell delay 中位平移 B−A ≤100 ms；pause_rev=0／CV≤0.15 B 無新增 FAIL 型；jerk 按 §60.1（主門 950 不變，新增型經歸因口徑判定，上限 2 腿）。V 平滑第一，唔用 V 延遲/停頓換落點/spread；500/950 門數值不動。
+- 運動中 STOP 回歸 PASS（B 臂 Small up stop:1：解析後首 BM ≤100 ms 四路 V/H/T/LATCH OUT=0、8 s 零復活、遲到手動命令被拒、合法新計劃重啟 complete）。停車契約（§51）唔破壞。
+- Kill：FAULT／非預期位移／電壓 ≤42.0 V 即停（唔深放）／err_h 過沖>100 counts 停該臂匯報；scorer 三態假 PASS 或已知 FAIL 降級即停。唔卸負載、唔關機（等用戶指示，`pwr:` 只喺靜止輸出 0）、唔改硬件。Geek/relay 異常先查 bridge canonical unit 同 session 重開，讀數凍結先查連續性/POLL/gate 誤拒，唔誤判硬件死亡。逐軸判定（§12）、參數只綁幾何/速度/電壓（§13）。
+- 採納 → 燒默認（cc_h_app 默認 5＋vdec 默認 1，A 基底 3ce23c6＋happ5/vdec patch 重構建，TDD 默認斷言＋host 全量＋bin 硬檢查 <130048＋燒錄＋pid 回讀 happ=5 vdec=1）＋純默認複核 panel/Chi/Small 各 1 輪（唔發 happ:/vdec: 命令，stall 零、err_h 記錄、pid 無漂移）；唔採納 → 板回滾 a4784c2e、靜止核實、停低匯報，唔事後改門改參再跑。中文報告入倉 `docs/superpowers/measurements/2026-12-17-happ5-vdec-confirm.md`：逐腿數據表（連 jerk 歸因逐條件欄）、TF 段、固件 SHA256、抽查/全查及理由、未測項（80 kg/掛點姿態/電壓回落 42–46 V/Siu/Moon/revchi/E-stop 物理鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機/負向蠕行破靜摩擦/panel down delay 平移成因）、板終態。結論限 30 kg、實測電壓、50/50、panel/Chi/Small。每步 commit Refs #4＋push（gh legogogo25e）＋遠端內容下載 byte-diff 核對＋issue #4 留言。
