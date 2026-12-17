@@ -1476,7 +1476,7 @@ static void cc_h_est_update(uint32_t now){
 static float cc_h_app = 0.0f;
 float Actuator_Get_H_App(void){ return cc_h_app; }
 void Actuator_Set_H_App(float v){
-  cc_h_app=b1_clamp(v,0.0f,3.0f);
+  cc_h_app=b1_clamp(v,0.0f,4.0f);
 }
 /* H loaded terminal stall floor (2026-12-16, spec Sec.50,
    Refs #4). Loaded coverage (Sec.49): H neg terminal stall
@@ -1509,7 +1509,8 @@ static float cc_h_cap(float dir,float rem_along,float *zone){
   float k=(dir>0)?CC_H_POS_K:CC_H_NEG_K;
   float floor_duty=(dir>0)?CC_H_POS_FLOOR:CC_H_NEG_FLOOR;
   float zone_base=(dir>0)?CC_H_POS_ZONE:CC_H_NEG_ZONE;
-  if(cc_h_app>=2.5f){ low=15.0f; k=0.027f; floor_duty=16.0f; zone_base=1050.0f; }
+  if(cc_h_app>=3.5f){ low=14.0f; k=0.021f; floor_duty=16.0f; zone_base=1200.0f; }
+  else if(cc_h_app>=2.5f){ low=15.0f; k=0.027f; floor_duty=16.0f; zone_base=1050.0f; }
   else if(cc_h_app>=1.5f){ low=24.0f; k=0.040f; floor_duty=22.0f; zone_base=800.0f; }
   else if(cc_h_app>=0.5f){ low=20.0f; k=0.028f; floor_duty=18.0f; zone_base=1000.0f; }
   float cap=low+rem_along*k;
@@ -1524,6 +1525,25 @@ static float cc_h_cap(float dir,float rem_along,float *zone){
   float scale=b1_clamp(b1_speed_pct/50.0f,1.0f,2.0f);
   *zone=zone_base*scale;
   return cap;
+}
+/* H age-aware cut (2026-12-17, spec Sec.56, Refs #4): happ=4 only.
+   Measurement (B firmware FR, 53 approaches, 30kg): sample age at
+   cut modes ~60/160/260 ms, coast/v = age + 0.13..0.18 (aging
+   travel + true coast, counted once). Position frozen-run is the
+   age proxy in the A-base control path (BM/FR: run1/2/3 age median
+   35/159/259 ms). thresh = v_capped*(age_est+coast_true)+bias with
+   age_est=0.035+0.11*(run-1) capped 0.30 s, coast_true pos0.17/
+   neg0.13, bias pos5/neg3, v capped 320 (estimator spikes).
+   happ0-3 return the legacy coast/bias formula tick-equivalent.
+   Geometry/speed/event bound only, no trajectory name/ID. */
+static float cc_h_cut_thresh(float dir,float v_along,uint8_t frozen_run){
+  if(cc_h_app<3.5f)
+    return v_along*((dir>0)?CC_H_POS_COAST_T:CC_H_NEG_COAST_T)
+          +((dir>0)?CC_H_POS_BIAS:CC_H_NEG_BIAS);
+  float v=(v_along>320.0f)?320.0f:v_along;
+  float age=0.035f+0.11f*(float)((frozen_run>0)?(frozen_run-1):0);
+  if(age>0.30f) age=0.30f;
+  return v*(age+((dir>0)?0.17f:0.13f))+((dir>0)?5.0f:3.0f);
 }
 #ifndef CC_H_CUT_VMAX
 #define CC_H_CUT_VMAX 600.0f
@@ -3016,6 +3036,7 @@ static float b1_axis_duty(int i, float progress){
      outside the gate and at 0 the formula is tick-equivalent). */
   if(i==0 && dir<0 && cc_v_down_bias>0.0f && ph_active && cc_v_down_gate_open()) bias+=cc_v_down_bias;
   float cut_thresh=v_along*coast_t+bias;
+  if(i==1) cut_thresh=cc_h_cut_thresh(dir,v_along,gl_frozen_run[1]);
   /* Sec.36: gated fixed-rem T cut replaces the v-lottery threshold
      only for T inside the long-phase geometry; else formula. */
   if(i==2 && cc_t_cut_rem>0.0f && ph_active && ph_plan.dv>=8000.0f && ph_plan.t_raw_ms>=9000.0f) cut_thresh=cc_t_cut_rem;
