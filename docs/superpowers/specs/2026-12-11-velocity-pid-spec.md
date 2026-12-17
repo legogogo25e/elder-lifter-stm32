@@ -1649,3 +1649,34 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 運動中 STOP 回歸 PASS（B 臂 Small up stop:1：解析後首 BM ≤100 ms 四路 V/H/T/LATCH OUT=0、8 s 零復活、遲到手動命令被拒、合法新計劃重啟 complete）。停車契約（§51）唔破壞。
 - Kill：FAULT／非預期位移／電壓 ≤42.0 V 即停（唔深放）／err_h 過沖>100 counts 停該臂匯報；scorer 三態假 PASS 或已知 FAIL 降級即停。唔卸負載、唔關機（等用戶指示，`pwr:` 只喺靜止輸出 0）、唔改硬件。Geek/relay 異常先查 bridge canonical unit 同 session 重開，讀數凍結先查連續性/POLL/gate 誤拒，唔誤判硬件死亡。逐軸判定（§12）、參數只綁幾何/速度/電壓（§13）。
 - 採納 → 燒默認（cc_h_app 默認 5＋vdec 默認 1，A 基底 3ce23c6＋happ5/vdec patch 重構建，TDD 默認斷言＋host 全量＋bin 硬檢查 <130048＋燒錄＋pid 回讀 happ=5 vdec=1）＋純默認複核 panel/Chi/Small 各 1 輪（唔發 happ:/vdec: 命令，stall 零、err_h 記錄、pid 無漂移）；唔採納 → 板回滾 a4784c2e、靜止核實、停低匯報，唔事後改門改參再跑。中文報告入倉 `docs/superpowers/measurements/2026-12-17-happ5-vdec-confirm.md`：逐腿數據表（連 jerk 歸因逐條件欄）、TF 段、固件 SHA256、抽查/全查及理由、未測項（80 kg/掛點姿態/電壓回落 42–46 V/Siu/Moon/revchi/E-stop 物理鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機/負向蠕行破靜摩擦/panel down delay 平移成因）、板終態。結論限 30 kg、實測電壓、50/50、panel/Chi/Small。每步 commit Refs #4＋push（gh legogogo25e）＋遠端內容下載 byte-diff 核對＋issue #4 留言。
+
+## 61. Siu/Moon/revchi 純默認留出驗證預註冊（2026-12-17 17:59 HKT 用戶拍板；實施前寫死）
+
+**一句話：happ5+vdec 已採納燒默認（bin `8c13144710e0cd29fcfe7839c5dffe8f0214ee59778f71b01ab41d1e82d420dc` 126496 B，默認 segplan=1 happ=5 hfloor=24 vdec=1，§60 報告 commit da2d2b5），結論只限 panel/Chi/Small、30 kg、46.3 V、50/50。用戶拍板以純默認（唔改任何參數、唔燒錄、唔發 happ:/vdec: 等參數命令）跑留出軌跡 Siu/Moon/revchi 各 3 輪，驗證默認覆蓋可否擴至留出幾何（§13 泛化、§12 逐軸判定）。板現靜止 523/1000/199、輸出 0、約 46.32 V、30 kg 未卸、未關機、Geek homelink-6dec20 在線、TF 當前段 3503。運動中 STOP §60 已 PASS（TF3498），本項唔重跑，除非異常。**
+
+### 61.1 對照基線口徑（寫死，歷史 happ=0 時代）
+
+- 基線一（主對照）：segplan ABAB B 臂（segplan=1、happ=0、無 hfloor/vdec）回算 144 腿中 Siu/Moon/revchi 各 12 腿（6 輪×up/down），證據 `hidden_files/oracle-revision-2026-12-16/recalc144.json`（捕獲源 segment-planner-2026-12-16），空載、約 47.5 V、50/50、§44 修訂口徑。Siu REV PASS 10/12，FAIL 型只有 anch_dev_h 2 腿（up，max 94.5>90），err_h 超 ±30 0/12（range −21..+12），delay_rev max 387 ms、CV max 0.069、jerk max 780.7、pause_rev 全 0、spread_final 全 vacuous。Moon REV PASS 11/12，FAIL 型只有 hold_t 1 腿（up，27>25），err_h 超差 0/12（−19..+13），delay max 384、CV max 0.122、jerk max 672.6、pause_rev 全 0、spread_final 全 vacuous。revchi REV PASS 12/12 無 FAIL 型，err_h 超差 0/12（−23..+30），delay max 388、CV max 0.103、jerk max 470.6、pause_rev 全 0、spread_final 全 vacuous。三軌 err_v/err_t 均入容差（err_v −89..+42、err_t −20..+17），無 landing/reverse/delay/pause/cv/jerk/spread_final/anch_dev_t/hold_h FAIL 型。
+- 基線二（輔助）：segplan 燒默認純默認複核各 1 輪（2026-12-16，報告 `2026-12-16-oracle-revision-segplan-default.md`，空載 47.52–47.54 V、happ=0）：Siu TF3019 2/2 PASS（err_h −9/−21）、Moon TF3020 1/2（up anch_dev_h 103.5>90 FAIL、err_h −13/+8）、revchi TF3021 2/2 PASS（err_h +9/−23）。
+- 已知 FAIL 型集合（基線一∪二）：{anch_dev_h（Siu up／Moon up）、hold_t（Moon up）}。其餘門型喺留出軌跡歷史上從未 FAIL。
+- 口徑差異明示：歷史基線空載約 47.5 V、happ=0／無 hfloor／vdec=0；本批 30 kg、約 46.3 V、happ=5＋hfloor=24＋vdec=1 純默認。負載同電壓都唔同，絕對值唔可直接比；判定以新增 FAIL 型、err_h 超差、stall、V 平滑安全門為主（§61.3），絕對值只作並列記錄。Siu/Moon home H 6098/6103 超限位、有效鉗制 6023，落點按有效口徑計分並標鉗制（AGENTS §3）。
+
+### 61.2 設計（寫死）
+
+- 9 輪交錯 3 block：ho1-siu／ho1-moon／ho1-revchi／ho2-siu／ho2-moon／ho2-revchi／ho3-siu／ho3-moon／ho3-revchi，每輪 home→up→stand→down（up+down 兩腿計分，共 18 腿），50/50（speed:50,50）、stand:0、repeat:1。軌跡座標沿既有定義：Siu (94,6098,185)→(94,2527,185)→(3139,2526,305)→(7882,2524,305)；Moon (90,6103,109)→(90,1822,109)→(4758,1821,300)→(6314,1820,300)；revchi (4010,23,336)→(863,23,336)→(88,26,128)→(89,4594,128)。
+- 純默認：開跑前 pid:1 讀回核實 segplan=1 happ=5 hfloor=24 vdec=1、kp_v=0.0028/ki_v=0.0074 無漂移；全程唔發任何參數命令（捕獲 #SEND 核實 happ:/vdec:/hfloor:/segplan:/kp_/ki_ 0 次），唔燒錄（bin 8c131447 126496 B<130048 既有硬檢查記錄，§60）。每輪 setup 只發 wpclear/wp/speed/stand/repeat/run（＋debug 旗標、pid 讀回）。
+- wp/PHASE 門（§56.2）：每輪 wp 回顯數＝4（三軌各 4 wp）、PHASE plan n＝3（up/down 各一條、共 2 條 PHASE 行），唔齊該輪作廢（INCONCLUSIVE）重跑、唔計 FAIL，作廢捕獲保留明列；setup refused/wp-mismatch 容許重試（attempts 記錄）。
+- relay-first（AGENTS §10）：relay capture＋host `tools/panel_score.py` 三態 scorer（PASS/FAIL/INCONCLUSIVE/VACUOUS、§44 修訂主判＋舊口徑並列）逐腿全查，SCORE 交叉核對 mismatch 記錄；TF segment-per-test rotate 記段號作備份，TF 全量拉取先問用戶、本項唔做。BM 運動缺口>200 ms／缺 SCORE／valid=False 該輪 INCONCLUSIVE 容許重跑 1 次並記錄。證據放 `hidden_files/holdout-2026-12-17/`。
+- 每輪記錄：outcome、attempts、TF 段、wp/PHASE、BMS 電壓（UNTRUSTED_NO_CRC、部分輪未落捕獲窗以同批他輪為準並明示）、逐腿 delay_rev/CV/jerk/pause_rev/spread_final（vacuous 明示）/anch_h/anch_t/hold_h/hold_t/err V/H/T/REV fails、WARN/FAULT、stall、終態靜止輸出 0。
+
+### 61.3 判定（寫死，逐軸 §12；唔事後改門）
+
+- 通過（默認覆蓋擴至留出軌跡，限 30 kg／實測電壓／50/50）須全部滿足：
+  1. 9 輪全部 complete、valid 全 True、wp/PHASE 門全符、SCORE mismatch 0、BM 運動缺口>200 ms 零；
+  2. 無新增 FAIL 型：18 腿 REV fails 集合 ⊆ 已知型 {anch_dev_h, hold_t}（逐腿明列；已知型出現唔判唔通過，但計數並列基線率）；
+  3. H 軸：err_h 超 ±30 0/18（基線 0/36＋0/6，超差即新增 landing 型、亦違反第 2 條）；stall 零、WARN 無新增型（H overshoot 型與 §60 同型者明列計數、唔單獨判唔通過）、FAULT 0；
+  4. V 平滑安全門（第一位）：delay_rev≤500 全腿（point-FAIL 0、definite-over>600 0）、pause_rev=0 全腿、CV≤0.15 全腿、jerk≤950 全腿（主門數值不動；本項無 A 臂對照，§60.1 jerk 歸因口徑唔適用，超門即新增型）；停後無反向全腿；
+  5. 落點容差 V±100/T±20 全腿入（有效鉗制口徑）、spread_final≤500 或 vacuous 明示、anch_dev_t≤60／hold_h≤30 全腿（此二型基線從未 FAIL，超即新增型）。
+- 有新增惡化（任一條唔滿足）：報告逐腿明列、停低等用戶拍板，唔自行回滾默認、唔事後改參再跑；結論維持「覆蓋只限 panel/Chi/Small」直至用戶裁決。
+- Kill／安全門：FAULT／stall 失控（phase timeout-moving 或 safe-stop 後非靜止）／停後反向或非零輸出／非預期位移／電壓≤42.0 V（唔深放）／err_h 過沖>100 counts——即 stop:1 保安全、核實靜止輸出 0、停該項匯報（唔卸負載、唔關機，關機等用戶指示 `pwr:` 只喺靜止輸出 0）。scorer 假 PASS 或已知 FAIL 降級即停。Geek/relay 異常先查 bridge canonical unit 同 session 重開（單 bridge），讀數凍結先查連續性/POLL/gate 誤拒，唔誤判硬件死亡。
+- 中文報告入倉 `docs/superpowers/measurements/2026-12-17-holdout-siu-moon-revchi.md`：逐腿數據表、TF 段、固件 SHA256、抽查/全查及理由（逐腿全查、TF 抽查級）、基線對照表連口徑差異、未測項（80 kg/掛點姿態/電壓回落 42–46 V/其他速度檔/E-stop 物理鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機/運動中 STOP 本項唔重跑）、板終態。每步 commit Refs #4＋push（gh legogogo25e）＋遠端內容下載 byte-diff 核對＋issue #4 留言。
