@@ -1501,3 +1501,45 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 ### 55.5 判定（寫死）
 
 節律超非劣界（frame 用對稱界）、或安全門惡化（含未獲歸因嘅新增 jerk FAIL 型）、或 STOP 回歸失敗、或證據不完整 → **不採納**：板回滾 a4784c2e、靜止輸出 0、記錄第 2 項前置缺口、停低匯報，唔入第 2 項。全部非劣＋安全門不惡化（歸因腿逐腿明列）＋STOP PASS＋證據完整 → **採納**：板留 B 固件 fresh 默認開，靜止複核 FR 流入＋pid 默認無漂移，freshness 證據可帶入第 2 項。結論限 30 kg、實測電壓、50/50、panel/Chi/Small；80 kg/掛點姿態/電壓回落/電氣停止/UART 硬件時刻/E-stop 物理按鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機未測明列。中文報告逐腿表/TF 段號/固件 SHA/抽查全查/未測明列；commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言。唔關機、唔卸負載。
+
+## 56. H 末段模型：B 固件臨時上板量測＋候選 ABAB 預註冊（2026-12-17 13:03 HKT 用戶拍板路線 (b)；實施前寫死）
+
+**一句話：freshness v1 §53／v2 §54／v3 §55 均不採納、採納判定延後（v3 超界為 Panel T 桶邊界效應＋reply-age V 雙峰尖峰，A/B-off 亦有，唔係節律惡化；報告 `2026-12-17-freshness-v3-measurement.md` 8dd447b）。用戶授權 B 固件（v3 候選 SHA256 `36ff76044a618101b4a893d1a3f633a9ab262e5433d113709903a4b792d4fc2a`，129816 B）臨時上板作 H 末段量測用途，唔燒默認、唔帶 freshness 入生產；量測完回滾 A `a4784c2e310ea0e1d530b174de5eac7ab416059121d7abd0523648cfb5397f2d`（125280 B）。候選（§56.4）以 A 為基底（唔含 freshness 觀測鏈，避免未採納功能偷渡入默認），採納先燒默認，唔採納板留／回滾 a4784c2e。現況：HEAD 8dd447b、板 a4784c2e 靜止 547/992/198 輸出 0 約 46.70 V、30 kg 未卸（最高 80 kg 未測、掛點/姿態未記錄）、未關機、Geek homelink-6dec20 在線、默認 segplan=1 happ=0 hfloor=24、kp_v=0.0028/ki_v=0.0074。**
+
+### 56.1 授權範圍與硬規則（寫死）
+
+- B 上板只作量測（`fresh:1` 觀測流 FR/BM/GLITCH），控制代碼與 A 零差異（§55 已證）；量測期間 happ runtime 切換（0／3）屬既有 runtime 工具，唔改默認。量測完即回滾 a4784c2e 並靜止核實，先入模型/候選步。
+- 每次燒錄前 `tools/check_bin_ceiling.py` 硬檢查 bin<130048（setting 頁 offset 130048，§53.6），記錄尺寸/SHA256/餘量，超限即停唔燒；燒後靜止位帶內（約 508–547/951–1002/198–206）、輸出 0、pid 默認無漂移先跑運動，偏移異常即停查 zoff（2479/31/2274）。
+- V 平滑第一：唔用 V 延遲/停頓/忽快忽慢換 spread；固定 V 參考同 lead 唔改（lead 模型用 happ0 cap 常數，候選唔改 `CC_H_*` cap 常數同 lead 公式）。參數只綁幾何（rem/dir/末段長）/速度（估速/入速）/電壓/事件（rescue 鎖存），控制路徑唔寫死軌跡名/ID（§13）。逐軸獨立判定、有實測改善先採納、安全門不變（§12）。
+- Kill：FAULT／非預期位移／電壓 ≤42 V／err_h 過沖 >100 counts 停該臂匯報；scorer 三態（§52）假 PASS 或已知 FAIL 降級即停；BM 運動缺口 >200 ms／缺 SCORE 該輪 INCONCLUSIVE 容許重跑 1 次。停車契約（§51）唔破壞：候選改動後 host stop-contract 測試＋運動中 STOP 板上回歸必跑。
+- TF segment-per-test rotate 記段號，唔全量拉取（先問用戶）；relay 雙口徑 host `tools/panel_score.py` 三態主判＋舊口徑並列、SCORE 交叉核對（§10）。唔卸負載、唔自行關機（等用戶指示）；長分析空檔每 ≤15 min 無害 UART 續期。每步完成即匯報（progress＋issue #4 留言），唔等全部做完；唔合格停該項、回滾、記錄。中文報告逐腿表/TF 段號/固件 SHA/抽查全查明示/未測明列；每項 commit Refs #4＋push（gh legogogo25e）＋遠端逐字節 diff＋issue #4 留言。
+
+### 56.2 b2-chi plan n=2 異常調查（寫死查法，結論入量測報告）
+
+- 事實（v3 報告）：b2-chi down anch_dev_h=875.5/hold_h=165.5 FAIL，PHASE plan n=2（其餘 chi 輪 n=3），seg_total 約 10.1 s（其餘約 12.1 s）。
+- 查法：離線核對 b2-chi capture 嘅 wp 發送/回顯計數、PHASE n、BM 目標序列與其餘 chi 輪對照；查計劃器合併段條件（wp 數→n 映射、degenerate/合併謂詞）係咪狀態依賴。結論須分清：(a) wp 命令遺失/未註冊（setup 完整性）、(b) 計劃器按幾何合併、(c) scorer 錨點窗口與實際 plan 不一致。唔回溯改寫 v3 判定（不採納維持）。
+- 防再發（本項起生效，程序門）：每輪 setup 後核對 `uart push waypoint` 回顯數＝軌跡 wp 數、PHASE plan n＝預期（panel 4／chi 3／small 2），唔符該輪作廢（INCONCLUSIVE）重跑、唔計 FAIL；作廢捕獲保留明列。此門只查 setup 完整性，唔改 oracle 門檻。
+
+### 56.3 量測設計（B 上板，寫死）
+
+- 前置核實：Geek 在線、relay 3333/3335 listening（單 bridge，session idle 按既有程序新 epoch 重開，token 唔入報告/commit）、靜止輸出 0、pid 默認無漂移、電壓 >42 V、無 FAULT；唔過即停匯報，唔燒唔運動。
+- 臂：M0＝happ:0、M3＝happ:3（中間劑量 low15/k0.027/floor16/zone1050，§47 未判定，一併結案），兩臂 hfloor=24、segplan=1、50/50、30 kg、panel/Chi（含 home）/Small 整軌 repeat。交錯 6 block（M0,M3,M0,M3,M0,M3），每 block 三軌跡各一輪，每臂每軌跡 3 輪，共 18 輪 36 腿＋home 接近。每輪 `fresh:3` 喺 setup 完成、home `run:1` 前清聚合（運動窗，§54.2），`fresh:2` dump 喺 finish 後即刻；wp 回顯門（§56.2）逐輪核。
+- 逐接近記錄（host 分析器 `tools/h_terminal.py`，TDD 先行）：每次 H 末段接近（以 GLITCH CUT H／DONE／WARN／REDRIVE 事件切分，含 home 與 rescue 重驅接近）記錄：方向、目標、rem 序列（BM）、樣本時間（FR H seq/age_us/class/gate，CUT tick 對齊最近 FR）、估速（CUT v_along＋BM 差分速）、cap/floor/slew 後命令（BM outH 序列，末段 duty 形態）、PWM 歸零時刻（CUT 後首個 BM outH=0，100 ms 量子；FPWM dump 只記最後邊沿、H CCR 寫零延遲 v3 實測 3–4 us，逐接近電氣邊沿未測明列）、首入 ±30 帶時刻、末次入帶時刻（最後入帶口徑 §20）、滑行距離（CUT 位→停穩位，沿方向）、停穩 err_h、重驅原因（REDRIVE stall/settle/done、budget）、分類：正常/rescue（b1_h_stall_rescue 鎖存）、正/負向、靜止啟動（接近起點 BM 速 <50 counts/s 或 rescue）/已運動維持。
+- 量測判定（唔係採納門）：數據完整（18 輪 valid、接近記錄齊欄）先入模型步；rescue 接近 <4 次或正向 rescue 為 0 明記包絡不足，唔人為製造 stall（唔用 hfloor:0 探測）。
+
+### 56.4 模型與候選決策樹（寫死，唔事後揀）
+
+- Cut 預測驗證：逐接近分解停穩誤差＝樣本老化行程（v_cut×age，age 由 FR age＋tick 對齊）＋斷 PWM 後滑行（真位→停穩）＋模型殘差；老化與滑行各計一次、唔重複計（現行 cut_thresh=v×coast_t+bias 以 gated 滯後 rem 判定，coast_t 隱含老化；重標定須講清口徑：或 gated-rem 口徑重 fit coast_t/bias，或真位口徑 fit 後加 age 項，兩者唔疊加）。報告殘差對 v/age/dir/rescue 嘅相關與散布（p50/p90/max）。
+- 入速包絡：rem=500/200/100 入速 vs 停穩 err_h 分 dir/rescue 畫包絡；cap 曲線設計目標：預測過沖 p90 ≤30 counts 且末次入錨改善；hfloor taper 地板 min(24,21+0.02rem) 唔推出包絡（rescue 入速超包絡時先修 rescue cut bias/taper，唔加 floor 換中位數）。包絡不足（樣本少/散布大）明記，唔外推 80 kg/電壓回落/其他速度檔。
+- 候選決策樹（按量測結果三選一，寫死）：
+  1. M3 err_h 超 ±30 腿數 ≤ M0、max|err_h| ≤ M0、末次入錨/spread_final 改善、無 kill → 候選＝happ=3 燒默認（A 基底只改 happ 默認值，TDD 默認配置斷言）。
+  2. M3 入錨改善但 err_h 超差 > M0（過沖系統性）→ 候選＝新 happ=4 模式（A 基底）：cap 曲線介乎 happ0/happ3 之間（劑量由包絡定，rem500 抬升分數 ≤ M3 嘅一半）＋H cut coast/bias 按 §56.4 口徑重標定（分 dir，rescue 另加 bias 如數據支持），runtime happ:4 切換供 ABAB，默認仍 0；TDD RED→GREEN（曲線/cut 門控/唔綁軌跡/lead 不變斷言）。
+  3. M3 無改善或 kill → happ 線結案不採納（默認保持 0），候選只做 cut 重標定（如殘差系統性）或唔做候選、直接結案匯報；唔為做而做。
+- 候選 bin 硬檢查 <130048、host 全量（含 test_stop_contract、test_scorer_evidence；test_replay_gated 5 項缺 fixture 明列未覆蓋）先上板。
+
+### 56.5 ABAB 驗收與判定（寫死）
+
+- ABAB 交錯 3 block：A＝happ:0、B＝候選（happ:3 或 happ:4），每臂 panel/Chi/Small 各 3 輪（18 輪 36 腿），30 kg、50/50、hfloor=24、segplan=1，wp 回顯門、TF segment-per-test、relay 雙口徑。候選固件 A/B 同 bin runtime 切換（決策樹 1 用 A bin）。
+- 採納門（全部滿足先採納，§12 逐軸＋安全門）：B err_h 超 ±30 腿數 < A；B max|err_h| ≤ A；B median|err_h| ≤ A；末次入錨誤差或 panel+Small spread_final 中位 B < A（改善）；V 平滑門 delay_rev≤500/pause_rev=0/CV≤0.15/jerk≤950 B 無新增 FAIL 型（A 同型唔計惡化，逐腿明列）；停後無反向、無新增 FAULT/stall/WARN 型；運動中 STOP 回歸 PASS（B 臂 Small up stop:1：解析後首 BM ≤100 ms 四路 OUT=0、8 s 零復活、遲到手動被拒、合法新計劃重啟 complete）。
+- 採納 → 燒默認（happ 默認改候選值）＋純默認複核 panel/Chi/Small 各 1 輪（stall 零、err_h 記錄、pid 讀回）；唔採納 → runtime 歸 happ:0、板回滾/留 a4784c2e。完結無論採納與否匯報板狀態（固件 SHA/位置/輸出/電壓/默認值），30 kg 未卸、未關機。
+- 結論限 30 kg、實測電壓範圍、50/50、panel/Chi/Small；80 kg/掛點姿態/電壓回落 42–46 V/其他速度軌跡/E-stop 物理按鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機未測明列。
