@@ -1543,3 +1543,27 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 - 採納門（全部滿足先採納，§12 逐軸＋安全門）：B err_h 超 ±30 腿數 < A；B max|err_h| ≤ A；B median|err_h| ≤ A；末次入錨誤差或 panel+Small spread_final 中位 B < A（改善）；V 平滑門 delay_rev≤500/pause_rev=0/CV≤0.15/jerk≤950 B 無新增 FAIL 型（A 同型唔計惡化，逐腿明列）；停後無反向、無新增 FAULT/stall/WARN 型；運動中 STOP 回歸 PASS（B 臂 Small up stop:1：解析後首 BM ≤100 ms 四路 OUT=0、8 s 零復活、遲到手動被拒、合法新計劃重啟 complete）。
 - 採納 → 燒默認（happ 默認改候選值）＋純默認複核 panel/Chi/Small 各 1 輪（stall 零、err_h 記錄、pid 讀回）；唔採納 → runtime 歸 happ:0、板回滾/留 a4784c2e。完結無論採納與否匯報板狀態（固件 SHA/位置/輸出/電壓/默認值），30 kg 未卸、未關機。
 - 結論限 30 kg、實測電壓範圍、50/50、panel/Chi/Small；80 kg/掛點姿態/電壓回落 42–46 V/其他速度軌跡/E-stop 物理按鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機未測明列。
+
+## 57. happ5 估速可信門＋age 項上限收緊預註冊（2026-12-17 14:18 HKT 用戶拍板；實施前寫死）
+
+**一句話：happ4（§56，commit 0a0eb9d，代碼留 repo 默認 0）ABAB 不採納——spread 中位 5007→2103 ms 改善、median|err_h| 11.0≤11.5、V 平滑無新增 FAIL、運動 STOP PASS，但 err_h 超差 B1=A1、max 55>31、一腿 reverse，§56.5 門唔過（報告 `2026-12-17-h-terminal-model.md` bea5f4e）。失敗形態：ab-b3-chi down age-aware cut 喺 rem141/v373（估速尖峰＋frozen_run 高 age_est）過早 cut、undershoot 後 settle redrive、二次接近過沖 err_h +55。用戶拍板 happ5＝估速可信門＋age 項上限收緊，預註冊再 ABAB。板現況：回滾固件 a4784c2e（SHA256 `a4784c2e310ea0e1d530b174de5eac7ab416059121d7abd0523648cfb5397f2d`，125280 B）靜止 493/1008/205、輸出 0、默認 segplan=1 happ=0 hfloor=24、約 46.60 V、30 kg 未卸（最高 80 kg，掛點/姿態未記錄）、未關機、Geek homelink-6dec20 在線（舊固件勿 OTA）。**
+
+### 57.1 happ5 設計（寫死，只改兩處，單變量歸因）
+
+- 不變：cap 曲線 low14/k0.021/floor16/zone1200、coast_true 正 0.17/負 0.13、bias 正 5/負 3、age_est 公式 0.035+0.11×(frozen_run−1)、happ0–4 路徑 tick 等價、默認 happ=0、lead/CC_H_* 常數、停車契約。happ=5 先啟用新 cut，runtime 切換供 ABAB；參數只綁速度（估速）/事件（frozen_run）特徵，控制路徑唔寫死軌跡名/ID（§13）。
+- 改動一（估速可信門）：age 項估速封頂 260 counts/s，即 `thresh = min(v,260)×age_eff + min(v,320)×coast_true + bias`；coast 項封頂維持 happ4 嘅 320。依據：h-terminal 量測 51 次接近（approaches.json，45 次 cut_v>0）cut 估速中位 160、p75 243、p90 292、>320 僅 4 次（503/527 rescue 負向、513、352）；正向中位 237/p90 297、負向中位 83/p90 250。260 約 p82，只截頂部尖峰，正常接近（≤260，37/45）age 項同 happ4 逐字相同；尖峰時 age 放大被封頂，coast 項仍按 320 保留真滑行預測，唔雙重懲罰。
+- 改動二（age 項上限收緊）：age_eff 上限 0.30→0.22 s。依據：cut 時樣本 age 三峰約 60/160/260 ms，frozen_run 代理 age 中位 run1/2/3=35/159/259 ms；happ4 age_est run3=0.255、run≥4 封 0.30，高於第三峰中位 0.259 且 run≥4 無量測支持（代理外推）。0.22 介乎第二、三峰之間，run1/2（0.035/0.145）不變，只收 run≥3 嘅高估尾；失敗腿 v373/run≥3：happ4 thresh 141.0（run3）–155.4（run≥4）→ happ5 116.6，rem141 唔再觸發過早 cut。最大 thresh 正向 155.4→116.6、負向 140.6→101.8；典型 v250/run3 正向 111.3→102.5、v90/run3 負向 37.6→34.8，收緊幅度隨 v/run 連續縮放，唔係軌跡專屬門檻。
+- 已知風險（寫死，唔事後改參）：age 收緊令 cut 遲，落點沿方向偏 +（正向）/−（負向）約 v×0.035（run3）至 v×0.08（run≥4）counts，v250 約 +9 至 +20；若 ABAB err_h 超差/max 惡化即不採納，唔喺本項再調 260/0.22 重跑。
+
+### 57.2 實施與燒錄（寫死）
+
+- TDD RED 先行（happ5 thresh 數值表、happ0–4 不變、clamp 0..5、cap 曲線 mode5=mode4、默認 0）→ GREEN → 全 host suite（test_replay_gated 5 項缺 fixture 明列未覆蓋，唔當通過）。
+- 候選 bin 以 A 基底（3ce23c6 worktree，唔含未採納 freshness 觀測鏈）構建，Arm GNU 13.3.1；燒錄前 `tools/check_bin_ceiling.py` 硬檢查 bin<130048（settings page 0x0801FC00），唔過唔燒；記錄尺寸/SHA256/餘量。燒後靜止帶內、輸出 0、pid 默認無漂移先運動；偏移異常即停查 zoff。
+- relay-first：日常中繼計分（host `tools/panel_score.py` 三態主判＋舊口徑並列、SCORE 交叉核對），TF segment-per-test rotate 記段號作備份，TF 全量拉取先問用戶。wp-echo setup gate（§56.2）：每輪 wp 回顯數＝軌跡 wp 數（panel 5/chi 4/small 3）、PHASE plan n＝預期（panel 4/chi 3/small 2），唔齊該輪作廢（INCONCLUSIVE）重跑、唔計 FAIL，作廢捕獲保留明列。
+
+### 57.3 ABAB 與判定（寫死，沿 §56.5 不放寬）
+
+- ABAB 交錯 3 block：A＝happ:0、B＝happ:5，同 bin runtime 切換，每臂 panel/Chi/Small 各 3 輪（18 輪 36 腿），30 kg、50/50（pct50）、hfloor=24、segplan=1。逐腿記錄 err_h/spread_final/V 門/reverse/TF 段號；scorer 三態（PASS/FAIL/INCONCLUSIVE/VACUOUS），證據唔齊唔判 PASS；BM 運動缺口 >200 ms／缺 SCORE 該輪 INCONCLUSIVE 容許重跑 1 次。
+- 採納門（全部滿足先採納，§12 逐軸＋安全門）：B err_h 超 ±30 腿數 < A；B max|err_h| ≤ A；B median|err_h| ≤ A；panel+Small spread_final 中位 B < A（改善）；V 平滑第一（delay_rev≤500 ms、pause_rev=0、CV≤0.15、jerk≤950）B 無新增 FAIL 型（A 同型唔計惡化，逐腿明列），唔用 V 延遲/停頓換落點；停後無反向、無新增 FAULT/stall/WARN 型；運動中 STOP 回歸 PASS（B 臂 Small up stop:1：解析後首 BM ≤100 ms 四路 V/H/T/LATCH OUT=0、8 s 零復活、遲到手動命令被拒、合法新計劃重啟 complete）。停車契約唔破壞：STOP 後四路零輸出直到新 plan 成功。
+- Kill：FAULT／非預期位移／電壓 ≤42.0 V 即停（唔深放）／err_h 過沖 >100 counts 停該臂匯報；scorer 假 PASS 或已知 FAIL 降級即停。唔卸負載、唔關機（關機等用戶指示，debug 串口 `pwr:` 且只喺靜止輸出 0）、唔改硬件。Geek 離線/relay 異常先查 bridge canonical unit 同 session 重開，讀數凍結先查連續性/POLL/gate 誤拒，唔誤判硬件死亡。
+- 採納 → 燒默認（happ 默認改 5，A 基底重構建＋bin 硬檢查）＋純默認複核 panel/Chi/Small 各 1 輪（stall 零、err_h 記錄、pid 讀回）；唔採納 → 板回滾 a4784c2e、靜止核實、停低匯報，唔事後放寬門/改參再跑。中文報告入倉 `docs/superpowers/measurements/2026-12-17-happ5-*.md`：逐腿數據表、TF 段、固件 SHA256、抽查/全查及理由、未測項（80 kg/掛點姿態/電壓回落 42–46 V/Siu/Moon/revchi/E-stop 物理鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機）、板終態。結論限 30 kg、實測電壓、50/50、panel/Chi/Small。每步 commit Refs #4＋push（gh legogogo25e）＋遠端內容下載 byte-diff 核對＋issue #4 留言。
