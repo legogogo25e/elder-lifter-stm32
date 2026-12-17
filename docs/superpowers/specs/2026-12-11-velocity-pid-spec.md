@@ -1471,3 +1471,33 @@ Kp-1 档（Kp_v=0.008）报告（`docs/superpowers/measurements/2026-12-11-veloc
 ### 54.4 判定（寫死）
 
 節律超非劣界、或安全門惡化（含未獲歸因嘅新增 jerk FAIL 型）、或 STOP 回歸失敗、或證據不完整 → 不採納：板回滾 a4784c2e、記錄第 2 項前置缺口。全部非劣＋安全門不惡化（歸因腿逐腿明列）＋STOP PASS＋證據完整 → 採納：板留 B 固件 fresh:1 默認開，靜止複核 FR 流入＋pid 默認無漂移，freshness 證據（reply-age/STALE/PWM 邊沿/電壓品質）可帶入第 2 項 H 末段。結論限 30 kg、實測電壓、50/50、panel/Chi/Small；80 kg/掛點姿態/電氣停止/UART 硬件時刻/E-stop 物理按鍵等未測明列。判定後按時間硬限 checkpoint 入倉、靜止輸出 0、`pwr:` 關機驗證物理斷電（Geek 與目標同時失聯、BM 停止），30 kg 唔卸。
+
+## 55. Freshness v3 重新預註冊（2026-12-17，用戶手動開機並批准計劃；實施前寫死）
+
+**一句話：v1 §53、v2 §54 不採納判定維持不變（報告 `2026-12-16-freshness-measurement.md` cf7f37f、`2026-12-16-freshness-v2-measurement.md` 45d8abf；板回滾 a4784c2e、靜止 532/990/206 輸出 0、默認 segplan=1 happ=0 hfloor=24、30 kg 未卸、2026-12-17 00:27 `pwr:` 關機，今朝用戶手動開機）。v3 只修 v2 唯一不採納理由——frame interval hist 桶粒度對 A 精確 p95 的不對稱比較——唔改控制/gate/FAULT/輪詢節律/PWM 策略/STOP 授權，唔入第 2 項，唔關機、唔卸負載。**
+
+### 55.1 修法：細桶＋對稱量化（寫死，唔放寬門）
+
+1. **固件細桶**：frame interval hist 由 8 桶（邊界 40/60/80/100/150/250/500 ms，250–500 桶寬 250 ms）改為 18 桶，邊界（ms）寫死為 `40,60,80,100,125,150,175,200,225,250,275,300,325,350,400,500,750`（末桶 ≥750 ms，host 桶上界標籤 1000）。關鍵區 100–350 ms 桶寬 25 ms。`fr_hist[3][18]`，dump FAX 行 hist 欄由 8 改 18（其餘欄位/次序不變，host 解析按新欄數，舊 capture 唔用新解析器重判）。觀測定義其餘全部沿 §53.2/§54.2 不變（運動窗聚合、FR 10 Hz、POLL 抑制、分類/拒收分型/PWM 邊沿/電壓 UNTRUSTED_NO_CRC/負載欄 `load_kg=30 mount=unrecorded`）。
+2. **對稱量化界公式**：frame p95 兩臂用同一統計量——A 運動窗 POLL interval 先按上述同一邊界入桶，再取桶上界 p95（累計 ≥0.95×總數的首桶上界，與 B hist p95 同定義）；界公式不變：界＝A 三輪桶上界 p95 最大值＋max(10 ms, A 三輪極差)。理由明示：v2 界（A 精確 p95＋max(10,極差)，如 Chi 311）對 B 桶上界（500）系統性多罰最多一個桶寬（250 ms），屬量測口徑不對稱、非節律證據（v2 B frame mean/max 與 A 同量級）；v3 兩邊同量化，量化誤差兩邊同為 ≤25 ms（關鍵區），界公式的 10 ms/極差餘量不變，唔係放寬——B 真實 p95 惡化超過約一個桶寬＋餘量（關鍵區約 35 ms）仍會超界判不採納。A 精確 p95 逐輪並列報告作參考，唔入判定。
+3. **其餘非劣界/安全門全部不變**：tick p95/max、reply-age p95（A POLL proxy／B FR age，口徑差明示）、BM 運動缺口界公式沿 §53.4；V 平滑門 delay_rev≤500、pause_rev=0、CV≤0.15、**jerk≤950 凍結門不變**；jerk 採樣相位歸因沿 §54.1.2 全部條件同**全場上限 2 腿**不變（歸因唔改寫主判 FAIL 欄，逐腿明列）；B 唔得新增 A 同軌跡無嘅 FAIL 門型/FAULT/stall/WARN 型，已知缺陷型（panel up spread_final、Small spread_final、Chi down err_h 散布、Small landing 散布）A/B 同型唔計惡化；scorer 三態假 PASS 即停；kill：FAULT/非預期位移/電壓≤42 V 停臂；BM 缺口>200 ms/缺 SCORE/缺證據該輪 INCONCLUSIVE 容許重跑 1 次，再缺計入判定（B 缺證據唔判採納）。
+
+### 55.2 bin 尺寸與硬檢查（燒錄前寫死）
+
+- setting 頁 offset 130048（0x0801FC00，§53.6）；v2 候選 129752 B、餘量 296 B。細桶增量預估：邊界表 7→17 個 uint32（+40 B rodata）、`fr_hist` RAM +60 B（flash 唔計）、dump/reset 循環界改常數（代碼量近零增）；構建後實測 bin 尺寸為準，**bin 必須 <130048 先准燒錄**，目標 ≤129900 留 ≥148 B。
+- 硬檢查：新增 `tools/check_bin_ceiling.py`（CLI：傳 bin 路徑，尺寸 ≥130048 退出碼非零並拒燒訊息）＋host 測試斷言（129752 過、130048/131000 拒）；每次燒錄前必須跑此檢查並記錄輸出，超限即停、瘦身後重新預註冊修訂先再燒，絕不覆寫 setting 頁。每次燒 B 後靜止位須核對（約 508–532/951–1002/198–206 帶內、輸出 0、pid 默認無漂移）先跑運動，偏移異常即停查 zoff（2479/31/2274），唔盲跑。
+
+### 55.3 TDD（host，實施前寫死）
+
+`tools/test_freshness_v3.py` 先 RED：細桶邊界歸桶（邊界值本身入上桶、關鍵區 25 ms 寬、≥750 末桶）、桶上界 p95（空 hist→None）、A interval 對稱入桶後 p95 與 B 同定義、對稱界公式（v2 數字回放：A Chi 精確約 301→桶上界 325、界 335，B 桶上界 325 入界；B 惡化至 350 桶超界）、bin 硬檢查（CLI 退出碼）、固件接線斷言（邊界表/`fr_hist[3][18]`/dump 18 欄與 host 邊界一致、觀測唔寫控制狀態沿 §53.3）。GREEN 後 host 全量（含 test_freshness、test_freshness_v2、test_stop_contract、test_scorer_evidence）；`test_replay_gated.py` 5 項缺 fixture 明列未覆蓋唔吞。構建 Arm GNU、objcopy 出 bin、記錄尺寸/SHA256、跑 bin 硬檢查。
+
+### 55.4 板上 A/B（寫死，沿 §53.4/§54.2）
+
+- 第 0 步開工核實先行：Geek homelink-6dec20 在線、relay bridge 127.0.0.1:3333/3335 listening（唔開第二個 bridge；session idle 按既有程序以新 epoch 重開，token 唔入報告/commit）、`pid:1` 回讀默認 segplan=1 happ=0 hfloor=24 無漂移、靜止位置/輸出 0/電壓>42 V/無 FAULT、30 kg 確認（用戶已手動開機並批准；掛點/姿態未記錄、最高 80 kg 未測）。核實唔過（Geek 離線/漂移/FAULT/電壓≤42）即停匯報，唔燒錄唔運動。
+- 臂：A=a4784c2e（125280 B 存檔 hash 核實，回滾用）；B=v3 候選 `fresh:1`（默認開）；B-off=同候選 `fresh:0`（歸因，唔入採納門）。凍結：30 kg 現有掛載、速度 50/50、pid 默認、軌跡 panel/Chi（含 home）/Small 整軌 repeat；A/B 交錯 3 block、每 block 三軌跡各一輪（每臂每軌跡 3 輪）、B-off 每軌跡 1 輪置最後；每輪 TF segment-per-test rotate 記段號、唔全量拉 TF（先問用戶）、relay 雙口徑 host panel_score.py 三態主判＋舊口徑並列、SCORE 交叉核對；B/B-off `fresh:3` 喺 setup 完成、home `run:1` 前清聚合（運動窗），`fresh:2` dump 喺 finish 後即刻（BMS 等待前）。
+- A 界鎖定：A 三輪齊後先計 A 分佈（frame 用 §55.1 對稱桶上界 p95）寫入 progress 鎖定，先於 B 判定分析（B 原始數字跑動中可見須明示，沿 v2）。
+- 運動中 STOP 回歸（B 臂，Small up `stop:1`）：解析後首 BM ≤100 ms 四路 OUT=0、8 s 零復活、遲到手動命令被拒、合法新計劃重啟 complete；停車契約唔破壞。V 平滑第一，唔用延遲/停頓 V 換 spread；參數只綁幾何/速度/電壓、唔寫死軌跡；逐軸判定、安全門不變。
+
+### 55.5 判定（寫死）
+
+節律超非劣界（frame 用對稱界）、或安全門惡化（含未獲歸因嘅新增 jerk FAIL 型）、或 STOP 回歸失敗、或證據不完整 → **不採納**：板回滾 a4784c2e、靜止輸出 0、記錄第 2 項前置缺口、停低匯報，唔入第 2 項。全部非劣＋安全門不惡化（歸因腿逐腿明列）＋STOP PASS＋證據完整 → **採納**：板留 B 固件 fresh 默認開，靜止複核 FR 流入＋pid 默認無漂移，freshness 證據可帶入第 2 項。結論限 30 kg、實測電壓、50/50、panel/Chi/Small；80 kg/掛點姿態/電壓回落/電氣停止/UART 硬件時刻/E-stop 物理按鍵/panel opcode2/6/自動鎖腳 IR/FAULT→faultack→RUN 真機未測明列。中文報告逐腿表/TF 段號/固件 SHA/抽查全查/未測明列；commit Refs #4＋push＋遠端逐字節 diff＋issue #4 留言。唔關機、唔卸負載。
