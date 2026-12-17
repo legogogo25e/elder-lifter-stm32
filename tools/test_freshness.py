@@ -73,10 +73,10 @@ int main(void){
   fr_agg_frame(0, 5000u, 66000u, 1);
   fr_agg_frame(0, 7000u, 130000u, 1);
   fr_agg_frame(0, 6000u, 0u, 0);
-  printf("frames %lu lat_max %lu int_n %lu int_max %lu hist60_80 %d hist100_150 %d\n",
+  printf("frames %lu lat_max %lu int_n %lu int_max %lu hist60_80 %d hist125_150 %d\n",
     (unsigned long)fr_frames[0], (unsigned long)fr_lat_max[0],
     (unsigned long)fr_int_n[0], (unsigned long)fr_int_max[0],
-    fr_hist[0][2], fr_hist[0][4]);
+    fr_hist[0][2], fr_hist[0][5]); /* Sec.55 fine buckets: 130ms in 125-150 */
   fr_tick_agg(100000u); fr_tick_agg(112000u);
   printf("tick_n %lu tick_max %lu\n", (unsigned long)fr_tick_n,
     (unsigned long)fr_tick_max);
@@ -144,7 +144,7 @@ class FreshLogic(unittest.TestCase):
         self.assertEqual(self.r["volt_never"], "0 volt_fresh 1 volt_stale 2")
     def test_aggregates(self):
         self.assertTrue(self.r["frames"].startswith("3 lat_max 7000 int_n 2 int_max 130000"))
-        self.assertTrue(self.r["frames"].endswith("hist60_80 1 hist100_150 1"))
+        self.assertTrue(self.r["frames"].endswith("hist60_80 1 hist125_150 1"))
         self.assertEqual(self.r["tick_n"], "2 tick_max 112000")
     def test_enabled_default_on(self):
         self.assertEqual(self.r["enabled_default"], "1")

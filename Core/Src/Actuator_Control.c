@@ -210,12 +210,12 @@ uint8_t fr_volt_quality(uint32_t seq, uint32_t age_s){
   return (age_s>70u)?2:1;         /* UNTRUSTED_NO_CRC[_STALE], never trusted */
 }
 uint8_t fr_hist_bucket(uint32_t us){
-  static const uint32_t lim[7]={40000u,60000u,80000u,100000u,150000u,250000u,500000u};
-  uint8_t b=0; while(b<7 && us>=lim[b]) b++; return b;
+  static const uint32_t lim[17]={40000u,60000u,80000u,100000u,125000u,150000u,175000u,200000u,225000u,250000u,275000u,300000u,325000u,350000u,400000u,500000u,750000u}; /* Sec.55 fine buckets, 25ms in 100-350ms */
+  uint8_t b=0; while(b<17 && us>=lim[b]) b++; return b;
 }
 uint32_t fr_frames[3], fr_lat_sum[3], fr_lat_max[3];
 uint32_t fr_int_n[3], fr_int_sum[3], fr_int_max[3];
-uint16_t fr_hist[3][8];
+uint16_t fr_hist[3][18];
 void fr_agg_frame(int i, uint32_t lat_us, uint32_t int_us, uint8_t has_int){
   if(!fr_enabled || i<0 || i>2) return;
   fr_frames[i]++; fr_lat_sum[i]+=lat_us;
@@ -242,7 +242,7 @@ void fr_reset(void){
     for(j=0;j<5;j++) fr_cls_count[i][j]=0;
     for(j=0;j<7;j++) fr_gate_count[i][j]=0;
     for(j=0;j<3;j++) fr_rej_count[i][j]=0;
-    for(j=0;j<8;j++) fr_hist[i][j]=0; }
+    for(j=0;j<18;j++) fr_hist[i][j]=0; }
   for(i=0;i<4;i++){ fr_pwm_count[i]=0; fr_pwm_cmd_cyc[i]=0;
     fr_pwm_ccr_cyc[i]=0; fr_pwm_src[i]=0; }
 }
@@ -903,7 +903,7 @@ void Actuator_Fresh_Dump(void){
     head[6]=fr_int_max[i]; head[7]=fr_missed[i];
     printf("FAX,%d", i);
     for(j=0;j<7;j++) printf(",%lu", (unsigned long)head[j]);
-    for(j=0;j<8;j++) printf(",%d", fr_hist[i][j]);
+    for(j=0;j<18;j++) printf(",%d", fr_hist[i][j]);
     for(j=0;j<3;j++) printf(",%lu", (unsigned long)fr_rej_count[i][j]);
     for(j=0;j<7;j++) printf(",%lu", (unsigned long)fr_gate_count[i][j]);
     for(j=0;j<5;j++) printf(",%lu", (unsigned long)fr_cls_count[i][j]);
