@@ -848,6 +848,19 @@ float temp_float;
 			printf("set happ %.0f \n", Actuator_Get_H_App());
 			return len;
 		}
+		if((len>=5)&&(strncmp((char*)rx_data,"vdec?",5)==0))
+		{
+			printf("vdec %.0f \n", Actuator_Get_V_Dec());
+			return len;
+		}
+		if(Extract_Keyword("vdec:",&temp_float, rx_data))
+		{
+			/* vdec (spec Sec.59): V delay decouple selector,
+			   0=current, 1=seg-transition boost + creep floor. */
+			Actuator_Set_V_Dec(temp_float);
+			printf("set vdec %.0f \n", Actuator_Get_V_Dec());
+			return len;
+		}
 		if((len>=7)&&(strncmp((char*)rx_data,"hfloor?",7)==0))
 		{
 			printf("hfloor %.0f \n", Actuator_Get_H_Floor());

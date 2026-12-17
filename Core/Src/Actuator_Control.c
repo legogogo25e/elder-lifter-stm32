@@ -1504,6 +1504,39 @@ static float cc_h_floor_apply(float duty,float dir,float rem_along,float tol,uin
   if(rescue && dir<0.0f && rem_along>tol && duty>0.0f && duty<eff) return eff;
   return duty;
 }
+/* V delay decouple (2026-12-17, spec Sec.59, Refs #4). Direct test
+   on 36 captured rounds: V onset at a segment transition waits on
+   stall boost (cruise duty16 < breakaway, mech ~390 ms) and the
+   delay_rev host bound is nominal-geometry, so a prior-phase
+   landing nearer target shifts the firmware boundary one BM
+   quantum late; creep segments (V seg speed <100) run duty ~7.3
+   below breakaway ~12 and V stays stuck while ref advances.
+   Runtime vdec default 0 = tick-equivalent. vdec=1: (1) a4 start
+   boost window extends to segment start (seg speed>=100, leg
+   elapsed<=600 ms, leg disp<3, gate fresh); (2) creep duty floor
+   12 while behind ref (seg speed<100, err_along>0), withdrawn at
+   err<=0, existing err<-50 wait unchanged. Geometry/speed/event
+   gated only, no trajectory name/ID (AGENTS Sec.13). */
+static float cc_v_dec = 0.0f;
+float Actuator_Get_V_Dec(void){ return cc_v_dec; }
+void Actuator_Set_V_Dec(float v){
+  cc_v_dec=b1_clamp(v,0.0f,1.0f);
+}
+static uint8_t cc_vdec_boost_active(float seg_speed,uint32_t leg_elapsed_ms,float leg_disp,int gate_age){
+  if(cc_v_dec<0.5f) return 0;
+  if(seg_speed<100.0f) return 0;
+  if(leg_elapsed_ms>600) return 0;
+  if(leg_disp>=3.0f) return 0;
+  if(gate_age>2) return 0;
+  return 1;
+}
+static float cc_vdec_creep_floor(float duty,float seg_speed,float err_along){
+  if(cc_v_dec<0.5f) return duty;
+  if(seg_speed>=100.0f) return duty;
+  if(err_along<=0.0f) return duty;
+  if(duty<12.0f) return 12.0f;
+  return duty;
+}
 static float cc_h_cap(float dir,float rem_along,float *zone){
   float low=(dir>0)?CC_H_POS_LOW:CC_H_NEG_LOW;
   float k=(dir>0)?CC_H_POS_K:CC_H_NEG_K;
@@ -3131,7 +3164,15 @@ static float b1_axis_duty(int i, float progress){
        restore = rebuild with defaults. */
     { uint32_t el=HAL_GetTick()-b1_seg_start;
       float disp_along=(gl_gated[0]-b1_start[0])*dir;
-      if(el<=(uint32_t)CC_A4_WINDOW_MS && disp_along<CC_A4_MOVE_COUNTS && gl_age[0]<=2 &&
+      /* Sec.59 vdec: same a4 floor re-armed at segment start when
+         V was hold/creep in the previous segment (leg elapsed/disp
+         from ph_leg_start_*), so onset mech time no longer waits
+         on stall boost. vdec=0: predicate identically 0. */
+      uint8_t vdec_boost=(ph_active && ph_seg_active &&
+        cc_vdec_boost_active(ph_seg_speed[0],
+          HAL_GetTick()-ph_leg_start_tick[0],
+          (gl_gated[0]-ph_leg_start_pos[0])*dir,gl_age[0]))?1:0;
+      if(((el<=(uint32_t)CC_A4_WINDOW_MS && disp_along<CC_A4_MOVE_COUNTS && gl_age[0]<=2) || vdec_boost) &&
          !(ph_active && ph_seg_active && ph_seg_speed[0]<100.0f)){
         /* voltage_scale (spec §2.5): window duty_ff x scale, a4 floor
            x the same scale. Default 1.0 leaves this block identical
@@ -3140,7 +3181,11 @@ static float b1_axis_duty(int i, float progress){
         duty*=s;
         float floor_duty=((dir>0)?CC_A4_POS_DUTY:CC_A4_NEG_DUTY)*s;
         if(duty<floor_duty)duty=floor_duty;
-      } } }
+      } }
+    /* Sec.59 vdec creep floor: err is along-dir in segplan branch;
+       floor only while behind ref, err<-50 wait above unchanged. */
+    if(ph_active && ph_seg_active)
+      duty=cc_vdec_creep_floor(duty,ph_seg_speed[0],err); }
   else if(ph_active){ float err_along=(ph_ref[i]-cc_destep_pos(i))*dir; duty=b1_cruise_duty[i]+b1_clamp(err_along*0.05f,-10,10);
     if(ph_active && ph_seg_active && ph_seg_speed[i]<200.0f && err_along<-((i==1)?30.0f:20.0f)) duty=0.0f;
     if(i==2){
@@ -3667,5 +3712,5 @@ void Show_PID(void)
 	printf("outlp=%.3f\n", Actuator_Get_Outlp());
 	printf("tcut=%.0f tff_up=%.3f tff_down=%.3f\n", Actuator_Get_Tcut(), Actuator_Get_Tff_Up(), Actuator_Get_Tff_Down());
 	printf("kp_v=%.4f ki_v=%.4f kp_h=%.4f ki_h=%.4f kp_t=%.4f ki_t=%.4f\n", Actuator_Get_Kp_Axis(AXIS_V), Actuator_Get_Ki_Axis(AXIS_V), Actuator_Get_Kp_Axis(AXIS_H), Actuator_Get_Ki_Axis(AXIS_H), Actuator_Get_Kp_Axis(AXIS_T), Actuator_Get_Ki_Axis(AXIS_T));
-	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f hdelaycont=%.0f hdelaydn=%.2f tdelay=%.0f trimscale=%.0f segplan=%.0f happ=%.0f hfloor=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_H_Delay_Cont(), Actuator_Get_H_Delay_Dn(), Actuator_Get_T_Delay(), Actuator_Get_Trim_Scale(), Actuator_Get_Seg_Plan(), Actuator_Get_H_App(), Actuator_Get_H_Floor());
+	printf("lead_trim_h=%.0f lead_trim_t=%.0f h_advance=%.0f t_done_gate=%.0f tgtrim=%.0f hgtrim=%.0f tcutrem=%.0f vdownbias=%.0f vdownmech=%.0f hdelay=%.0f hdelaycont=%.0f hdelaydn=%.2f tdelay=%.0f trimscale=%.0f segplan=%.0f happ=%.0f hfloor=%.0f vdec=%.0f\n", Actuator_Get_Lead_Trim_H(), Actuator_Get_Lead_Trim_T(), Actuator_Get_H_Advance(), Actuator_Get_T_Done_Gate(), Actuator_Get_T_Gated_Trim(), Actuator_Get_H_Gated_Trim(), Actuator_Get_T_Cut_Rem(), Actuator_Get_V_Down_Bias(), Actuator_Get_V_Down_Mech(), Actuator_Get_H_Delay(), Actuator_Get_H_Delay_Cont(), Actuator_Get_H_Delay_Dn(), Actuator_Get_T_Delay(), Actuator_Get_Trim_Scale(), Actuator_Get_Seg_Plan(), Actuator_Get_H_App(), Actuator_Get_H_Floor(), Actuator_Get_V_Dec());
 }

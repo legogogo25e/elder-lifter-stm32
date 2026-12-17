@@ -139,6 +139,10 @@ void Actuator_Set_H_App(float value);
 /* H loaded stall floor (spec Sec.50): 0=current, else stall-latched neg terminal duty floor; clamp 0..40. */
 float Actuator_Get_H_Floor(void);
 void Actuator_Set_H_Floor(float value);
+/* V delay decouple (spec Sec.59): 0=current, 1=segment-transition V
+   start boost + creep duty floor; clamp 0..1. */
+float Actuator_Get_V_Dec(void);
+void Actuator_Set_V_Dec(float value);
 /* Runtime H reference advance (spec 2026-12-11 Sec.17): extra H
    lead ms applied after extend (not into extend), gated to V-up
    with H terminal leg >=1400 counts; default 450 adopted
