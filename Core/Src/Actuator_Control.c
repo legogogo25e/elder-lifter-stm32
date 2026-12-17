@@ -1473,7 +1473,9 @@ static void cc_h_est_update(uint32_t now){
    100/30, far lift keeps approach speed, near taper cuts
    cut-entry speed). Hold gain/deadband and
    cut coast/bias unchanged (anti-jitter, Sec.43). */
-static float cc_h_app = 0.0f;
+/* Adopted default happ=5 (spec Sec.60 confirmation ABAB,
+   2026-12-17); runtime happ: override unchanged. */
+static float cc_h_app = 5.0f;
 float Actuator_Get_H_App(void){ return cc_h_app; }
 void Actuator_Set_H_App(float v){
   cc_h_app=b1_clamp(v,0.0f,5.0f);
@@ -1511,13 +1513,14 @@ static float cc_h_floor_apply(float duty,float dir,float rem_along,float tol,uin
    landing nearer target shifts the firmware boundary one BM
    quantum late; creep segments (V seg speed <100) run duty ~7.3
    below breakaway ~12 and V stays stuck while ref advances.
-   Runtime vdec default 0 = tick-equivalent. vdec=1: (1) a4 start
+   Adopted default vdec=1 (spec Sec.60, 2026-12-17);
+   runtime vdec:0 = tick-equivalent legacy. vdec=1: (1) a4 start
    boost window extends to segment start (seg speed>=100, leg
    elapsed<=600 ms, leg disp<3, gate fresh); (2) creep duty floor
    12 while behind ref (seg speed<100, err_along>0), withdrawn at
    err<=0, existing err<-50 wait unchanged. Geometry/speed/event
    gated only, no trajectory name/ID (AGENTS Sec.13). */
-static float cc_v_dec = 0.0f;
+static float cc_v_dec = 1.0f;
 float Actuator_Get_V_Dec(void){ return cc_v_dec; }
 void Actuator_Set_V_Dec(float v){
   cc_v_dec=b1_clamp(v,0.0f,1.0f);

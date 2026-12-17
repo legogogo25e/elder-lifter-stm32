@@ -3,7 +3,7 @@
 Candidate = happ5 + vdec: segment-transition V start boost (a4 floor
 22/34, seg speed>=100, leg elapsed<=600ms, leg disp<3, gate fresh) +
 creep duty floor 12 when behind ref (seg speed<100, err_along>0).
-Runtime vdec default 0 = tick-equivalent current behaviour.
+Adopted default vdec=1 (Sec.60); runtime vdec:0 tick-equivalent legacy.
 Geometry/speed/event gated only, no trajectory name/ID."""
 import pathlib, re, subprocess, tempfile, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -18,7 +18,7 @@ def extract(pat):
 
 class TestVDelayDecouple(unittest.TestCase):
     def test_runtime_knob_default_clamp(self):
-        self.assertIn("static float cc_v_dec = 0.0f", SRC)
+        self.assertIn("static float cc_v_dec = 1.0f", SRC)
         self.assertIn("Actuator_Get_V_Dec", HDR)
         self.assertIn("Actuator_Set_V_Dec", HDR)
         self.assertIn("cc_v_dec=b1_clamp(v,0.0f,1.0f)", SRC)

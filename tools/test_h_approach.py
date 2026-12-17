@@ -18,7 +18,7 @@ def extract(pat):
 
 class TestHApproach(unittest.TestCase):
     def test_runtime_knob_default_clamp(self):
-        self.assertIn("static float cc_h_app = 0.0f",SRC)
+        self.assertIn("static float cc_h_app = 5.0f",SRC)
         self.assertIn("Actuator_Get_H_App",HDR); self.assertIn("Actuator_Set_H_App",HDR)
         self.assertIn("cc_h_app=b1_clamp(v,0.0f,5.0f)",SRC)
         self.assertIn('"happ?"',DBG); self.assertIn('"happ:"',DBG)

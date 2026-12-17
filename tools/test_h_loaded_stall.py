@@ -31,7 +31,7 @@ class TestHLoadedStall(unittest.TestCase):
                   "#define CC_H_NEG_COAST_T 0.05f", "#define CC_H_NEG_BIAS 5.0f",
                   "#define CC_H_POS_LOW 13.0f", "#define CC_H_POS_FLOOR 15.0f"):
             self.assertIn(s, SRC)
-        self.assertIn("static float cc_h_app = 0.0f", SRC)  # happ default untouched
+        self.assertIn("static float cc_h_app = 5.0f", SRC)  # happ default untouched
 
     def test_floor_apply_truth_table(self):
         fn = extract(r"static float cc_h_floor_apply\(float duty,float dir,float rem_along,float tol,uint8_t rescue,float floor_duty\)\{.*?\n\}")

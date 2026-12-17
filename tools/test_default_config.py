@@ -42,6 +42,12 @@ class DefaultConfigTest(unittest.TestCase):
         self.assertEqual(default_of("cc_t_gated_trim_ms"), -400.0)
         self.assertEqual(default_of("cc_h_gated_trim_ms"), -400.0)
 
+    def test_happ5_vdec_adopted_defaults(self):
+        # Spec Sec.60 (2026-12-17): happ5+vdec confirmation ABAB adopted;
+        # power-on defaults happ=5, vdec=1. Runtime override unchanged.
+        self.assertEqual(default_of("cc_h_app"), 5.0)
+        self.assertEqual(default_of("cc_v_dec"), 1.0)
+
     def test_no_stale_default_zero_comments(self):
         # Comments must not claim these defaults are 0 (Sec.35).
         for stale in ("Default 0/0 = current behaviour",

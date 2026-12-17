@@ -218,7 +218,7 @@ class TestStopWiring(unittest.TestCase):
 
     def test_defaults_untouched(self):
         self.assertIn("static float cc_seg_plan = 1.0f", SRC)
-        self.assertIn("static float cc_h_app = 0.0f", SRC)
+        self.assertIn("static float cc_h_app = 5.0f", SRC)
         self.assertIn("static float cc_h_floor = 24.0f", SRC)
 
 if __name__ == "__main__":
